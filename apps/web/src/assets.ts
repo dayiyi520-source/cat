@@ -10,9 +10,17 @@ const baseUrl = (() => {
 
 const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
 
+// WeChat packages cannot contain .webp, so the mini-game build re-encodes art
+// as PNG (JPEG for opaque backgrounds). Keep the browser build on WebP.
+const wxRuntime = typeof (globalThis as unknown as { wx?: unknown }).wx !== 'undefined';
+function runtimeFile(key: string, file: string): string {
+  if (!wxRuntime || !file.endsWith('.webp')) return file;
+  return file.replace(/\.webp$/, key.startsWith('background-') || key.startsWith('thumbnail-') ? '.jpg' : '.png');
+}
+
 export type ArtKey = keyof typeof ART_FILES;
 export const ART: Record<ArtKey, string> = Object.fromEntries(
-  Object.entries(ART_FILES).map(([key, file]) => [key, `${normalizedBase}art/circuit-craftsman/${file}`]),
+  Object.entries(ART_FILES).map(([key, file]) => [key, `${normalizedBase}art/circuit-craftsman/${runtimeFile(key, file)}`]),
 ) as Record<ArtKey, string>;
 
 export type CatPoseKey = 'idle' | 'wave' | 'salute' | 'celebrate';

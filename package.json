@@ -11,7 +11,8 @@
     "dev": "npm run dev -w @circuit/web",
     "build": "npm run build -w @circuit/web",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "build:wechat": "node tools/build-wechat.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

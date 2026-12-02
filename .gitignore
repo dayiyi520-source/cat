@@ -20,3 +20,6 @@ apps/minigame/.creator/
 
 # Local test artifacts
 tmp/
+
+# WeChat canvas build output
+dist-wechat/

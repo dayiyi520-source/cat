@@ -1,9 +1,9 @@
 # Circuit Craftsman: Agent Guide
 
 A circuit puzzle game with 120 levels in four regions (40 authored, 80 generated). Rotate tiles
-clockwise to connect the power source to every bulb. The web build is a
-standalone Phaser 3 app; the WeChat mini-game build is a Cocos Creator 3.8
-project that shares the same pure game logic.
+clockwise to connect the power source to every bulb. Both the web build and the
+WeChat Mini Game build use the same zero-DOM canvas client in `apps/web`; the
+Cocos project is a legacy shell kept for reference only.
 
 ## 微信小游戏与 HTML5 Canvas 跨平台全局规范（强制）
 
@@ -23,7 +23,8 @@ project that shares the same pure game logic.
 ## Layout
 
 - `apps/web/` — 单 `<canvas>` 零 DOM 架构入口（`PlatformAdapter.ts`、`ResourceManager.ts`、`GameCore.ts`、`CanvasRenderer.ts`、`main.ts`）。
-- `apps/minigame/` — Cocos Creator / 微信小游戏工程（共享核心逻辑 `packages/core/src/`）。
+- `apps/minigame/` — Cocos Creator 工程，历史存档，不再作为发版目标。
+- `dist-wechat/` — 微信小游戏产物（`npm run build:wechat`，Canvas 客户端）。
 - `packages/core/src/` — 纯游戏规则、120 关战役、生成器、会话状态机、存档校验与 i18n，禁止引入任何 DOM / `wx` / 浏览器 API。
 - `tools/sync-minigame.mjs` — 同步核心逻辑与资源到小游戏工程。
 - `public/art/` & `public/assets/cat/` — 运行时贴图与猫咪角色资源。
@@ -37,7 +38,8 @@ npm ci
 npm run dev        # web dev server
 npm test           # logic, i18n, art, canvas and workspace checks
 npm run build      # static site in dist/
-node tools/sync-minigame.mjs   # refresh the Cocos project after core/art edits
+npm run build:wechat           # WeChat Mini Game package in dist-wechat/
+node tools/sync-minigame.mjs   # legacy: refresh the Cocos project
 ```
 
 The build writes a static site to `dist/` with relative asset URLs. Fonts are
@@ -55,12 +57,13 @@ embedded in CSS; artwork and licenses are bundled locally. Pixel tests use
 | Rotations, undo, hints and screen state | `packages/core/src/session.ts` |
 | Progress schema and save validation | `packages/core/src/save.ts` |
 | SAT-based hint search (web only) | `packages/core/src/solver.ts`, `apps/web/src/solver.worker.ts` |
-| Phaser board, input and animation | `apps/web/src/board.ts` |
-| DOM interface, dialogs and responsive layout | `apps/web/src/main.ts`, `apps/web/src/style.css` |
+| Canvas renderer (all screens, juice, themes) | `apps/web/src/CanvasRenderer.ts` |
+| Screen state, input routing, meta loop | `apps/web/src/GameCore.ts` |
+| Platform adapters (web / WeChat) | `apps/web/src/PlatformAdapter.ts`, `apps/web/src/platform/WeChatAdapter.ts` |
+| Asset preload and runtime paths | `apps/web/src/ResourceManager.ts`, `apps/web/src/assets.ts` |
 | English and Chinese text | `packages/core/src/i18n.ts` |
-| Browser storage adapter | `apps/web/src/save.ts` |
-| Synthesized sound effects | `apps/web/src/audio.ts` |
-| Runtime artwork keys and URLs | `apps/web/src/art-files.ts`, `apps/web/src/assets.ts` |
+| Synthesized sound effects | `apps/web/src/PlatformAdapter.ts` (web), `WeChatAdapter.ts` (wx) |
+| WeChat package build | `tools/build-wechat.mjs`, `apps/web/vite.wechat.config.ts` |
 | Tile geometry contract | `packages/core/src/circuit-art-geometry.json` |
 | Embedded font subsets and licenses | `apps/web/src/fonts.css`, `apps/web/src/fonts/` |
 | Artwork, dimensions, hashes and validation notes | `public/art/circuit-craftsman/` |
@@ -99,16 +102,14 @@ Tests cover all 120 reference solutions, generated levels, run modes (step and
 time limits, streak), hints, scoring, save validation, translations, asset
 hashes, geometry and Canvas references.
 
-## Mini-game checks
-
-After `node tools/sync-minigame.mjs`, build from the CLI (headless works on this
-machine; `ELECTRON_RUN_AS_NODE` must be unset):
+## WeChat mini-game checks
 
 ```sh
-env -u ELECTRON_RUN_AS_NODE \
-  /Applications/Cocos/Creator/3.8.8/CocosCreator.app/Contents/MacOS/CocosCreator \
-  --project "$PWD/apps/minigame" --build "platform=wechatgame;debug=true"
+npm run build:wechat
 ```
 
-Then open `apps/minigame/build/wechatgame` in WeChat DevTools. Check portrait
-layout, safe area, capsule avoidance, touch targets and audio.
+Then import `dist-wechat/` in WeChat DevTools (not the repo root). The package
+must stay under 4 MB; the build script fails when it grows past it. Every asset
+inside must be PNG/JPEG - WeChat rejects `.webp` inside packages. Check portrait
+layout, capsule avoidance, touch, audio, storage and slow-network loading on a
+real device. See `docs/wechat-canvas-build.md`.
