@@ -28,6 +28,11 @@ export class BoardView {
   private wireBase: Graphics;
   private wireCopper: Graphics;
   private wireLive: Graphics;
+  private wireSurge: Graphics;
+  private clock = 0;
+  private surgeAt = -1e9;
+  private surgeEdges: [number, number][] = [];
+  private surgeDepth = new Map<number, number>();
   private effects: Node;
   private tiles: Node[] = [];
   private positions: Vec3[] = [];
@@ -53,10 +58,49 @@ export class BoardView {
     this.wireBase = makeWires('WireBase');
     this.wireCopper = makeWires('WireCopper');
     this.wireLive = makeWires('WireLive');
+    this.wireSurge = makeWires('WireSurge');
 
     this.effects = new Node('Effects');
     this.effects.layer = Layers.Enum.UI_2D;
     this.root.addChild(this.effects);
+  }
+
+  tick(dt: number): void {
+    this.clock += dt;
+    if (this.clock - this.surgeAt < 900) this.redraw();
+  }
+
+  popBulb(index: number): void {
+    const node = this.tiles[index];
+    if (!node) return;
+    node.setScale(1, 1, 1);
+    tween(node)
+      .to(0.09, { scale: new Vec3(1.2, 1.2, 1) }, { easing: 'quadOut' })
+      .to(0.2, { scale: new Vec3(1, 1, 1) }, { easing: 'quadIn' })
+      .start();
+  }
+
+  surge(): void {
+    this.surgeAt = this.clock;
+    this.surgeEdges = [...this.session.circuit.edges];
+    this.surgeDepth.clear();
+    const source = this.session.level.source;
+    this.surgeDepth.set(source, 0);
+    const queue = [source];
+    const adjacency = new Map<number, number[]>();
+    for (const [a, b] of this.surgeEdges) {
+      (adjacency.get(a) ?? adjacency.set(a, []).get(a)!).push(b);
+      (adjacency.get(b) ?? adjacency.set(b, []).get(b)!).push(a);
+    }
+    for (let head = 0; head < queue.length; head++) {
+      const node = queue[head];
+      const depth = this.surgeDepth.get(node) ?? 0;
+      for (const next of adjacency.get(node) ?? []) {
+        if (this.surgeDepth.has(next)) continue;
+        this.surgeDepth.set(next, depth + 1);
+        queue.push(next);
+      }
+    }
   }
 
   build(area: number): void {
@@ -126,6 +170,7 @@ export class BoardView {
     this.wireBase.clear();
     this.wireCopper.clear();
     this.wireLive.clear();
+    this.wireSurge.clear();
   }
 
   private textureKey(index: number): string {
@@ -236,6 +281,7 @@ export class BoardView {
     this.wireBase.clear();
     this.wireCopper.clear();
     this.wireLive.clear();
+    this.wireSurge.clear();
     if (!this.positions.length) return;
     const unit = (this.cellSize * GEOMETRY.displayScale) / GEOMETRY.textureSize;
     const face = (GEOMETRY.center - GEOMETRY.faceInset - 1) * unit;
@@ -278,6 +324,33 @@ export class BoardView {
     draw(this.wireBase, GEOMETRY.collarWidth * unit, WIRE_DARK, edges);
     draw(this.wireCopper, (GEOMETRY.collarWidth - 4) * unit, WIRE_COPPER, edges.filter((edge) => !edge.powered));
     draw(this.wireLive, (GEOMETRY.collarWidth - 4) * unit, WIRE_LIVE, edges.filter((edge) => edge.powered));
+
+    // Current surge: a bright wavefront travelling out from the source.
+    const surgeAge = this.clock - this.surgeAt;
+    if (surgeAge >= 0 && surgeAge < 900 && this.surgeEdges.length) {
+      const progress = Math.min(1, surgeAge / 650);
+      let maxDepth = 0;
+      for (const value of this.surgeDepth.values()) maxDepth = Math.max(maxDepth, value);
+      const front = progress * (maxDepth + 1.5);
+      const g = this.wireSurge;
+      g.lineWidth = (GEOMETRY.collarWidth - 4) * unit;
+      g.strokeColor = new Color(255, 236, 150, 235);
+      for (const [a, b] of this.surgeEdges) {
+        const depth = Math.max(this.surgeDepth.get(a) ?? 0, this.surgeDepth.get(b) ?? 0);
+        if (depth > front + 0.05 || depth < front - 1.6) continue;
+        const pa = this.positions[a];
+        const pb = this.positions[b];
+        if (!pa || !pb) continue;
+        const dx = pb.x - pa.x;
+        const dy = pb.y - pa.y;
+        const dirIndex = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 0 : 2);
+        const facing = FACING[dirIndex];
+        g.moveTo(pa.x + facing.x * face, pa.y + facing.y * face);
+        g.lineTo(pb.x - facing.x * face, pb.y - facing.y * face);
+      }
+      g.stroke();
+    }
+
     void BRIDGE_LOWER;
   }
 

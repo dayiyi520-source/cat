@@ -7,6 +7,7 @@ import { GameAudio } from './platform/AudioWx';
 import { GameSession } from './core/session';
 import { LEVELS } from './core/campaign';
 import { REGIONS } from './core/levels';
+import { HOUSE_ITEMS } from './core/house';
 import { generateLevel } from './core/generate';
 import type { Level, ToolKind } from './core/rules';
 import { levelName, REGION_NAMES, text } from './core/i18n';
@@ -100,6 +101,9 @@ export class GameRoot extends Component {
   private stageTotal = 0;
   private starRow!: Node;
   private homeLayer!: Node;
+  private houseLayer!: Node;
+  private houseCards: { node: Node; label: Label; id: string }[] = [];
+  private chestBadge!: Node;
   private gameLayer!: Node;
   private homeStats!: Label;
   private homeCtaLabel!: Label;
@@ -187,6 +191,7 @@ export class GameRoot extends Component {
   }
 
   update(dt: number): void {
+    if (this.board) this.board.tick(dt);
     const session = this.session as GameSession | undefined;
     if (!session || !session.running || session.phase !== 'playing') return;
     session.tick(dt);
@@ -195,6 +200,58 @@ export class GameRoot extends Component {
     if (clock !== this.lastClock) {
       this.lastClock = clock;
       this.render();
+    }
+  }
+
+  private themeOf(): string {
+    if (this.session.running && this.session.run?.kind === 'endless') {
+      const cycle = ['station', 'square', 'street', 'campus', 'storm', 'dawn'];
+      return cycle[Math.floor(this.session.run.stage / 10) % cycle.length];
+    }
+    const keys = ['street', 'campus', 'station', 'square'] as const;
+    return keys[this.session.level.region] ?? 'street';
+  }
+
+  private themeName(): string {
+    const map: Record<string, Parameters<typeof text>[1]> = {
+      street: 'themeDusk', campus: 'themeMorning', station: 'themeRain',
+      square: 'themeFestival', storm: 'themeStorm', dawn: 'themeDawn',
+    };
+    return this.t(map[this.themeOf()] ?? 'themeDusk');
+  }
+
+  private themeTint(): Color {
+    const tints: Record<string, Color> = {
+      street: new Color(255, 226, 190, 255),
+      campus: new Color(214, 236, 255, 255),
+      station: new Color(150, 168, 214, 255),
+      square: new Color(196, 176, 245, 255),
+      storm: new Color(126, 146, 196, 255),
+      dawn: new Color(255, 238, 206, 255),
+    };
+    return tints[this.themeOf()] ?? new Color(255, 255, 255, 255);
+  }
+
+  private showCombo(count: number): void {
+    if (count < 2) return;
+    const label = this.makeLabel(`Combo${this.session.revision}`, this.gameLayer, `⚡ 超导连击 ×${count}`, 46, new Color(255, 246, 190, 255));
+    label.node.setPosition(0, this.boardCenter);
+    const opacity = label.node.addComponent(UIOpacity);
+    label.node.setScale(0.6, 0.6, 1);
+    tween(label.node)
+      .to(0.12, { scale: new Vec3(1.12, 1.12, 1) }, { easing: 'backOut' })
+      .to(0.1, { scale: new Vec3(1, 1, 1) })
+      .delay(0.75)
+      .call(() => label.node.destroy())
+      .start();
+    tween(opacity).delay(0.75).to(0.25, { opacity: 0 }).start();
+    if (!this.session.progress.reducedMotion) {
+      const origin = this.gameLayer.position.clone();
+      tween(this.gameLayer)
+        .to(0.04, { position: new Vec3(origin.x + 5, origin.y - 3, 0) })
+        .to(0.04, { position: new Vec3(origin.x - 4, origin.y + 3, 0) })
+        .to(0.05, { position: origin })
+        .start();
     }
   }
 
@@ -316,6 +373,7 @@ export class GameRoot extends Component {
     this.runBar.node.active = false;
 
     this.buildHome(root);
+    this.buildHouse(root);
     this.buildLevels(root);
     this.buildResult(root);
     this.buildSettings(root);
@@ -391,9 +449,10 @@ export class GameRoot extends Component {
       const clock = this.session.timeLeft !== null ? ` · ${Math.ceil(this.session.timeLeft)}秒` : '';
       this.subtitle.string = `${this.t('streak')} ${run.streak}${this.modifier ? ` · ${this.modifier}` : ''}${clock}`;
     } else {
-      this.subtitle.string = `第 ${level.id} 关 · ${this.regionRuleText(level.region)}`;
+      this.subtitle.string = `第 ${level.id} 关 · ${this.regionRuleText(level.region)} · ${this.themeName()}`;
     }
-    this.starBank.string = `${this.session.progress.coins}金币 · ${totalStars(this.session.progress)}/${LEVELS.length * 3}星`;
+    if (this.backdrop) this.backdrop.color = this.themeTint();
+    this.starBank.string = `${this.session.progress.coins}电量 · ${totalStars(this.session.progress)}/${LEVELS.length * 3}星`;
     const limit = this.session.run?.steps ? ` / ${this.session.run.steps}` : '';
     this.movesLabel.string = `${this.t('moves')} ${String(this.session.moves).padStart(2, '0')}${limit}`;
     if (this.starRow) this.starRow.active = !this.session.running;
@@ -563,6 +622,7 @@ export class GameRoot extends Component {
       this.board.build(this.boardArea());
       this.resultLayer.active = false;
       this.levelsLayer.active = false;
+      this.syncScreens();
       this.render();
       return;
     }
@@ -576,6 +636,15 @@ export class GameRoot extends Component {
       this.showFail();
       return;
     }
+    if (change.newlyLit?.length) {
+      for (const index of change.newlyLit) {
+        if (this.session.level.goals.includes(index)) this.board.popBulb(index);
+      }
+      this.board.surge();
+      const combo = change.type === 'win' ? this.session.level.goals.length : change.newlyLit.length;
+      this.showCombo(combo);
+    }
+
     if (change.type === 'win') {
       this.audio.complete();
       this.tracker.track('level_win', {
@@ -586,12 +655,18 @@ export class GameRoot extends Component {
         hint: this.session.usedHint ? 1 : 0,
         sec: this.levelStartedAt ? Math.round((Date.now() - this.levelStartedAt) / 1000) : 0,
       });
-      if (this.session.running) { this.showRunResult(); return; }
+      if (this.session.running) {
+        const revision = this.session.revision;
+        this.render();
+        this.scheduleOnce(() => { if (this.session.revision === revision) this.showRunResult(); }, this.session.progress.reducedMotion ? 0.05 : 0.45);
+        return;
+      }
       this.coinsEarned = (this.firstClear ? 10 : 5) * this.session.earned;
       this.doubleClaimed = false;
       this.grantCoins(this.coinsEarned, 'clear');
       this.render();
-      this.showResult();
+      const revision = this.session.revision;
+      this.scheduleOnce(() => { if (this.session.revision === revision) this.showResult(); }, this.session.progress.reducedMotion ? 0.05 : 0.5);
       return;
     }
     if (change.type === 'hint') this.audio.hint();
@@ -1054,6 +1129,21 @@ export class GameRoot extends Component {
 
     const helpBtn = this.makeButton('HomeHelp', layer, 'action-gold', '?', 84, 84, () => this.session.setOverlay('help'), 0, 34, INK);
     helpBtn.setPosition(-halfW + 74, topY);
+
+    const chestBtn = this.makeButton('HomeChest', layer, 'action-gold', '🎁', 84, 84, () => {
+      const reward = this.session.openDailyBox();
+      if (!reward) { this.toast(this.t('boxClaimed')); return; }
+      this.audio.unlock();
+      this.audio.complete();
+      this.toast(this.t('boxReward', { power: reward.power, frag: reward.fragments }));
+      this.refreshHome();
+    }, 0, 30, INK);
+    chestBtn.setPosition(-halfW + 176, topY);
+    this.chestBadge = this.makeSprite('HomeChestBadge', chestBtn, 'star-earned', 22, 22);
+    this.chestBadge.setPosition(34, 30);
+
+    const houseBtn = this.makeButton('HomeHouse', layer, 'action-blue', '🏠', 84, 84, () => this.session.setOverlay('house'), 0, 30, INK);
+    houseBtn.setPosition(-halfW + 278, topY);
     const gearBtn = this.makeButton('HomeSettings', layer, 'button-settings', '', 84, 84, () => this.session.setOverlay('settings'), 0, 24, INK);
     gearBtn.setPosition(halfW - 172, topY);
     const soundBtn = this.makeButton('HomeSound', layer, 'action-blue', '音效', 84, 84, () => {
@@ -1118,19 +1208,77 @@ export class GameRoot extends Component {
     this.refreshHome();
   }
 
+  private buildHouse(root: Node): void {
+    const layer = uiNode('HouseLayer', root);
+    layer.active = false;
+    const g = layer.addComponent(Graphics);
+    g.fillColor = new Color(9, 22, 36, 250);
+    g.rect(-this.width / 2, -this.height / 2, this.width, this.height);
+    g.fill();
+    const header = this.height / 2 - this.insets.top - 90;
+    this.makeLabel('HouseTitle', layer, `🏠 ${this.t('houseTitle')}`, 42, INK).node.setPosition(0, header);
+    this.makeLabel('HouseDesc', layer, this.t('houseDesc'), 22, MUTED).node.setPosition(0, header - 44);
+    const close = this.makeButton('HouseClose', layer, 'action-blue', this.t('backGame'), 190, 74, () => this.session.setOverlay(null), 0, 24, INK);
+    close.setPosition(this.width / 2 - 120, header);
+
+    this.houseCards = [];
+    HOUSE_ITEMS.forEach((item, index) => {
+      const col = index % 2;
+      const row = Math.floor(index / 2);
+      const btn = this.makeButton(`HouseItem${item.id}`, layer, 'action-gold', '', 300, 132, () => {
+        if (this.session.progress.house.includes(item.id)) { this.toast(this.t('houseOwned')); return; }
+        if (this.session.buyHouseItem(item.id)) {
+          this.audio.unlock();
+          this.audio.complete();
+          this.refreshHouse();
+          this.refreshHome();
+          this.toast(this.t('houseOwned'));
+          return;
+        }
+        this.toast(this.t('houseNeed', { count: Math.max(0, item.cost - this.session.progress.coins) }));
+      }, 0, 1, INK);
+      btn.setPosition((col - 0.5) * 330, header - 190 - row * 152);
+      const label = this.makeLabel(`HouseItem${item.id}Label`, btn, '', 24, INK);
+      this.houseCards.push({ node: btn, label, id: item.id });
+    });
+    this.houseLayer = layer;
+    this.refreshHouse();
+  }
+
+  private refreshHouse(): void {
+    if (!this.houseLayer) return;
+    const p = this.session.progress;
+    for (const card of this.houseCards) {
+      const item = HOUSE_ITEMS.find((entry) => entry.id === card.id);
+      if (!item) continue;
+      const owned = p.house.includes(card.id);
+      const name = this.t(`house${card.id[0].toUpperCase()}${card.id.slice(1)}` as never);
+      card.label.string = owned
+        ? `${name}\n✓ ${this.t('houseOwned')}`
+        : `${name}\n⚡ ${item.cost} · ${this.t('houseBuy')}`;
+      card.label.fontSize = 24;
+      card.node.getComponent(Sprite)!.color = owned ? new Color(255, 236, 170, 255) : new Color(255, 255, 255, 255);
+    }
+    const bonus = this.session.housePowerBonus;
+    const footer = this.houseLayer.getChildByName('HouseBonus');
+    if (footer) footer.getComponent(Label)!.string = this.t('houseBonus', { count: bonus });
+    else this.makeLabel('HouseBonus', this.houseLayer, this.t('houseBonus', { count: bonus }), 22, GOLD).node.setPosition(0, -this.height / 2 + 120);
+  }
+
   private refreshHome(): void {
     if (!this.homeLayer) return;
     const p = this.session.progress;
     const cleared = p.stars.filter((s) => s > 0).length;
     const currentLvl = Math.min(LEVELS.length, p.lastLevel + 1);
     if (this.homeStats) {
-      this.homeStats.string = `${totalStars(p)}星 · ${p.coins}金币 · 已通关 ${cleared}/${LEVELS.length}`;
+      this.homeStats.string = `${totalStars(p)}星 · ${p.coins}电量 · 已通关 ${cleared}/${LEVELS.length}`;
     }
     if (this.homeCtaLabel) {
       this.homeCtaLabel.string = currentLvl === 1 && cleared === 0
         ? this.t('campaign')
         : this.t('continueLevel', { level: currentLvl });
     }
+    if (this.chestBadge) this.chestBadge.active = this.session.canOpenDailyBox;
     if (this.homeSoundLabel) {
       this.homeSoundLabel.string = p.muted ? '静音' : '音效';
     }
@@ -1178,6 +1326,10 @@ export class GameRoot extends Component {
     }
     if (this.session.overlay !== null) this.hidePanels();
     if (this.helpLayer) this.helpLayer.active = this.session.overlay === 'help';
+    if (this.houseLayer) {
+      this.houseLayer.active = this.session.overlay === 'house';
+      if (this.houseLayer.active) this.refreshHouse();
+    }
     if (this.modeLayer) {
       this.modeLayer.active = this.session.overlay === 'modes';
       if (this.modeLayer.active) this.refreshModes();
