@@ -197,6 +197,7 @@ export function findHint(level: Level, current: number[]): Hint | null {
         bulb,
         solution,
         turns: turnsToMask(level.tiles[cell].kind, current[cell], completed.masks[cell]),
+        path,
       };
     }
   }

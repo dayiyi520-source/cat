@@ -3,6 +3,8 @@ import { LEVELS } from './campaign';
 import { HOUSE_IDS } from './house';
 import type { Language } from './i18n';
 import type { ToolKind } from './rules';
+import { isWeatherPreset } from './weather';
+import type { WeatherPreset } from './weather';
 
 export const SAVE_KEY = 'circuit-craftsman-save-v1';
 export const SKINS = [
@@ -24,6 +26,14 @@ export const CAT_ACCESSORIES = [
   { id: 'scarf', costCoins: 45, color: '#3b8bd0' },
   { id: 'cape', costCoins: 75, color: '#e16354' },
   { id: 'crown', costCoins: 120, color: '#f2bd33' },
+] as const;
+
+export const CAT_OUTFITS = [
+  { id: 'default', costCoins: 0, color: '#4b79a1' },
+  { id: 'overalls', costCoins: 35, color: '#f59e0b' },
+  { id: 'hoodie', costCoins: 60, color: '#fb7185' },
+  { id: 'tuxedo', costCoins: 95, color: '#1e293b' },
+  { id: 'astronaut', costCoins: 140, color: '#38bdf8' },
 ] as const;
 
 export type CatPoseId = 'idle' | 'wave' | 'salute' | 'celebrate';
@@ -58,6 +68,7 @@ export interface Progress {
   lastLevel: number;
   skin: string;
   catAccessory: string;
+  catOutfit: string;
   catVictoryPose: CatPoseId;
   catFailPose: CatPoseId;
   unlockedItems: string[];
@@ -78,6 +89,11 @@ export interface Progress {
   dailyBoxOpened: number;
   hintFragments: number;
   house: string[];
+  houseLastCollectAt: number;
+  houseVaultCoins: number;
+  houseVaultShards: number;
+  toolFragments: number;
+  weatherPreset: WeatherPreset;
 }
 
 export const DAILY_HINTS = 3;
@@ -110,17 +126,22 @@ export function totalStars(progress: Progress): number {
 export function defaultProgress(): Progress {
   return {
     version: 1, unlocked: 1, stars: new Array(LEVELS.length).fill(0), bestMoves: new Array(LEVELS.length).fill(null),
-    lastLevel: 0, skin: 'sunlight', catAccessory: 'none', catVictoryPose: 'celebrate', catFailPose: 'idle', unlockedItems: [],
+    lastLevel: 0, skin: 'sunlight', catAccessory: 'none', catOutfit: 'default', catVictoryPose: 'celebrate', catFailPose: 'idle', unlockedItems: [],
     tools: { drill: 3, patch: 3, wrench: 3 },
     muted: false, reducedMotion: false, language: 'zh', resume: null,
     coins: 0, hintCredits: 0, dailyHints: 3, hintDay: '',
     dailyDay: '', dailyCleared: 0, dailyRewarded: false, bestEndless: 0,
     dailyBoxDay: '', dailyBoxOpened: 0, hintFragments: 0, house: [],
+    houseLastCollectAt: 0, houseVaultCoins: 0, houseVaultShards: 0, toolFragments: 0,
+    weatherPreset: 'auto',
   };
 }
 
 const integer = (value: unknown, low: number, high: number): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= low && value <= high;
+
+const nonNegFloat = (value: unknown, high: number): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= high;
 
 export function parseProgress(raw: string | null): Progress {
   const base = defaultProgress();
@@ -147,6 +168,11 @@ export function parseProgress(raw: string | null): Progress {
     if (integer(data.dailyBoxOpened, 0, 3)) base.dailyBoxOpened = data.dailyBoxOpened;
     if (integer(data.hintFragments, 0, 9)) base.hintFragments = data.hintFragments;
     if (Array.isArray(data.house)) base.house = (data.house as unknown[]).filter((id): id is string => typeof id === 'string' && HOUSE_IDS.includes(id));
+    if (integer(data.houseLastCollectAt, 0, 10_000_000_000_000)) base.houseLastCollectAt = data.houseLastCollectAt;
+    if (nonNegFloat(data.houseVaultCoins, 9999)) base.houseVaultCoins = Math.round(data.houseVaultCoins * 100) / 100;
+    if (nonNegFloat(data.houseVaultShards, 99)) base.houseVaultShards = Math.round(data.houseVaultShards * 100) / 100;
+    if (integer(data.toolFragments, 0, 99)) base.toolFragments = data.toolFragments;
+    if (isWeatherPreset(data.weatherPreset)) base.weatherPreset = data.weatherPreset;
     if (data.tools && typeof data.tools === 'object') {
       if (integer(data.tools.drill, 0, 999)) base.tools.drill = data.tools.drill;
       if (integer(data.tools.patch, 0, 999)) base.tools.patch = data.tools.patch;
@@ -156,6 +182,7 @@ export function parseProgress(raw: string | null): Progress {
     if (Array.isArray(data.unlockedItems)) {
       const validIds = new Set<string>([
         ...CAT_ACCESSORIES.filter((a) => a.costCoins > 0).map((a) => `acc:${a.id}`),
+        ...CAT_OUTFITS.filter((o) => o.costCoins > 0).map((o) => `outfit:${o.id}`),
         ...CAT_POSES.filter((p) => p.costCoins > 0).map((p) => `pose:${p.id}`),
       ]);
       const filtered = (data.unlockedItems as unknown[]).filter((item): item is string => typeof item === 'string' && validIds.has(item));
@@ -163,6 +190,8 @@ export function parseProgress(raw: string | null): Progress {
     }
     const accessory = CAT_ACCESSORIES.find((a) => a.id === data.catAccessory && isItemUnlocked(base, `acc:${a.id}`, a.costCoins));
     if (accessory) base.catAccessory = accessory.id;
+    const outfit = CAT_OUTFITS.find((o) => o.id === data.catOutfit && isItemUnlocked(base, `outfit:${o.id}`, o.costCoins));
+    if (outfit) base.catOutfit = outfit.id;
     const victoryPose = CAT_POSES.find((p) => p.id === data.catVictoryPose && isItemUnlocked(base, `pose:${p.id}`, p.costCoins));
     if (victoryPose) base.catVictoryPose = victoryPose.id;
     const failPose = CAT_POSES.find((p) => p.id === data.catFailPose && isItemUnlocked(base, `pose:${p.id}`, p.costCoins));

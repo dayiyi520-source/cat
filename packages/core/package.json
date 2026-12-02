@@ -14,7 +14,8 @@
     "./save": "./src/save.ts",
     "./i18n": "./src/i18n.ts",
     "./solver": "./src/solver.ts",
-    "./geometry": "./src/geometry.ts"
+    "./geometry": "./src/geometry.ts",
+    "./weather": "./src/weather.ts"
   },
   "dependencies": {
     "logic-solver": "2.0.1"

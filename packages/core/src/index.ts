@@ -7,4 +7,5 @@ export * from './session';
 export type { Hint, HintFinder } from './hint';
 export * from './save';
 export * from './i18n';
+export * from './weather';
 export { default as geometry } from './geometry';

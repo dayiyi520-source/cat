@@ -21,6 +21,8 @@ const TONES: Record<SoundName, { f: number; d: number; delay?: number; type?: st
   wrench: [{ f: 420, d: 0.07, type: 'triangle', v: 0.2 }],
   revive: [{ f: 440, d: 0.2, v: 0.3 }, { f: 880, d: 0.3, delay: 0.12, v: 0.3 }],
   meow: [{ f: 700, d: 0.12, type: 'sine', v: 0.2 }, { f: 520, d: 0.18, delay: 0.1, v: 0.2 }],
+  spark: [{ f: 660, d: 0.06, type: 'sine', v: 0.22 }, { f: 990, d: 0.09, delay: 0.03, type: 'triangle', v: 0.18 }],
+  tick: [{ f: 880, d: 0.04, type: 'triangle', v: 0.14 }],
 };
 
 export class WeChatAdapter implements PlatformAdapter {

@@ -9,7 +9,9 @@ export type SoundName =
   | 'patch'
   | 'wrench'
   | 'revive'
-  | 'meow';
+  | 'meow'
+  | 'spark'
+  | 'tick';
 
 export interface TouchPoint {
   x: number;
@@ -465,6 +467,13 @@ export class WebPlatformAdapter implements PlatformAdapter {
         osc.onended = () => { osc.disconnect(); env.disconnect(); };
         break;
       }
+      case 'spark':
+        this.tone(660, 0.06, 0, 'sine', 0.22);
+        this.tone(990, 0.09, 0.03, 'triangle', 0.18);
+        break;
+      case 'tick':
+        this.tone(880, 0.04, 0, 'triangle', 0.14);
+        break;
     }
   }
 

@@ -3,10 +3,12 @@ import type { Language } from './i18n';
 import { LEVELS } from './campaign';
 import { canRotateTile, evaluate, linkedCells, score, tileMask } from './rules';
 import type { Circuit, Level, ToolKind } from './rules';
-import { CAT_ACCESSORIES, CAT_POSES, isItemUnlocked, refreshDaily, refreshDailyChallenge, SKINS, TOOLS, totalStars } from './save';
+import { CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, isItemUnlocked, refreshDaily, refreshDailyChallenge, SKINS, TOOLS, totalStars } from './save';
 import type { CatPoseId, HistoryEntry, Progress } from './save';
 import type { Hint } from './hint';
-import { HOUSE_ITEMS, housePowerBonus } from './house';
+import { HOUSE_ITEMS, housePowerBonus, houseProductionRates } from './house';
+import { isWeatherPreset } from './weather';
+import type { WeatherPreset } from './weather';
 
 export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | null;
 export type RunKind = 'daily' | 'endless';
@@ -28,6 +30,8 @@ export interface Change {
   cell?: number;
   cells?: number[];
   newlyLit?: number[];
+  newlyPowered?: number[];
+  newlyEdges?: [number, number][];
   toolUsed?: ToolKind;
 }
 
@@ -253,8 +257,12 @@ export class GameSession {
 
   private reconcile(change: Change): void {
     const previous = this.circuit.lit;
+    const prevPowered = this.circuit.powered;
+    const prevEdgeKeys = new Set(this.circuit.edges.map(([a, b]) => `${Math.min(a, b)}-${Math.max(a, b)}`));
     this.circuit = evaluate(this.level, this.rotations);
     change.newlyLit = [...this.circuit.lit].filter((goal) => !previous.has(goal));
+    change.newlyPowered = [...this.circuit.powered].filter((cell) => !prevPowered.has(cell));
+    change.newlyEdges = this.circuit.edges.filter(([a, b]) => !prevEdgeKeys.has(`${Math.min(a, b)}-${Math.max(a, b)}`));
     if (this.circuit.solved && this.phase !== 'won') {
       this.phase = 'won';
       this.earned = score(this.moves, this.level.reference, this.usedHint);
@@ -262,7 +270,7 @@ export class GameSession {
         this.run.streak += 1;
         this.run.best = Math.max(this.run.best, this.run.streak);
         this.emit(change);
-        this.emit({ type: 'win', newlyLit: change.newlyLit });
+        this.emit({ type: 'win', newlyLit: change.newlyLit, newlyPowered: change.newlyPowered, newlyEdges: change.newlyEdges });
         return;
       }
       this.progress.stars[this.levelIndex] = Math.max(this.progress.stars[this.levelIndex], this.earned);
@@ -365,15 +373,77 @@ export class GameSession {
     return housePowerBonus(this.progress.house);
   }
 
-  buyHouseItem(id: string): boolean {
+  buyHouseItem(id: string, nowMs?: number): boolean {
     const item = HOUSE_ITEMS.find((entry) => entry.id === id);
     if (!item || this.progress.house.includes(id)) return false;
     if (this.progress.coins < item.cost) return false;
+    if (nowMs !== undefined) this.syncHouseProduction(nowMs);
     this.progress.coins -= item.cost;
     this.progress.house.push(id);
+    if (nowMs !== undefined && this.progress.houseLastCollectAt <= 0) {
+      this.progress.houseLastCollectAt = Math.max(0, Math.round(nowMs));
+    }
+    if (item.actionPose === 'salute' || item.actionPose === 'wave') {
+      const poseKey = `pose:${item.actionPose}`;
+      if (!this.progress.unlockedItems.includes(poseKey)) {
+        this.progress.unlockedItems.push(poseKey);
+      }
+    }
     this.store();
     this.emit({ type: 'house' });
     return true;
+  }
+
+  syncHouseProduction(nowMs: number, efficiencyMultiplier = 1): boolean {
+    const safeNow = Math.max(0, Math.round(nowMs));
+    if (this.progress.house.length === 0) {
+      this.progress.houseLastCollectAt = safeNow;
+      return false;
+    }
+    if (this.progress.houseLastCollectAt <= 0 || this.progress.houseLastCollectAt > safeNow) {
+      this.progress.houseLastCollectAt = safeNow;
+      this.store();
+      return false;
+    }
+    const elapsedMs = safeNow - this.progress.houseLastCollectAt;
+    if (elapsedMs < 2000) return false;
+    const elapsedMins = Math.min(480, elapsedMs / 60_000);
+    const mult = Math.max(0.5, Math.min(3, efficiencyMultiplier));
+    const rates = houseProductionRates(this.progress.house);
+    const nextCoins = Math.min(999, Math.round((this.progress.houseVaultCoins + rates.coinsPerMin * mult * elapsedMins) * 100) / 100);
+    const nextShards = Math.min(99, Math.round((this.progress.houseVaultShards + rates.shardsPerMin * mult * elapsedMins) * 100) / 100);
+    const changed = Math.floor(nextCoins) !== Math.floor(this.progress.houseVaultCoins)
+      || Math.floor(nextShards) !== Math.floor(this.progress.houseVaultShards);
+    this.progress.houseVaultCoins = nextCoins;
+    this.progress.houseVaultShards = nextShards;
+    this.progress.houseLastCollectAt = safeNow;
+    this.store();
+    if (changed) this.emit({ type: 'house' });
+    return changed;
+  }
+
+  collectHouseOutput(nowMs: number, efficiencyMultiplier = 1): { coins: number; shards: number; forgedTool: ToolKind | null } | null {
+    this.syncHouseProduction(nowMs, efficiencyMultiplier);
+    const coins = Math.floor(this.progress.houseVaultCoins);
+    const shards = Math.floor(this.progress.houseVaultShards);
+    if (coins <= 0 && shards <= 0) return null;
+    this.progress.houseVaultCoins = Math.round((this.progress.houseVaultCoins - coins) * 100) / 100;
+    this.progress.houseVaultShards = Math.round((this.progress.houseVaultShards - shards) * 100) / 100;
+    this.progress.coins = Math.min(10_000_000, this.progress.coins + coins);
+    this.progress.toolFragments = Math.min(99, this.progress.toolFragments + shards);
+    let forgedTool: ToolKind | null = null;
+    const pool: ToolKind[] = ['drill', 'patch', 'wrench'];
+    while (this.progress.toolFragments >= 3) {
+      this.progress.toolFragments -= 3;
+      const picked = pool.reduce((best, cur) =>
+        this.progress.tools[cur] < this.progress.tools[best] ? cur : best, pool[0]);
+      this.progress.tools[picked] = Math.min(999, this.progress.tools[picked] + 1);
+      forgedTool = picked;
+    }
+    this.progress.houseLastCollectAt = Math.max(0, Math.round(nowMs));
+    this.store();
+    this.emit({ type: 'house' });
+    return { coins, shards, forgedTool };
   }
 
   refreshDailyBox(day: string): boolean {
@@ -485,6 +555,13 @@ export class GameSession {
     return true;
   }
 
+  setWeatherPreset(preset: WeatherPreset): void {
+    if (!isWeatherPreset(preset) || this.progress.weatherPreset === preset) return;
+    this.progress.weatherPreset = preset;
+    this.store();
+    this.emit({ type: 'settings' });
+  }
+
   buyOrEquipAccessory(id: string): boolean {
     const item = CAT_ACCESSORIES.find((a) => a.id === id);
     if (!item) return false;
@@ -495,6 +572,21 @@ export class GameSession {
       this.progress.unlockedItems.push(key);
     }
     this.progress.catAccessory = item.id;
+    this.store();
+    this.emit({ type: 'settings' });
+    return true;
+  }
+
+  buyOrEquipOutfit(id: string): boolean {
+    const item = CAT_OUTFITS.find((o) => o.id === id);
+    if (!item) return false;
+    const key = `outfit:${item.id}`;
+    if (!isItemUnlocked(this.progress, key, item.costCoins)) {
+      if (this.progress.coins < item.costCoins) return false;
+      this.progress.coins -= item.costCoins;
+      this.progress.unlockedItems.push(key);
+    }
+    this.progress.catOutfit = item.id;
     this.store();
     this.emit({ type: 'settings' });
     return true;
@@ -555,5 +647,13 @@ export class GameSession {
     this.store();
     this.emit({ type: 'settings' });
     return true;
+  }
+
+  addTool(tool: ToolKind, count = 1): void {
+    const amount = Math.max(0, Math.round(count));
+    if (!amount) return;
+    this.progress.tools[tool] = Math.min(999, this.progress.tools[tool] + amount);
+    this.store();
+    this.emit({ type: 'settings' });
   }
 }

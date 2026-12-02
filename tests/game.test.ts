@@ -135,6 +135,10 @@ test('SAT hints find feasible solutions without auto-rotating, and stale hints a
   const session = new GameSession(defaultProgress());
   const initial = [...session.rotations];
   const hint = findHint(session.level, session.rotations)!;
+  assert(Array.isArray(hint.path) && hint.path.length >= 2);
+  assert.equal(hint.path![0], session.level.source);
+  assert.equal(hint.path![hint.path!.length - 1], hint.bulb);
+  assert(hint.path!.includes(hint.cell));
   const revision = session.revision;
   assert(session.applyHint(hint, revision));
   assert.deepEqual(session.rotations, initial);
