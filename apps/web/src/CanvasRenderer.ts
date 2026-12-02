@@ -20,7 +20,14 @@ const TOOL_COLORS: Record<ToolKind, string> = {
 };
 
 export class CanvasRenderer {
-  render(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
+  private vw = LOGICAL_WIDTH;
+  private vh = LOGICAL_HEIGHT;
+  private vt = SAFE_TOP;
+
+  render(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number, viewport?: { width: number; height: number; safeTop?: number }): void {
+    this.vw = viewport?.width ?? this.vw;
+    this.vh = viewport?.height ?? this.vh;
+    this.vt = viewport?.safeTop ?? this.vt;
     core.clearRegions();
     ctx.save();
     ctx.textBaseline = 'middle';
@@ -360,21 +367,21 @@ export class CanvasRenderer {
 
   private drawLoading(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager): void {
     ctx.fillStyle = '#edf7ff';
-    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-    this.drawCatEmblem(ctx, LOGICAL_WIDTH / 2, 265, 42);
+    ctx.fillRect(0, 0, this.vw, this.vh);
+    this.drawCatEmblem(ctx, this.vw / 2, 265, 42);
     ctx.fillStyle = '#1c4b75';
     ctx.font = `900 24px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
-    ctx.fillText(core.t('gameTitle'), LOGICAL_WIDTH / 2, 330);
+    ctx.fillText(core.t('gameTitle'), this.vw / 2, 330);
 
     const barW = 190;
-    const barX = (LOGICAL_WIDTH - barW) / 2;
+    const barX = (this.vw - barW) / 2;
     this.fillRoundRect(ctx, barX, 368, barW, 10, 5, '#c9dff1');
     this.fillRoundRect(ctx, barX, 368, Math.max(10, barW * res.progress), 10, 5, '#e5b544');
 
     ctx.fillStyle = '#60829e';
     ctx.font = `700 13px ${FONT_FAMILY}`;
-    ctx.fillText(core.loadError ? core.t('loadError') : core.t('loading'), LOGICAL_WIDTH / 2, 398);
+    ctx.fillText(core.loadError ? core.t('loadError') : core.t('loading'), this.vw / 2, 398);
   }
 
   private drawBackdrop(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
@@ -386,13 +393,13 @@ export class CanvasRenderer {
       const sized = bg as { width?: number; height?: number };
       const imgW = sized.width || 1536;
       const imgH = sized.height || 1024;
-      const scale = Math.max(LOGICAL_WIDTH / imgW, LOGICAL_HEIGHT / imgH);
+      const scale = Math.max(this.vw / imgW, this.vh / imgH);
       const dw = imgW * scale;
       const dh = imgH * scale;
-      ctx.drawImage(bg, (LOGICAL_WIDTH - dw) / 2, (LOGICAL_HEIGHT - dh) / 2, dw, dh);
+      ctx.drawImage(bg, (this.vw - dw) / 2, (this.vh - dh) / 2, dw, dh);
     } else {
       ctx.fillStyle = '#b7d7ed';
-      ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+      ctx.fillRect(0, 0, this.vw, this.vh);
     }
     void regIdx;
 
@@ -406,7 +413,7 @@ export class CanvasRenderer {
       dawn: 'rgba(255, 200, 138, 0.16)',
     };
     ctx.fillStyle = tints[theme] ?? tints.street;
-    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    ctx.fillRect(0, 0, this.vw, this.vh);
     this.drawWeather(ctx, theme, timeMs);
   }
 
@@ -418,8 +425,8 @@ export class CanvasRenderer {
       ctx.strokeStyle = 'rgba(196, 224, 255, 0.35)';
       ctx.lineWidth = 1;
       for (let i = 0; i < 46; i++) {
-        const x = ((i * 97 + t * 130) % (LOGICAL_WIDTH + 40)) - 20;
-        const y = ((i * 151 + t * 620) % (LOGICAL_HEIGHT + 80)) - 40;
+        const x = ((i * 97 + t * 130) % (this.vw + 40)) - 20;
+        const y = ((i * 151 + t * 620) % (this.vh + 80)) - 40;
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.lineTo(x - 5, y + 14);
@@ -428,13 +435,13 @@ export class CanvasRenderer {
       const flash = Math.sin(t * (theme === 'storm' ? 2.6 : 1.7));
       if (flash > (theme === 'storm' ? 0.985 : 0.992)) {
         ctx.fillStyle = `rgba(214, 235, 255, ${(flash - 0.992) * 40})`;
-        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        ctx.fillRect(0, 0, this.vw, this.vh);
       }
     } else if (theme === 'dawn' || theme === 'street') {
       // Warm dust motes drifting with the dusk.
       for (let i = 0; i < 16; i++) {
-        const x = (i * 71 + Math.sin(t * 0.6 + i) * 22) % LOGICAL_WIDTH;
-        const y = ((i * 113 - t * 18) % LOGICAL_HEIGHT + LOGICAL_HEIGHT) % LOGICAL_HEIGHT;
+        const x = (i * 71 + Math.sin(t * 0.6 + i) * 22) % this.vw;
+        const y = ((i * 113 - t * 18) % this.vh + this.vh) % this.vh;
         ctx.fillStyle = 'rgba(255, 214, 140, 0.35)';
         ctx.beginPath();
         ctx.arc(x, y, 2.2 + (i % 3) * 0.6, 0, Math.PI * 2);
@@ -442,8 +449,8 @@ export class CanvasRenderer {
       }
     } else if (theme === 'campus') {
       for (let i = 0; i < 18; i++) {
-        const x = (i * 63 + t * 9) % LOGICAL_WIDTH;
-        const y = (i * 89 + Math.sin(t * 0.9 + i * 0.7) * 14) % LOGICAL_HEIGHT;
+        const x = (i * 63 + t * 9) % this.vw;
+        const y = (i * 89 + Math.sin(t * 0.9 + i * 0.7) * 14) % this.vh;
         ctx.fillStyle = 'rgba(255, 255, 255, 0.30)';
         ctx.beginPath();
         ctx.arc(x, y, 1.6, 0, Math.PI * 2);
@@ -452,8 +459,8 @@ export class CanvasRenderer {
     } else {
       // Festival bokeh lights.
       for (let i = 0; i < 18; i++) {
-        const x = (i * 83 + Math.sin(t * 0.4 + i) * 12) % LOGICAL_WIDTH;
-        const y = (i * 59 + Math.cos(t * 0.5 + i) * 10) % LOGICAL_HEIGHT;
+        const x = (i * 83 + Math.sin(t * 0.4 + i) * 12) % this.vw;
+        const y = (i * 59 + Math.cos(t * 0.5 + i) * 10) % this.vh;
         const r = 3 + (i % 4) * 2.4;
         ctx.fillStyle = `rgba(255, 214, 120, ${0.10 + 0.10 * Math.sin(t + i)})`;
         ctx.beginPath();
@@ -465,23 +472,23 @@ export class CanvasRenderer {
   }
 
   private drawSafeTopBar(ctx: CanvasRenderingContext2D): void {
-    // Reserves SAFE_TOP (34px) at top of 375x667 so no header text/button ever hits mobile chrome or WeChat capsule
+    // Reserves this.vt (34px) at top of 375x667 so no header text/button ever hits mobile chrome or WeChat capsule
     ctx.fillStyle = 'rgba(19, 44, 70, 0.28)';
-    ctx.fillRect(0, 0, LOGICAL_WIDTH, SAFE_TOP);
+    ctx.fillRect(0, 0, this.vw, this.vt);
     // Subtle decorative safe-area status line
     ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
     this.fillRoundRect(ctx, 16, 12, 36, 10, 5, 'rgba(255,255,255,0.22)');
     // WeChat right capsule outline hint (subtle, non-intrusive)
-    this.fillRoundRect(ctx, LOGICAL_WIDTH - 84, 7, 72, 22, 11, 'rgba(15, 34, 54, 0.24)', 'rgba(255,255,255,0.28)', 1);
+    this.fillRoundRect(ctx, this.vw - 84, 7, 72, 22, 11, 'rgba(15, 34, 54, 0.24)', 'rgba(255,255,255,0.28)', 1);
   }
 
   private drawHeader(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager): void {
-    const y = SAFE_TOP;
+    const y = this.vt;
     const h = 44;
     ctx.fillStyle = 'rgba(244, 249, 255, 0.96)';
-    ctx.fillRect(0, y, LOGICAL_WIDTH, h);
+    ctx.fillRect(0, y, this.vw, h);
     ctx.fillStyle = '#8eb8dc';
-    ctx.fillRect(0, y + h - 2, LOGICAL_WIDTH, 2);
+    ctx.fillRect(0, y + h - 2, this.vw, 2);
 
     const meta = core.getMetaSummary();
 
@@ -509,7 +516,7 @@ export class CanvasRenderer {
     ctx.fillText(String(meta.stars), 119, y + 22.5);
 
     // Right: Home icon button only
-    const hx = LOGICAL_WIDTH - 44;
+    const hx = this.vw - 44;
     const hy = y + 7;
     const active = core.hoveredRegionId === 'top-home';
     this.fillRoundRect(ctx, hx, hy, 30, 30, 8, active ? '#cde6fd' : '#e4f2ff', '#7cb0db', 1.4);
@@ -543,15 +550,15 @@ export class CanvasRenderer {
     const currentLvl = Math.min(meta.total, p.lastLevel + 1);
 
     // Subtle warm cartoon atmospheric wash so sky stays airy while foreground pops
-    const wash = ctx.createLinearGradient(0, SAFE_TOP, 0, LOGICAL_HEIGHT);
+    const wash = ctx.createLinearGradient(0, this.vt, 0, this.vh);
     wash.addColorStop(0, 'rgba(14, 34, 56, 0.18)');
     wash.addColorStop(0.55, 'rgba(14, 34, 56, 0.08)');
     wash.addColorStop(1, 'rgba(14, 34, 56, 0.42)');
     ctx.fillStyle = wash;
-    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    ctx.fillRect(0, 0, this.vw, this.vh);
 
-    // 1. Clean Floating Top Utility Buttons (well below SAFE_TOP)
-    const topY = SAFE_TOP + 10;
+    // 1. Clean Floating Top Utility Buttons (well below this.vt)
+    const topY = this.vt + 10;
     this.drawCartoonIconButton(ctx, 18, topY, 40, '#ffbe3d', '#f27c14', '#a84705', '?');
     core.addRegion({ id: 'home-help', x: 14, y: topY - 4, w: 48, h: 48, onTap: () => core.openHelp() });
 
@@ -591,7 +598,7 @@ export class CanvasRenderer {
 
     // 2. Hero Cartoon Title Plaque (upper airy zone, modeled after clean casual mini-game card)
     const cardX = 34;
-    const cardY = 112;
+    const cardY = Math.max(112, this.vt + 78);
     const cardW = 307;
     const cardH = 120;
     this.fillRoundRect(ctx, cardX, cardY + 4, cardW, cardH, 18, 'rgba(11, 26, 44, 0.42)');
@@ -601,7 +608,7 @@ export class CanvasRenderer {
     // Perched Star Medallion centered on top frame edge
     ctx.fillStyle = '#a85305';
     ctx.beginPath();
-    ctx.arc(LOGICAL_WIDTH / 2, cardY + 3, 19, 0, Math.PI * 2);
+    ctx.arc(this.vw / 2, cardY + 3, 19, 0, Math.PI * 2);
     ctx.fill();
     const starGrad = ctx.createLinearGradient(0, cardY - 18, 0, cardY + 18);
     starGrad.addColorStop(0, '#ffd447');
@@ -610,15 +617,15 @@ export class CanvasRenderer {
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(LOGICAL_WIDTH / 2, cardY, 18, 0, Math.PI * 2);
+    ctx.arc(this.vw / 2, cardY, 18, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    this.drawStarShape(ctx, LOGICAL_WIDTH / 2, cardY + 0.5, 10, 4.5, '#fffdf0', '#8c4b06');
+    this.drawStarShape(ctx, this.vw / 2, cardY + 0.5, 10, 4.5, '#fffdf0', '#8c4b06');
 
     // Bold Cartoon Title
     ctx.textAlign = 'center';
     ctx.font = `900 33px ${FONT_FAMILY}`;
-    this.drawOutlinedText(ctx, core.t('gameTitle'), LOGICAL_WIDTH / 2, cardY + 48, '#ffffff', '#163859', 5.5);
+    this.drawOutlinedText(ctx, core.t('gameTitle'), this.vw / 2, cardY + 48, '#ffffff', '#163859', 5.5);
 
     // Sleek Inner Progress Pill
     const pillGrad = ctx.createLinearGradient(80, cardY + 77, 295, cardY + 104);
@@ -629,7 +636,7 @@ export class CanvasRenderer {
     this.drawOutlinedText(
       ctx,
       `⭐ ${meta.stars}   ·   ⚡ ${meta.coins}   ·   ${core.t('clearedCount', { done: meta.cleared, total: meta.total })}`,
-      LOGICAL_WIDTH / 2,
+      this.vw / 2,
       cardY + 91,
       '#fffdf5',
       'rgba(92, 41, 4, 0.7)',
@@ -638,8 +645,8 @@ export class CanvasRenderer {
     );
 
     // 3. Center Mascot Spotlight Stage (open, breathable, playful)
-    const stageCx = LOGICAL_WIDTH / 2;
-    const stageCy = 446;
+    const stageCx = this.vw / 2;
+    const stageCy = 446 + Math.max(0, this.vh - 667) * 0.32;
 
     // Warm radial floor aura
     const floorGlow = ctx.createRadialGradient(stageCx, stageCy, 8, stageCx, stageCy, 118);
@@ -692,21 +699,22 @@ export class CanvasRenderer {
     // Expressive Cat Electrician Character
     const floatY = Math.sin(timeMs / 480) * 3;
     const catSize = 158;
-    this.drawCatSprite(ctx, res, core.currentHomePose(), p.catAccessory, stageCx - catSize / 2, 290 + floatY, catSize, timeMs);
-    core.addRegion({ id: 'home-cat', x: stageCx - 82, y: 282, w: 164, h: 184, onTap: () => core.petHomeCat() });
+    const catTop = stageCy - 156 + floatY;
+    this.drawCatSprite(ctx, res, core.currentHomePose(), p.catAccessory, stageCx - catSize / 2, catTop, catSize, timeMs);
+    core.addRegion({ id: 'home-cat', x: stageCx - 82, y: catTop - 8, w: 164, h: 184, onTap: () => core.petHomeCat() });
 
     // Compact Floating Speech Bubble ONLY when user taps cat (or brief initial greeting)
     if (core.catBubbleText && core.catBubbleTtl > 0) {
-      this.fillRoundRect(ctx, 48, 250, 279, 36, 18, 'rgba(255, 253, 242, 0.96)', '#e5a432', 2);
+      this.fillRoundRect(ctx, 48, stageCy - 196, 279, 36, 18, 'rgba(255, 253, 242, 0.96)', '#e5a432', 2);
       ctx.fillStyle = '#5c3f14';
       ctx.font = `700 11.5px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
-      ctx.fillText(`🐱 ${core.catBubbleText}`, LOGICAL_WIDTH / 2, 268.5, 260);
+      ctx.fillText(`🐱 ${core.catBubbleText}`, this.vw / 2, stageCy - 177.5, 260);
     }
 
     // 4. Primary Cartoon CTA Button (y: 492..548)
     const ctaX = 54;
-    const ctaY = 492;
+    const ctaY = this.vh - 175;
     const ctaW = 267;
     const ctaH = 54;
     this.fillRoundRect(ctx, ctaX, ctaY + 5, ctaW, ctaH, 27, '#a33905');
@@ -723,7 +731,7 @@ export class CanvasRenderer {
       : `▶  ${core.t('continueLevel', { level: currentLvl })}`;
     ctx.textAlign = 'center';
     ctx.font = `900 19px ${FONT_FAMILY}`;
-    this.drawOutlinedText(ctx, ctaText, LOGICAL_WIDTH / 2, ctaY + ctaH / 2 + 1, '#ffffff', '#7d2902', 3.6, ctaW - 28);
+    this.drawOutlinedText(ctx, ctaText, this.vw / 2, ctaY + ctaH / 2 + 1, '#ffffff', '#7d2902', 3.6, ctaW - 28);
     core.addRegion({ id: 'home-campaign', x: ctaX, y: ctaY, w: ctaW, h: ctaH + 6, onTap: () => core.playCampaign() });
 
     // 5. Four Compact Cartoon Bottom Dock Buttons (y: 568..620)
@@ -736,8 +744,8 @@ export class CanvasRenderer {
     const dockW = 78;
     const dockH = 52;
     const dockGap = 9;
-    const dockStartX = (LOGICAL_WIDTH - (dockW * 4 + dockGap * 3)) / 2;
-    const dockY = 568;
+    const dockStartX = (this.vw - (dockW * 4 + dockGap * 3)) / 2;
+    const dockY = this.vh - 99;
 
     dockItems.forEach((d, idx) => {
       const dx = dockStartX + idx * (dockW + dockGap);
@@ -757,12 +765,14 @@ export class CanvasRenderer {
   private drawGameScreen(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
     const level = core.session.level;
     const p = core.session.progress;
+    const headTop = this.vt + 48;
+    const statusTop = headTop + 48;
 
     // 1. Level Header (y: 82..126)
-    this.fillRoundRect(ctx, 12, 82, 351, 44, 10, 'rgba(22, 54, 84, 0.56)', 'rgba(255,255,255,0.22)', 1);
-    this.fillRoundRect(ctx, 17, 86, 36, 36, 8, 'rgba(244, 249, 255, 0.9)');
-    this.drawCatSprite(ctx, res, core.catPose, p.catAccessory, 18, 87, 34, timeMs);
-    core.addRegion({ id: 'game-cat', x: 15, y: 84, w: 42, h: 42, onTap: () => core.petGameCat() });
+    this.fillRoundRect(ctx, 12, headTop, 351, 44, 10, 'rgba(22, 54, 84, 0.56)', 'rgba(255,255,255,0.22)', 1);
+    this.fillRoundRect(ctx, 17, headTop + 4, 36, 36, 8, 'rgba(244, 249, 255, 0.9)');
+    this.drawCatSprite(ctx, res, core.catPose, p.catAccessory, 18, headTop + 5, 34, timeMs);
+    core.addRegion({ id: 'game-cat', x: 15, y: headTop + 2, w: 42, h: 42, onTap: () => core.petGameCat() });
 
     ctx.textAlign = 'left';
     const levelTitle = core.localizedLevel();
@@ -773,67 +783,67 @@ export class CanvasRenderer {
     if (isDuplicateTitle) {
       ctx.fillStyle = '#ffffff';
       ctx.font = `900 18px ${FONT_FAMILY}`;
-      ctx.fillText(levelTitle, 62, 104.5, 210);
+      ctx.fillText(levelTitle, 62, headTop + 22.5, 210);
     } else {
       ctx.fillStyle = '#dceeff';
       ctx.font = `700 10.5px ${FONT_FAMILY}`;
-      ctx.fillText(levelSub, 60, 96);
+      ctx.fillText(levelSub, 60, headTop + 14);
 
       ctx.fillStyle = '#ffffff';
       ctx.font = `900 16px ${FONT_FAMILY}`;
-      ctx.fillText(levelTitle, 60, 113, 210);
+      ctx.fillText(levelTitle, 60, headTop + 31, 210);
     }
 
     // 3-star goal on right
     const starTex = res.get('star-earned');
-    if (starTex) ctx.drawImage(starTex, 286, 89, 14, 14);
+    if (starTex) ctx.drawImage(starTex, 286, headTop + 7, 14, 14);
     ctx.fillStyle = '#f8f2cf';
     ctx.font = `700 10px ${FONT_FAMILY}`;
-    ctx.fillText(core.t('target'), 303, 96);
+    ctx.fillText(core.t('target'), 303, headTop + 14);
     ctx.fillStyle = '#ffe58d';
     ctx.font = `900 13px ${FONT_FAMILY}`;
-    ctx.fillText(`≤ ${level.reference}${p.language === 'zh' ? ' 步' : ''}`, 286, 114);
+    ctx.fillText(`≤ ${level.reference}${p.language === 'zh' ? ' 步' : ''}`, 286, headTop + 32);
 
     // 2. Status Bar (y: 130..164)
-    this.fillRoundRect(ctx, 12, 130, 351, 34, 8, '#edf7ff', '#80acd1', 1.8);
+    this.fillRoundRect(ctx, 12, statusTop, 351, 34, 8, '#edf7ff', '#80acd1', 1.8);
     ctx.textAlign = 'left';
     ctx.fillStyle = '#678298';
     ctx.font = `700 11px ${FONT_FAMILY}`;
-    ctx.fillText(core.t('moves'), 22, 147);
+    ctx.fillText(core.t('moves'), 22, statusTop + 17);
     ctx.fillStyle = '#244d72';
     ctx.font = `900 20px ${FONT_FAMILY}`;
     const moveText = String(core.session.moves).padStart(2, '0');
-    ctx.fillText(moveText, 54, 147.5);
+    ctx.fillText(moveText, 54, statusTop + 17.5);
     if (core.session.stepLimit !== null) {
       ctx.fillStyle = '#67839b';
       ctx.font = `800 11.5px ${FONT_FAMILY}`;
-      ctx.fillText(`/${core.session.stepLimit}`, 82, 149);
+      ctx.fillText(`/${core.session.stepLimit}`, 82, statusTop + 19);
     }
 
     ctx.textAlign = 'center';
     ctx.fillStyle = core.session.phase === 'won' ? '#d97706' : '#26618e';
     ctx.font = `800 14px ${FONT_FAMILY}`;
-    ctx.fillText(`💡 ${core.session.circuit.lit.size} / ${level.goals.length}`, 182, 147.5);
+    ctx.fillText(`💡 ${core.session.circuit.lit.size} / ${level.goals.length}`, 182, statusTop + 17.5);
 
     if (core.session.running && core.session.timeLeft !== null) {
       const urgent = core.session.timeLeft <= 10;
       ctx.textAlign = 'right';
       ctx.fillStyle = urgent ? '#dc2626' : '#26618e';
       ctx.font = `900 14px ${FONT_FAMILY}`;
-      ctx.fillText(`⏱ ${Math.ceil(core.session.timeLeft)}${p.language === 'zh' ? '秒' : 's'}`, 352, 147.5);
+      ctx.fillText(`⏱ ${Math.ceil(core.session.timeLeft)}${p.language === 'zh' ? '秒' : 's'}`, 352, statusTop + 17.5);
     } else {
       const earned = core.getAttemptStars();
       const emptyStarTex = res.get('star-empty');
       for (let s = 0; s < 3; s++) {
         const tex = s < earned ? starTex : emptyStarTex;
-        if (tex) ctx.drawImage(tex, 294 + s * 20, 137, 19, 19);
+        if (tex) ctx.drawImage(tex, 294 + s * 20, statusTop + 7, 19, 19);
       }
     }
 
     // 3. Circuit Board Frame (y: 170..508 -> 338x338 centered!)
     const frameSize = 338;
-    const frameX = (LOGICAL_WIDTH - frameSize) / 2;
-    const frameY = 170;
+    const frameX = (this.vw - frameSize) / 2;
+    const frameY = statusTop + 40 + Math.max(0, this.vh - 667) * 0.42;
     this.fillRoundRect(ctx, frameX, frameY + 5, frameSize, frameSize, 10, '#355d83');
     this.fillRoundRect(ctx, frameX, frameY, frameSize, frameSize, 10, '#d8e6f1', '#507ea6', 2);
 
@@ -874,7 +884,7 @@ export class CanvasRenderer {
       ctx.fillStyle = '#5b421f';
       ctx.font = `700 11px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
-      ctx.fillText(`🐱 ${core.catBubbleText}`, LOGICAL_WIDTH / 2, frameY + 22, 304);
+      ctx.fillText(`🐱 ${core.catBubbleText}`, this.vw / 2, frameY + 22, 304);
     }
 
 
@@ -901,10 +911,10 @@ export class CanvasRenderer {
 
     const btnW = 78;
     const gap = 11;
-    const startX = (LOGICAL_WIDTH - (btnW * 4 + gap * 3)) / 2;
+    const startX = (this.vw - (btnW * 4 + gap * 3)) / 2;
     actions.forEach((act, idx) => {
       const bx = startX + idx * (btnW + gap);
-      const by = 558;
+      const by = this.vh - 109;
       const bh = 84;
       const isArmedTool = core.armedTool === act.kind;
       const isLockedForMode = act.kind !== 'hint' && !core.session.running;
@@ -1454,9 +1464,9 @@ export class CanvasRenderer {
   }
 
   private drawLevelsScreen(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager): void {
-    const startY = SAFE_TOP + 46;
+    const startY = this.vt + 46;
     ctx.fillStyle = 'rgba(240, 248, 255, 0.97)';
-    ctx.fillRect(0, startY - 2, LOGICAL_WIDTH, LOGICAL_HEIGHT - startY + 2);
+    ctx.fillRect(0, startY - 2, this.vw, this.vh - startY + 2);
 
     // Subheader with Back button calling origin-aware goBack()
     this.fillRoundRect(ctx, 12, startY + 6, 68, 32, 8, '#e3f1fe', '#80b0db', 1.5);
@@ -1472,11 +1482,11 @@ export class CanvasRenderer {
     ctx.fillText(`${core.t('levels')} · 120`, 92, startY + 22.5);
 
     const clipY = startY + 44;
-    const clipH = LOGICAL_HEIGHT - clipY;
+    const clipH = this.vh - clipY;
 
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, clipY, LOGICAL_WIDTH, clipH);
+    ctx.rect(0, clipY, this.vw, clipH);
     ctx.clip();
 
     const meta = core.getMetaSummary();
@@ -1504,7 +1514,7 @@ export class CanvasRenderer {
       const cellW = 54;
       const cellH = 48;
       const gap = 5;
-      const leftX = (LOGICAL_WIDTH - (cols * cellW + (cols - 1) * gap)) / 2;
+      const leftX = (this.vw - (cols * cellW + (cols - 1) * gap)) / 2;
       const regionLevels = LEVELS.filter((l) => l.region === regionIdx);
       regionLevels.forEach((lvl, slotIdx) => {
         const col = slotIdx % cols;
@@ -1515,7 +1525,7 @@ export class CanvasRenderer {
         const count = core.session.progress.stars[lvl.id - 1];
         const isCurrent = lvl.id === core.session.level.id;
 
-        if (cy + cellH >= clipY && cy <= LOGICAL_HEIGHT) {
+        if (cy + cellH >= clipY && cy <= this.vh) {
           this.fillRoundRect(
             ctx, cx, cy, cellW, cellH, 8,
             locked ? '#e1ecf6' : isCurrent ? '#fff4d1' : '#ffffff',
@@ -1553,7 +1563,7 @@ export class CanvasRenderer {
 
   private drawOverlay(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
     ctx.fillStyle = 'rgba(14, 32, 52, 0.65)';
-    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    ctx.fillRect(0, 0, this.vw, this.vh);
 
     const ov = core.session.overlay;
     if (ov === 'skins') {
@@ -1743,9 +1753,9 @@ export class CanvasRenderer {
 
   private drawWorkshopModal(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
     const mx = 14;
-    const my = SAFE_TOP + 22;
+    const my = this.vt + 22;
     const mw = 347;
-    const mh = LOGICAL_HEIGHT - my - 20;
+    const mh = this.vh - my - 20;
     this.fillRoundRect(ctx, mx, my + 5, mw, mh, 14, '#3a6287');
     this.fillRoundRect(ctx, mx, my, mw, mh, 14, '#f0f8ff', '#80b1db', 2);
 
@@ -2097,11 +2107,11 @@ export class CanvasRenderer {
     ctx.save();
     ctx.font = `800 12px ${FONT_FAMILY}`;
     const tw = Math.min(340, Math.max(140, ctx.measureText(message).width + 28));
-    const tx = (LOGICAL_WIDTH - tw) / 2;
-    this.fillRoundRect(ctx, tx, LOGICAL_HEIGHT - 54, tw, 32, 16, 'rgba(20, 44, 68, 0.92)', '#90bce2', 1.4);
+    const tx = (this.vw - tw) / 2;
+    this.fillRoundRect(ctx, tx, this.vh - 54, tw, 32, 16, 'rgba(20, 44, 68, 0.92)', '#90bce2', 1.4);
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
-    ctx.fillText(message, LOGICAL_WIDTH / 2, LOGICAL_HEIGHT - 38, tw - 16);
+    ctx.fillText(message, this.vw / 2, this.vh - 38, tw - 16);
     ctx.restore();
   }
 }

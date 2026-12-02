@@ -56,7 +56,7 @@ const frame = (timeMs: number) => {
   lastTime = timeMs;
   core.update(dt);
   const { ctx } = adapter.getCanvas();
-  renderer.render(ctx, core, resources, timeMs);
+  renderer.render(ctx, core, resources, timeMs, adapter.getCanvas());
   adapter.requestFrame(frame);
 };
 

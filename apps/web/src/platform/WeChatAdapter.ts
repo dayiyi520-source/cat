@@ -37,20 +37,28 @@ export class WeChatAdapter implements PlatformAdapter {
   constructor() {
     const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
     this.dpr = Math.min(3, Math.max(1, info.pixelRatio || 2));
-    this.width = info.windowWidth || LOGICAL_WIDTH;
-    this.height = info.windowHeight || LOGICAL_HEIGHT;
+    const screenW = info.windowWidth || LOGICAL_WIDTH;
+    const screenH = info.windowHeight || LOGICAL_HEIGHT;
+    // Design width stays 375; the logical height grows with the device so the
+    // canvas always fills the screen (no letterboxing, no black band).
+    const scale = screenW / LOGICAL_WIDTH;
+    this.width = LOGICAL_WIDTH;
+    this.height = screenH / scale;
+    this.safeTop = 34;
     try {
       const capsule = wx.getMenuButtonBoundingClientRect?.();
-      if (capsule?.bottom) this.safeTop = capsule.bottom;
+      if (capsule?.bottom) this.safeTop = capsule.bottom / scale;
     } catch { /* capsule is optional */ }
 
+    this.ensureAudio();
+
     this.canvas = wx.createCanvas();
-    this.canvas.width = this.width * this.dpr;
-    this.canvas.height = this.height * this.dpr;
+    this.canvas.width = screenW * this.dpr;
+    this.canvas.height = screenH * this.dpr;
     const ctx = this.canvas.getContext('2d');
     if (!ctx) throw new Error('wx canvas 2d context unavailable');
     this.ctx = ctx;
-    this.ctx.scale(this.dpr, this.dpr);
+    this.ctx.scale(scale * this.dpr, scale * this.dpr);
   }
 
   getCanvas(): CanvasMetrics {
