@@ -77,20 +77,40 @@ await rm(bundles, { recursive: true, force: true });
 await mkdir(generated, { recursive: true });
 const map = {};
 
+// WeChat rejects .webp inside the package (file whitelist), so every shared
+// asset ships as PNG/JPEG; `--webp` keeps the originals for browser builds.
 async function emit(bundle, id, subdir, jpeg = false) {
   const asset = entries.get(id);
   if (!asset) throw new Error(`Unknown art id: ${id}`);
   const source = new URL(asset.file, artSource);
-  const base = asset.file.split('/').pop().replace(/\.[^.]+$/, '');
-  const name = jpeg && !keepWebp ? `${base}.jpg` : asset.file.split('/').pop();
+  const original = asset.file.split('/').pop();
+  const base = original.replace(/\.[^.]+$/, '');
+  const isWebp = original.endsWith('.webp');
+  const name = keepWebp ? original : jpeg ? `${base}.jpg` : isWebp ? `${base}.png` : original;
   const target = new URL(`${bundle}/${subdir}/${name}`, bundles);
   await mkdir(new URL('./', target), { recursive: true });
-  if (jpeg && !keepWebp) {
+  if (!keepWebp && jpeg) {
     await run('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '82', fileURLToPath(source), '--out', fileURLToPath(target)]);
+  } else if (!keepWebp && isWebp) {
+    await run('sips', ['-s', 'format', 'png', fileURLToPath(source), '--out', fileURLToPath(target)]);
   } else {
     await cp(source, target);
   }
+  if (!keepWebp) {
+    const maxSide = maxSideFor(id);
+    if (maxSide) await run('sips', ['-Z', String(maxSide), fileURLToPath(target)]).catch(() => undefined);
+  }
   map[id] = [bundle, `${subdir}/${name.replace(/\.[^.]+$/, '')}`];
+}
+
+// WeChat subpackages cap at 4 MB, so oversized art is capped to the size it is
+// actually drawn at (the canvas renders at 375x667 logical pixels).
+function maxSideFor(id) {
+  if (id === 'results-panel' || id === 'settings-panel') return 560;
+  if (id.startsWith('logo-')) return 300;
+  if (id.startsWith('tile-') || id.startsWith('button-') || id.startsWith('fx-')) return 200;
+  if (id.startsWith('star-') || id.startsWith('level-') || id.startsWith('action-')) return 200;
+  return 240;
 }
 
 for (const id of SHARED) await emit('art', id, id.split('-')[0].replace(/^(tile|button)$/, '$1s'));
@@ -105,7 +125,7 @@ if (await exists(catDir)) {
     await cp(new URL(fileName, catDir), target);
     // Cocos only draws the cat at ~310px; downscale so the art bundle stays small.
     if (!keepWebp) {
-      await run('sips', ['-Z', '520', fileURLToPath(target)]).catch(() => undefined);
+      await run('sips', ['-Z', '440', fileURLToPath(target)]).catch(() => undefined);
     }
     map[`cat-${pose}`] = ['art', `cat/cat-${pose}`];
   }
