@@ -23,7 +23,7 @@ const bundles = new URL('assets/bundles/', project);
 const generated = new URL('assets/scripts/generated/', project);
 const keepWebp = process.argv.includes('--webp');
 
-const CORE_MODULES = ['rules.ts', 'levels.ts', 'campaign.ts', 'generate.ts', 'session.ts', 'save.ts', 'i18n.ts', 'hint.ts', 'analytics.ts'];
+const CORE_MODULES = ['rules.ts', 'levels.ts', 'campaign.ts', 'generate.ts', 'session.ts', 'save.ts', 'i18n.ts', 'hint.ts', 'analytics.ts', 'house.ts'];
 
 // Only what the Cocos client actually renders. Anything missing here stays out
 // of the download (characters, props, thumbnails, unused effects).
@@ -103,6 +103,10 @@ if (await exists(catDir)) {
     const target = new URL(`art/cat/${fileName}`, bundles);
     await mkdir(new URL('./', target), { recursive: true });
     await cp(new URL(fileName, catDir), target);
+    // Cocos only draws the cat at ~310px; downscale so the art bundle stays small.
+    if (!keepWebp) {
+      await run('sips', ['-Z', '520', fileURLToPath(target)]).catch(() => undefined);
+    }
     map[`cat-${pose}`] = ['art', `cat/cat-${pose}`];
   }
 }
