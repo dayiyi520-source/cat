@@ -13,3 +13,7 @@ tmp/
 
 # WeChat canvas build output
 dist-wechat/
+
+# WeChat DevTools artifacts opened at repo root
+/project.config.json
+/project.private.config.json
