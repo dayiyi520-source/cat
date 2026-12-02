@@ -88,3 +88,19 @@ test('shuffle never solves the board and keeps the move count', () => {
   }
   void level;
 });
+
+test('daily chest grants once per day and feeds hint shards', () => {
+  const session = new GameSession(defaultProgress(), () => {});
+  assert.equal(session.refreshDailyBox('2026-12-02'), true);
+  assert.equal(session.canOpenDailyBox, true);
+  const reward = session.openDailyBox();
+  assert(reward);
+  assert(reward.power >= 30 && reward.power <= 50);
+  assert.equal(session.progress.coins, reward.power);
+  assert.equal(session.progress.dailyBoxOpened, 1);
+  assert.equal(session.openDailyBox(), null, 'only one free chest per day');
+  session.refreshDailyBox('2026-12-02');
+  assert.equal(session.canOpenDailyBox, false, 'same day stays claimed');
+  session.refreshDailyBox('2026-12-03');
+  assert.equal(session.canOpenDailyBox, true, 'new day resets');
+});

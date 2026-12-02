@@ -73,6 +73,9 @@ export interface Progress {
   dailyCleared: number;
   dailyRewarded: boolean;
   bestEndless: number;
+  dailyBoxDay: string;
+  dailyBoxOpened: number;
+  hintFragments: number;
 }
 
 export const DAILY_HINTS = 3;
@@ -110,6 +113,7 @@ export function defaultProgress(): Progress {
     muted: false, reducedMotion: false, language: 'zh', resume: null,
     coins: 0, hintCredits: 0, dailyHints: 3, hintDay: '',
     dailyDay: '', dailyCleared: 0, dailyRewarded: false, bestEndless: 0,
+    dailyBoxDay: '', dailyBoxOpened: 0, hintFragments: 0,
   };
 }
 
@@ -137,6 +141,9 @@ export function parseProgress(raw: string | null): Progress {
     if (integer(data.dailyCleared, 0, 3)) base.dailyCleared = data.dailyCleared;
     base.dailyRewarded = data.dailyRewarded === true;
     if (integer(data.bestEndless, 0, 1_000_000)) base.bestEndless = data.bestEndless;
+    if (typeof data.dailyBoxDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.dailyBoxDay)) base.dailyBoxDay = data.dailyBoxDay;
+    if (integer(data.dailyBoxOpened, 0, 3)) base.dailyBoxOpened = data.dailyBoxOpened;
+    if (integer(data.hintFragments, 0, 9)) base.hintFragments = data.hintFragments;
     if (data.tools && typeof data.tools === 'object') {
       if (integer(data.tools.drill, 0, 999)) base.tools.drill = data.tools.drill;
       if (integer(data.tools.patch, 0, 999)) base.tools.patch = data.tools.patch;

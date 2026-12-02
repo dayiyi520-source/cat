@@ -63,6 +63,13 @@ export class GameCore {
   homePoseIndex = 0;
   catPose: CatPoseId = 'idle';
   catPoseTtl = 0;
+  clockMs = 0;
+  litAt: Record<number, number> = {};
+  flowStartedAt = -10000;
+  comboCount = 0;
+  comboTtl = 0;
+  shakeTtl = 0;
+  boxFlashTtl = 0;
   catBubbleText = '';
   catBubbleTtl = 0;
   private lastRegionSeen = -1;
@@ -110,6 +117,7 @@ export class GameCore {
     const today = this.adapter.getDayKey();
     this.session.refreshDailyHints(today);
     this.session.refreshDailyChallenge(today);
+    this.session.refreshDailyBox(today);
     this.session.openHome();
     this.adapter.setMuted(this.session.progress.muted);
     this.syncTitle();
@@ -186,17 +194,33 @@ export class GameCore {
       this.flashes.push({ cell: change.cell, color: '#fbbf24', ttl: 0.42, maxTtl: 0.42 });
     }
 
-    if (change.newlyLit?.length && change.type !== 'win') {
+    if (change.newlyLit?.length) {
       this.play('light');
       for (const c of change.newlyLit) {
         this.flashes.push({ cell: c, color: '#fde047', ttl: 0.45, maxTtl: 0.45 });
+        this.litAt[c] = this.clockMs;
       }
-      if (this.session.screen === 'game') {
+      this.flowStartedAt = this.clockMs;
+      if (change.newlyLit.length >= 2) {
+        this.comboCount = change.newlyLit.length;
+        this.comboTtl = 1.3;
+        this.shakeTtl = this.session.progress.reducedMotion ? 0 : 0.18;
+        this.catPose = 'celebrate';
+        this.catPoseTtl = 1.4;
+      }
+      if (this.session.screen === 'game' && change.type !== 'win') {
         this.showCatSpeech(this.pickSceneLine(this.session.level.region), 'wave', 2.4);
       }
     }
 
     if (change.type === 'win') {
+      if (this.session.level.goals.length >= 2) {
+        this.comboCount = this.session.level.goals.length;
+        this.comboTtl = 1.35;
+        this.shakeTtl = this.session.progress.reducedMotion ? 0 : 0.18;
+        this.catPose = 'celebrate';
+        this.catPoseTtl = 1.6;
+      }
       this.play('complete');
       this.armedTool = null;
       this.catPose = this.session.progress.catVictoryPose;
@@ -223,6 +247,24 @@ export class GameCore {
       this.pendingOverlay = 'fail';
       this.pendingOverlayTtl = this.session.progress.reducedMotion ? 0.05 : 0.3;
     }
+  }
+
+  openDailyBox(): void {
+    const reward = this.session.openDailyBox();
+    if (!reward) {
+      this.showToast(this.t('boxClaimed'));
+      return;
+    }
+    this.play('complete');
+    this.boxFlashTtl = 1.1;
+    this.showToast(this.t('boxReward', { power: reward.power, frag: reward.fragments }));
+    this.showCatSpeech(this.t('boxReward', { power: reward.power, frag: reward.fragments }), 'celebrate', 3.2);
+  }
+
+  currentTheme(): 'street' | 'campus' | 'station' | 'square' {
+    if (this.session.running && this.session.run?.kind === 'endless') return 'station';
+    const keys = ['street', 'campus', 'station', 'square'] as const;
+    return keys[this.session.level.region] ?? 'street';
   }
 
   play(sound: SoundName): void {
@@ -271,6 +313,10 @@ export class GameCore {
 
   update(dt: number): void {
     if (!this.ready) return;
+    this.clockMs += dt * 1000;
+    if (this.comboTtl > 0) this.comboTtl = Math.max(0, this.comboTtl - dt);
+    if (this.shakeTtl > 0) this.shakeTtl = Math.max(0, this.shakeTtl - dt);
+    if (this.boxFlashTtl > 0) this.boxFlashTtl = Math.max(0, this.boxFlashTtl - dt);
 
     // Smooth tile angles
     const reduced = this.session.progress.reducedMotion;

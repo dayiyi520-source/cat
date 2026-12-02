@@ -23,6 +23,10 @@ export class CanvasRenderer {
     core.clearRegions();
     ctx.save();
     ctx.textBaseline = 'middle';
+    if (core.shakeTtl > 0 && !core.session.progress.reducedMotion) {
+      const power = (core.shakeTtl / 0.18) * 2.6;
+      ctx.translate(Math.sin(core.clockMs / 24) * power, Math.cos(core.clockMs / 21) * power * 0.7);
+    }
 
     if (!res.loaded) {
       this.drawLoading(ctx, core, res);
@@ -31,7 +35,7 @@ export class CanvasRenderer {
     }
 
     // 1. Background sky/district art
-    this.drawBackdrop(ctx, core, res);
+    this.drawBackdrop(ctx, core, res, timeMs);
 
     // 2. Safe top status clearance (protects against phone bezel / WeChat capsule)
     this.drawSafeTopBar(ctx);
@@ -372,12 +376,11 @@ export class CanvasRenderer {
     ctx.fillText(core.loadError ? core.t('loadError') : core.t('loading'), LOGICAL_WIDTH / 2, 398);
   }
 
-  private drawBackdrop(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager): void {
-    const keys = ['background-street', 'background-campus', 'background-station', 'background-square'];
-    const regIdx = core.session.screen === 'home'
-      ? Math.min(3, Math.floor(core.session.progress.lastLevel / 30))
-      : core.session.level.region;
-    const bg = res.get(keys[regIdx] ?? 'background-street');
+  private drawBackdrop(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
+    const theme = core.currentTheme();
+    const order = ['street', 'campus', 'station', 'square'];
+    const regIdx = Math.max(0, order.indexOf(theme));
+    const bg = res.get(`background-${theme}`);
     if (bg) {
       const sized = bg as { width?: number; height?: number };
       const imgW = sized.width || 1536;
@@ -386,12 +389,76 @@ export class CanvasRenderer {
       const dw = imgW * scale;
       const dh = imgH * scale;
       ctx.drawImage(bg, (LOGICAL_WIDTH - dw) / 2, (LOGICAL_HEIGHT - dh) / 2, dw, dh);
-      ctx.fillStyle = 'rgba(218, 238, 255, 0.22)';
-      ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     } else {
       ctx.fillStyle = '#b7d7ed';
       ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     }
+    void regIdx;
+
+    // Theme grade: one tint per district so the same art reads differently.
+    const tints: Record<string, string> = {
+      street: 'rgba(255, 176, 92, 0.18)',
+      campus: 'rgba(150, 214, 255, 0.10)',
+      station: 'rgba(24, 38, 82, 0.34)',
+      square: 'rgba(74, 42, 124, 0.22)',
+    };
+    ctx.fillStyle = tints[theme] ?? tints.street;
+    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    this.drawWeather(ctx, theme, timeMs);
+  }
+
+  private drawWeather(ctx: CanvasRenderingContext2D, theme: string, timeMs: number): void {
+    const t = timeMs / 1000;
+    ctx.save();
+    if (theme === 'station') {
+      // Rain streaks + occasional lightning.
+      ctx.strokeStyle = 'rgba(196, 224, 255, 0.35)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 46; i++) {
+        const x = ((i * 97 + t * 130) % (LOGICAL_WIDTH + 40)) - 20;
+        const y = ((i * 151 + t * 620) % (LOGICAL_HEIGHT + 80)) - 40;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - 5, y + 14);
+        ctx.stroke();
+      }
+      const flash = Math.sin(t * 1.7);
+      if (flash > 0.992) {
+        ctx.fillStyle = `rgba(214, 235, 255, ${(flash - 0.992) * 40})`;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+      }
+    } else if (theme === 'street') {
+      // Warm dust motes drifting with the dusk.
+      for (let i = 0; i < 16; i++) {
+        const x = (i * 71 + Math.sin(t * 0.6 + i) * 22) % LOGICAL_WIDTH;
+        const y = ((i * 113 - t * 18) % LOGICAL_HEIGHT + LOGICAL_HEIGHT) % LOGICAL_HEIGHT;
+        ctx.fillStyle = 'rgba(255, 214, 140, 0.35)';
+        ctx.beginPath();
+        ctx.arc(x, y, 2.2 + (i % 3) * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (theme === 'campus') {
+      for (let i = 0; i < 18; i++) {
+        const x = (i * 63 + t * 9) % LOGICAL_WIDTH;
+        const y = (i * 89 + Math.sin(t * 0.9 + i * 0.7) * 14) % LOGICAL_HEIGHT;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.30)';
+        ctx.beginPath();
+        ctx.arc(x, y, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      // Festival bokeh lights.
+      for (let i = 0; i < 18; i++) {
+        const x = (i * 83 + Math.sin(t * 0.4 + i) * 12) % LOGICAL_WIDTH;
+        const y = (i * 59 + Math.cos(t * 0.5 + i) * 10) % LOGICAL_HEIGHT;
+        const r = 3 + (i % 4) * 2.4;
+        ctx.fillStyle = `rgba(255, 214, 120, ${0.10 + 0.10 * Math.sin(t + i)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
   }
 
   private drawSafeTopBar(ctx: CanvasRenderingContext2D): void {
@@ -416,12 +483,18 @@ export class CanvasRenderer {
     const meta = core.getMetaSummary();
 
     // Left: Coins pill + Stars pill only
-    this.fillRoundRect(ctx, 14, y + 9, 72, 26, 13, '#fff6d6', '#e0b852', 1.4);
-    ctx.fillStyle = '#d9931c';
+    this.fillRoundRect(ctx, 14, y + 9, 72, 26, 13, '#eaf7ff', '#7db4dd', 1.4);
+    ctx.fillStyle = '#f0a021';
     ctx.beginPath();
-    ctx.arc(27, y + 22, 6, 0, Math.PI * 2);
+    ctx.moveTo(28.5, y + 14.5);
+    ctx.lineTo(23.5, y + 23.5);
+    ctx.lineTo(26.6, y + 23.5);
+    ctx.lineTo(24.8, y + 30);
+    ctx.lineTo(31.2, y + 20.6);
+    ctx.lineTo(27.8, y + 20.6);
+    ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#7f5011';
+    ctx.fillStyle = '#1d4f79';
     ctx.font = `800 12.5px ${FONT_FAMILY}`;
     ctx.textAlign = 'left';
     ctx.fillText(String(meta.coins), 37, y + 22.5);
@@ -479,6 +552,21 @@ export class CanvasRenderer {
     this.drawCartoonIconButton(ctx, 18, topY, 40, '#ffbe3d', '#f27c14', '#a84705', '?');
     core.addRegion({ id: 'home-help', x: 14, y: topY - 4, w: 48, h: 48, onTap: () => core.openHelp() });
 
+    const chestX = 80;
+    const chestReady = core.session.canOpenDailyBox;
+    this.drawCartoonIconButton(ctx, chestX, topY, 40, chestReady ? '#fbbf24' : '#cbd5e1', chestReady ? '#d97706' : '#94a3b8', '#7c4a03', '🎁');
+    if (chestReady) {
+      const pulse = 0.6 + Math.abs(Math.sin(Date.now() / 380)) * 0.4;
+      ctx.fillStyle = `rgba(239, 68, 68, ${pulse})`;
+      ctx.beginPath();
+      ctx.arc(chestX + 34, topY + 6, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+    core.addRegion({ id: 'home-chest', x: chestX - 4, y: topY - 4, w: 48, h: 48, onTap: () => core.openDailyBox() });
+
     this.drawCartoonIconButton(ctx, 254, topY, 40, '#38bdf8', '#0284c7', '#0369a1', '🎨');
     core.addRegion({ id: 'home-workshop-top', x: 250, y: topY - 4, w: 48, h: 48, onTap: () => core.openWorkshop('bulbs') });
 
@@ -533,7 +621,7 @@ export class CanvasRenderer {
     ctx.font = `800 12px ${FONT_FAMILY}`;
     this.drawOutlinedText(
       ctx,
-      `⭐ ${meta.stars}   ·   🪙 ${meta.coins}   ·   ${core.t('clearedCount', { done: meta.cleared, total: meta.total })}`,
+      `⭐ ${meta.stars}   ·   ⚡ ${meta.coins}   ·   ${core.t('clearedCount', { done: meta.cleared, total: meta.total })}`,
       LOGICAL_WIDTH / 2,
       cardY + 91,
       '#fffdf5',
@@ -744,6 +832,32 @@ export class CanvasRenderer {
 
     this.drawBoard(ctx, core, res, frameX + 10, frameY + 10, frameSize - 20, timeMs);
 
+    // Theme tag floating on the board frame edge
+    const themeKey = { street: 'themeDusk', campus: 'themeMorning', station: 'themeRain', square: 'themeFestival' } as const;
+    const themeText = core.t(themeKey[core.currentTheme()]);
+    ctx.font = `800 10px ${FONT_FAMILY}`;
+    const chipW = ctx.measureText(themeText).width + 26;
+    const chipY = frameY + frameSize - 9;
+    this.fillRoundRect(ctx, frameX + 8, chipY, chipW, 18, 9, 'rgba(16, 38, 60, 0.92)', '#f2c14e', 1.2);
+    ctx.fillStyle = '#ffe9a8';
+    ctx.textAlign = 'left';
+    ctx.fillText(`⚡ ${themeText}`, frameX + 16, chipY + 9.5);
+
+    // Combo burst
+    if (core.comboTtl > 0) {
+      const age = 1.3 - core.comboTtl;
+      const scale = 0.7 + Math.min(0.45, age * 2.4);
+      const alpha = core.comboTtl < 0.35 ? core.comboTtl / 0.35 : 1;
+      ctx.save();
+      ctx.translate(frameX + frameSize / 2, frameY + frameSize / 2 - 6);
+      ctx.scale(scale, scale);
+      ctx.globalAlpha = alpha;
+      ctx.textAlign = 'center';
+      ctx.font = `900 26px ${FONT_FAMILY}`;
+      this.drawOutlinedText(ctx, `⚡ 超导连击 ×${core.comboCount}`, 0, 0, '#fff7c2', '#a34a05', 6);
+      ctx.restore();
+    }
+
     // 4. Cat speech toast over bottom of frame if active
     if (core.catBubbleText && core.catBubbleTtl > 0) {
       this.fillRoundRect(ctx, 28, frameY + 6, 319, 32, 9, 'rgba(255, 253, 242, 0.95)', '#dfb457', 1.5);
@@ -886,8 +1000,15 @@ export class CanvasRenderer {
       const drawDim = cellSize * geometry.displayScale;
       const angleDeg = canRotateTile(tile) ? (core.visualAngles[idx] ?? core.session.rotations[idx] * 90) : tile.initial * 90;
 
+      const litAge = tile.kind === 'bulb' && core.litAt[idx] !== undefined
+        ? core.clockMs - core.litAt[idx]
+        : 99999;
+      const pop = litAge < 520
+        ? 1 + 0.22 * Math.exp(-litAge / 150) * Math.sin(litAge / 34)
+        : 1;
       ctx.save();
       ctx.translate(at.x, at.y);
+      if (pop !== 1) ctx.scale(pop, pop);
       if (tile.kind === 'empty') ctx.globalAlpha = 0.42;
       else if (tile.kind === 'bridge') ctx.globalAlpha = 0.75;
       else if (tile.kind === 'rock') ctx.globalAlpha = 0.88;
@@ -897,6 +1018,17 @@ export class CanvasRenderer {
       if (tex) ctx.drawImage(tex, -drawDim / 2, -drawDim / 2, drawDim, drawDim);
       ctx.restore();
 
+      if (tile.kind === 'bulb' && litAge < 360) {
+        const ratio = litAge / 360;
+        ctx.save();
+        ctx.globalAlpha = 1 - ratio;
+        ctx.strokeStyle = '#fff6c9';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(at.x, at.y, cellSize * (0.5 + ratio * 0.45), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
       if (tile.kind === 'bridge') this.drawBridgeLower(ctx, at.x, at.y, cellSize);
       if (tile.kind === 'rock') this.drawRockTile(ctx, at.x, at.y, cellSize);
       if (tile.kind === 'pit') this.drawPitTile(ctx, at.x, at.y, cellSize);
@@ -949,6 +1081,42 @@ export class CanvasRenderer {
             this.drawGlowLine(ctx, at, [{ x: 0, y: 0 }, { x: d.dx * extent(ord), y: d.dy * extent(ord) }], cellSize, idx * 0.163 + ord * 0.29, timeMs);
           }
         });
+      }
+    }
+
+    // 3.5 Current surge: a bright wavefront advancing from the source
+    const surgeAge = core.clockMs - core.flowStartedAt;
+    if (surgeAge >= 0 && surgeAge < 1000) {
+      const depth = new Map<number, number>();
+      depth.set(level.source, 0);
+      const queue = [level.source];
+      const adjacency = new Map<number, number[]>();
+      for (const [a, b] of core.session.circuit.edges) {
+        (adjacency.get(a) ?? adjacency.set(a, []).get(a)!).push(b);
+        (adjacency.get(b) ?? adjacency.set(b, []).get(b)!).push(a);
+      }
+      let maxDepth = 0;
+      for (let head = 0; head < queue.length; head++) {
+        const node = queue[head];
+        const d = depth.get(node) ?? 0;
+        maxDepth = Math.max(maxDepth, d);
+        for (const next of adjacency.get(node) ?? []) {
+          if (depth.has(next)) continue;
+          depth.set(next, d + 1);
+          queue.push(next);
+        }
+      }
+      const progress = Math.min(1, surgeAge / 700);
+      const front = progress * (maxDepth + 1.5);
+      for (const [a, b] of core.session.circuit.edges) {
+        const d = Math.max(depth.get(a) ?? 0, depth.get(b) ?? 0);
+        if (d > front + 0.05 || d < front - 1.6) continue;
+        const pa = positions[a];
+        const pb = positions[b];
+        if (!pa || !pb) continue;
+        const dx = pb.x - pa.x;
+        const dy = pb.y - pa.y;
+        this.drawGlowLine(ctx, pa, [{ x: 0, y: 0 }, { x: dx, y: dy }], cellSize, d * 0.1, timeMs);
       }
     }
 

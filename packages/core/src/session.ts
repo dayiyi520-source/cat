@@ -23,7 +23,7 @@ export interface RunState extends RunLimits {
   total: number;
 }
 export interface Change {
-  type: 'load' | 'rotate' | 'undo' | 'restart' | 'hint' | 'shuffle' | 'screen' | 'settings' | 'tool' | 'win' | 'lose';
+  type: 'load' | 'rotate' | 'undo' | 'restart' | 'hint' | 'shuffle' | 'screen' | 'settings' | 'tool' | 'win' | 'lose' | 'box';
   cell?: number;
   cells?: number[];
   newlyLit?: number[];
@@ -358,6 +358,33 @@ export class GameSession {
     const changed = refreshDaily(this.progress, day);
     if (changed) this.store();
     return changed;
+  }
+
+  refreshDailyBox(day: string): boolean {
+    if (this.progress.dailyBoxDay === day) return false;
+    this.progress.dailyBoxDay = day;
+    this.progress.dailyBoxOpened = 0;
+    this.store();
+    return true;
+  }
+
+  get canOpenDailyBox(): boolean {
+    return this.progress.dailyBoxOpened === 0;
+  }
+
+  openDailyBox(): { power: number; fragments: number } | null {
+    if (!this.canOpenDailyBox) return null;
+    const power = 30 + Math.floor(Math.random() * 21);
+    this.progress.dailyBoxOpened = 1;
+    this.progress.coins += power;
+    this.progress.hintFragments = Math.min(9, this.progress.hintFragments + 1);
+    if (this.progress.hintFragments >= 3) {
+      this.progress.hintFragments -= 3;
+      this.progress.hintCredits += 1;
+    }
+    this.store();
+    this.emit({ type: 'box' });
+    return { power, fragments: this.progress.hintFragments };
   }
 
   refreshDailyChallenge(day: string): boolean {

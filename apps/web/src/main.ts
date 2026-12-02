@@ -13,6 +13,9 @@ const adapter = new WebPlatformAdapter(canvas);
 const resources = new ResourceManager(adapter);
 const core = new GameCore(adapter);
 const renderer = new CanvasRenderer();
+if (import.meta.env.DEV) {
+  (globalThis as Record<string, unknown>).__CORE__ = core;
+}
 
 // Support dev playtest query hook without exposing DOM UI
 const query = new URLSearchParams(location.search);
