@@ -1,0 +1,6 @@
+{
+  "name": "Circuit Craftsman",
+  "description": "Circuit Craftsman, a circuit puzzle adventure to light up the town.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,203 @@
+import { isLanguage } from './i18n';
+import { LEVELS } from './campaign';
+import type { Language } from './i18n';
+import type { ToolKind } from './rules';
+
+export const SAVE_KEY = 'circuit-craftsman-save-v1';
+export const SKINS = [
+  { id: 'sunlight', name: '暖阳', cost: 0, color: '#ffd968', hue: 0 },
+  { id: 'mint', name: '薄荷', cost: 12, color: '#8be3b7', hue: 110 },
+  { id: 'ocean', name: '海蓝', cost: 36, color: '#7ddcf4', hue: 160 },
+  { id: 'rose', name: '玫瑰', cost: 72, color: '#f5a3be', hue: 300 },
+] as const;
+
+export const TOOLS: readonly { id: ToolKind; costCoins: number }[] = [
+  { id: 'drill', costCoins: 15 },
+  { id: 'patch', costCoins: 15 },
+  { id: 'wrench', costCoins: 20 },
+] as const;
+
+export const CAT_ACCESSORIES = [
+  { id: 'none', costCoins: 0, color: '#f3a3a8' },
+  { id: 'goggles', costCoins: 25, color: '#d89b38' },
+  { id: 'scarf', costCoins: 45, color: '#3b8bd0' },
+  { id: 'cape', costCoins: 75, color: '#e16354' },
+  { id: 'crown', costCoins: 120, color: '#f2bd33' },
+] as const;
+
+export type CatPoseId = 'idle' | 'wave' | 'salute' | 'celebrate';
+
+export const CAT_POSES: readonly { id: CatPoseId; costCoins: number }[] = [
+  { id: 'celebrate', costCoins: 0 },
+  { id: 'idle', costCoins: 0 },
+  { id: 'salute', costCoins: 30 },
+  { id: 'wave', costCoins: 45 },
+] as const;
+
+export interface HistoryEntry {
+  cell: number;
+  before: number;
+  cells?: number[];
+  befores?: number[];
+}
+
+export interface Resume {
+  level: number;
+  rotations: number[];
+  moves: number;
+  usedHint: boolean;
+  history: HistoryEntry[];
+}
+
+export interface Progress {
+  version: 1;
+  unlocked: number;
+  stars: number[];
+  bestMoves: (number | null)[];
+  lastLevel: number;
+  skin: string;
+  catAccessory: string;
+  catVictoryPose: CatPoseId;
+  catFailPose: CatPoseId;
+  unlockedItems: string[];
+  tools: { drill: number; patch: number; wrench: number };
+  muted: boolean;
+  reducedMotion: boolean;
+  language: Language;
+  resume: Resume | null;
+  coins: number;
+  hintCredits: number;
+  dailyHints: number;
+  hintDay: string;
+  dailyDay: string;
+  dailyCleared: number;
+  dailyRewarded: boolean;
+  bestEndless: number;
+}
+
+export const DAILY_HINTS = 3;
+
+export function isItemUnlocked(progress: Progress, key: string, costCoins: number): boolean {
+  return costCoins === 0 || progress.unlockedItems.includes(key);
+}
+
+// Daily allowance is stored with the calendar day it belongs to, so the reset
+// works without a server and survives timezone changes on the next launch.
+export function refreshDaily(progress: Progress, day: string): boolean {
+  if (progress.hintDay === day) return false;
+  progress.hintDay = day;
+  progress.dailyHints = DAILY_HINTS;
+  return true;
+}
+
+export function refreshDailyChallenge(progress: Progress, day: string): boolean {
+  if (progress.dailyDay === day) return false;
+  progress.dailyDay = day;
+  progress.dailyCleared = 0;
+  progress.dailyRewarded = false;
+  return true;
+}
+
+export function totalStars(progress: Progress): number {
+  return progress.stars.reduce((sum, stars) => sum + stars, 0);
+}
+
+export function defaultProgress(): Progress {
+  return {
+    version: 1, unlocked: 1, stars: new Array(LEVELS.length).fill(0), bestMoves: new Array(LEVELS.length).fill(null),
+    lastLevel: 0, skin: 'sunlight', catAccessory: 'none', catVictoryPose: 'celebrate', catFailPose: 'idle', unlockedItems: [],
+    tools: { drill: 3, patch: 3, wrench: 3 },
+    muted: false, reducedMotion: false, language: 'zh', resume: null,
+    coins: 0, hintCredits: 0, dailyHints: 3, hintDay: '',
+    dailyDay: '', dailyCleared: 0, dailyRewarded: false, bestEndless: 0,
+  };
+}
+
+const integer = (value: unknown, low: number, high: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= low && value <= high;
+
+export function parseProgress(raw: string | null): Progress {
+  const base = defaultProgress();
+  if (!raw) return base;
+  try {
+    const data = JSON.parse(raw);
+    if (!data || data.version !== 1 || typeof data !== 'object') return base;
+    if (integer(data.unlocked, 1, LEVELS.length)) base.unlocked = data.unlocked;
+    if (Array.isArray(data.stars)) base.stars = base.stars.map((_star, index) => integer(data.stars[index], 0, 3) ? data.stars[index] : 0);
+    if (Array.isArray(data.bestMoves)) base.bestMoves = base.bestMoves.map((_moves, index) => integer(data.bestMoves[index], 0, 1_000_000) ? data.bestMoves[index] : null);
+    if (integer(data.lastLevel, 0, base.unlocked - 1)) base.lastLevel = data.lastLevel;
+    base.muted = data.muted === true;
+    base.reducedMotion = data.reducedMotion === true;
+    if (isLanguage(data.language)) base.language = data.language;
+    if (integer(data.coins, 0, 10_000_000)) base.coins = data.coins;
+    if (integer(data.hintCredits, 0, 999)) base.hintCredits = data.hintCredits;
+    if (integer(data.dailyHints, 0, 99)) base.dailyHints = data.dailyHints;
+    if (typeof data.hintDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.hintDay)) base.hintDay = data.hintDay;
+    if (typeof data.dailyDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.dailyDay)) base.dailyDay = data.dailyDay;
+    if (integer(data.dailyCleared, 0, 3)) base.dailyCleared = data.dailyCleared;
+    base.dailyRewarded = data.dailyRewarded === true;
+    if (integer(data.bestEndless, 0, 1_000_000)) base.bestEndless = data.bestEndless;
+    if (data.tools && typeof data.tools === 'object') {
+      if (integer(data.tools.drill, 0, 999)) base.tools.drill = data.tools.drill;
+      if (integer(data.tools.patch, 0, 999)) base.tools.patch = data.tools.patch;
+      if (integer(data.tools.wrench, 0, 999)) base.tools.wrench = data.tools.wrench;
+    }
+
+    if (Array.isArray(data.unlockedItems)) {
+      const validIds = new Set<string>([
+        ...CAT_ACCESSORIES.filter((a) => a.costCoins > 0).map((a) => `acc:${a.id}`),
+        ...CAT_POSES.filter((p) => p.costCoins > 0).map((p) => `pose:${p.id}`),
+      ]);
+      const filtered = (data.unlockedItems as unknown[]).filter((item): item is string => typeof item === 'string' && validIds.has(item));
+      base.unlockedItems = Array.from(new Set<string>(filtered));
+    }
+    const accessory = CAT_ACCESSORIES.find((a) => a.id === data.catAccessory && isItemUnlocked(base, `acc:${a.id}`, a.costCoins));
+    if (accessory) base.catAccessory = accessory.id;
+    const victoryPose = CAT_POSES.find((p) => p.id === data.catVictoryPose && isItemUnlocked(base, `pose:${p.id}`, p.costCoins));
+    if (victoryPose) base.catVictoryPose = victoryPose.id;
+    const failPose = CAT_POSES.find((p) => p.id === data.catFailPose && isItemUnlocked(base, `pose:${p.id}`, p.costCoins));
+    if (failPose) base.catFailPose = failPose.id;
+
+    const skin = SKINS.find((skin) => skin.id === data.skin && totalStars(base) >= skin.cost);
+    if (skin) base.skin = skin.id;
+    const resume = data.resume;
+    if (resume && integer(resume.level, 0, base.unlocked - 1) && integer(resume.moves, 0, 1_000_000)
+      && Array.isArray(resume.rotations) && resume.rotations.length === (LEVELS[resume.level]?.size ?? 0) ** 2
+      && resume.rotations.every((rotation: unknown) => integer(rotation, 0, 3))) {
+      base.resume = {
+        level: resume.level, rotations: resume.rotations, moves: resume.moves, usedHint: resume.usedHint === true,
+        history: Array.isArray(resume.history) ? resume.history.slice(-1000).filter((entry: any) =>
+          entry && integer(entry.cell, 0, resume.rotations.length - 1) && integer(entry.before, 0, 3)).map((entry: any) => {
+          if (Array.isArray(entry.cells) && Array.isArray(entry.befores) && entry.cells.length === entry.befores.length
+            && entry.cells.every((c: unknown) => integer(c, 0, resume.rotations.length - 1))
+            && entry.befores.every((b: unknown) => integer(b, 0, 3))) {
+            return { cell: entry.cell, before: entry.before, cells: entry.cells, befores: entry.befores };
+          }
+          return { cell: entry.cell, before: entry.before };
+        }) : [],
+      };
+    }
+    return base;
+  } catch {
+    return base;
+  }
+}
+
+// Storage is injected so the same save logic runs in browsers (localStorage)
+// and in WeChat mini-games (wx.getStorageSync / wx.setStorageSync).
+export interface ProgressStore {
+  read(): string | null;
+  write(value: string): boolean;
+}
+
+export function loadProgress(store?: ProgressStore): Progress {
+  if (!store) return defaultProgress();
+  try { return parseProgress(store.read()); }
+  catch { return defaultProgress(); }
+}
+
+export function saveProgress(progress: Progress, store?: ProgressStore): boolean {
+  if (!store) return false;
+  try { return store.write(JSON.stringify(progress)); }
+  catch { return false; }
+}

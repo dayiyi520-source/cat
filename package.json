@@ -1,0 +1,25 @@
+{
+  "name": "circuit-craftsman",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @circuit/web",
+    "build": "npm run build -w @circuit/web",
+    "lint": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pngjs": "^6.0.5",
+    "playwright-core": "^1.65.1",
+    "pngjs": "^7.0.0",
+    "postcss": "^8.5.29",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3"
+  }
+}

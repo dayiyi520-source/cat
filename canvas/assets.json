@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "assets": {
+    "cat-craftsman-standing": {
+      "name": "猫咪小工匠全身立绘",
+      "path": "public/art/circuit-craftsman/characters/apprentice-idle.webp",
+      "description": "金橘色妙脆角耳朵、蓝色工装，手持电钻的猫咪小工匠。"
+    },
+    "cat-craftsman-portrait": {
+      "name": "猫咪小工匠头像",
+      "path": "public/art/circuit-craftsman/characters/apprentice-happy.webp",
+      "description": "与全身立绘保持一致的猫咪小工匠头像。"
+    },
+    "a07d8b7a-8f40-4d6e-83e9-98475594f183": {
+      "name": "游戏概念图",
+      "path": "assets/concept.webp",
+      "libraryAssetId": "a07d8b7a-8f40-4d6e-83e9-98475594f183"
+    },
+    "circuit-v2-final-tile-straight": {
+      "name": "直线导线方块",
+      "path": "public/art/circuit-craftsman/tiles/tile-straight.webp"
+    },
+    "circuit-v2-final-tile-elbow": {
+      "name": "转角导线方块",
+      "path": "public/art/circuit-craftsman/tiles/tile-elbow.webp"
+    },
+    "circuit-v2-final-tile-tee": {
+      "name": "三通导线方块",
+      "path": "public/art/circuit-craftsman/tiles/tile-tee.webp"
+    },
+    "circuit-v2-final-tile-cross": {
+      "name": "十字导线方块",
+      "path": "public/art/circuit-craftsman/tiles/tile-cross.webp"
+    },
+    "circuit-v2-final-tile-bulb-off": {
+      "name": "灯泡方块·未通电",
+      "path": "public/art/circuit-craftsman/tiles/tile-bulb-off.webp"
+    },
+    "circuit-v2-final-tile-bulb-on": {
+      "name": "灯泡方块·已通电",
+      "path": "public/art/circuit-craftsman/tiles/tile-bulb-on.webp"
+    },
+    "circuit-v2-final-tile-power": {
+      "name": "电源方块",
+      "path": "public/art/circuit-craftsman/tiles/tile-power.webp"
+    },
+    "ui-v3-final-settings-panel": {
+      "name": "设置面板底图",
+      "path": "public/art/circuit-craftsman/ui/settings-panel.webp"
+    },
+    "ui-v3-final-background-street": {
+      "name": "街角场景背景",
+      "path": "public/art/circuit-craftsman/runtime/background-street.webp"
+    },
+    "ui-v3-final-background-campus": {
+      "name": "校园场景背景",
+      "path": "public/art/circuit-craftsman/runtime/background-campus.webp"
+    },
+    "ui-v3-final-background-station": {
+      "name": "车站场景背景",
+      "path": "public/art/circuit-craftsman/runtime/background-station.webp"
+    },
+    "ui-v3-final-background-square": {
+      "name": "广场场景背景",
+      "path": "public/art/circuit-craftsman/runtime/background-square.webp"
+    },
+    "localization-v4-logo-reference": {
+      "name": "界面小 Logo",
+      "path": "public/art/circuit-craftsman/branding/logo-small.webp"
+    },
+    "localization-v4-final-logo-en": {
+      "name": "英文 Logo 小图",
+      "path": "public/art/circuit-craftsman/branding/logo-small-en.webp"
+    }
+  }
+}
