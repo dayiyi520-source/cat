@@ -258,7 +258,8 @@ export class GameCore {
     this.play('complete');
     this.boxFlashTtl = 1.1;
     this.showToast(this.t('boxReward', { power: reward.power, frag: reward.fragments }));
-    this.showCatSpeech(this.t('boxReward', { power: reward.power, frag: reward.fragments }), 'celebrate', 3.2);
+    this.catPose = 'celebrate';
+    this.catPoseTtl = 2.2;
   }
 
   currentTheme(): 'street' | 'campus' | 'station' | 'square' {
