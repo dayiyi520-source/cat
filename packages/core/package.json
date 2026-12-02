@@ -9,6 +9,7 @@
     "./levels": "./src/levels.ts",
     "./generate": "./src/generate.ts",
     "./campaign": "./src/campaign.ts",
+    "./house": "./src/house.ts",
     "./session": "./src/session.ts",
     "./save": "./src/save.ts",
     "./i18n": "./src/i18n.ts",

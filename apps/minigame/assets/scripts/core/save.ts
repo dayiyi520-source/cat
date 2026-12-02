@@ -1,5 +1,6 @@
 import { isLanguage } from './i18n';
 import { LEVELS } from './campaign';
+import { HOUSE_IDS } from './house';
 import type { Language } from './i18n';
 import type { ToolKind } from './rules';
 
@@ -76,6 +77,7 @@ export interface Progress {
   dailyBoxDay: string;
   dailyBoxOpened: number;
   hintFragments: number;
+  house: string[];
 }
 
 export const DAILY_HINTS = 3;
@@ -113,7 +115,7 @@ export function defaultProgress(): Progress {
     muted: false, reducedMotion: false, language: 'zh', resume: null,
     coins: 0, hintCredits: 0, dailyHints: 3, hintDay: '',
     dailyDay: '', dailyCleared: 0, dailyRewarded: false, bestEndless: 0,
-    dailyBoxDay: '', dailyBoxOpened: 0, hintFragments: 0,
+    dailyBoxDay: '', dailyBoxOpened: 0, hintFragments: 0, house: [],
   };
 }
 
@@ -144,6 +146,7 @@ export function parseProgress(raw: string | null): Progress {
     if (typeof data.dailyBoxDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.dailyBoxDay)) base.dailyBoxDay = data.dailyBoxDay;
     if (integer(data.dailyBoxOpened, 0, 3)) base.dailyBoxOpened = data.dailyBoxOpened;
     if (integer(data.hintFragments, 0, 9)) base.hintFragments = data.hintFragments;
+    if (Array.isArray(data.house)) base.house = (data.house as unknown[]).filter((id): id is string => typeof id === 'string' && HOUSE_IDS.includes(id));
     if (data.tools && typeof data.tools === 'object') {
       if (integer(data.tools.drill, 0, 999)) base.tools.drill = data.tools.drill;
       if (integer(data.tools.patch, 0, 999)) base.tools.patch = data.tools.patch;

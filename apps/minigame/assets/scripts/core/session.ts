@@ -6,8 +6,9 @@ import type { Circuit, Level, ToolKind } from './rules';
 import { CAT_ACCESSORIES, CAT_POSES, isItemUnlocked, refreshDaily, refreshDailyChallenge, SKINS, TOOLS, totalStars } from './save';
 import type { CatPoseId, HistoryEntry, Progress } from './save';
 import type { Hint } from './hint';
+import { HOUSE_ITEMS, housePowerBonus } from './house';
 
-export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | null;
+export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | null;
 export type RunKind = 'daily' | 'endless';
 
 export interface RunLimits {
@@ -23,7 +24,7 @@ export interface RunState extends RunLimits {
   total: number;
 }
 export interface Change {
-  type: 'load' | 'rotate' | 'undo' | 'restart' | 'hint' | 'shuffle' | 'screen' | 'settings' | 'tool' | 'win' | 'lose' | 'box';
+  type: 'load' | 'rotate' | 'undo' | 'restart' | 'hint' | 'shuffle' | 'screen' | 'settings' | 'tool' | 'win' | 'lose' | 'box' | 'house';
   cell?: number;
   cells?: number[];
   newlyLit?: number[];
@@ -360,6 +361,21 @@ export class GameSession {
     return changed;
   }
 
+  get housePowerBonus(): number {
+    return housePowerBonus(this.progress.house);
+  }
+
+  buyHouseItem(id: string): boolean {
+    const item = HOUSE_ITEMS.find((entry) => entry.id === id);
+    if (!item || this.progress.house.includes(id)) return false;
+    if (this.progress.coins < item.cost) return false;
+    this.progress.coins -= item.cost;
+    this.progress.house.push(id);
+    this.store();
+    this.emit({ type: 'house' });
+    return true;
+  }
+
   refreshDailyBox(day: string): boolean {
     if (this.progress.dailyBoxDay === day) return false;
     this.progress.dailyBoxDay = day;
@@ -399,7 +415,7 @@ export class GameSession {
     let bonus = 0;
     if (cleared >= 3 && !this.progress.dailyRewarded) {
       this.progress.dailyRewarded = true;
-      bonus = 30;
+      bonus = 20 + this.housePowerBonus;
     }
     this.store();
     return bonus;

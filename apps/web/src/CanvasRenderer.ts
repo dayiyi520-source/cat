@@ -5,6 +5,7 @@ import {
 import type { ToolKind } from '@circuit/core/rules';
 import type { CatPoseId } from '@circuit/core/save';
 import geometry from '@circuit/core/geometry';
+import { HOUSE_ITEMS } from '@circuit/core/house';
 import type { GameCore } from './GameCore';
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH, SAFE_TOP } from './PlatformAdapter';
 import type { ResourceManager } from './ResourceManager';
@@ -401,6 +402,8 @@ export class CanvasRenderer {
       campus: 'rgba(150, 214, 255, 0.10)',
       station: 'rgba(24, 38, 82, 0.34)',
       square: 'rgba(74, 42, 124, 0.22)',
+      storm: 'rgba(10, 18, 44, 0.44)',
+      dawn: 'rgba(255, 200, 138, 0.16)',
     };
     ctx.fillStyle = tints[theme] ?? tints.street;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
@@ -410,7 +413,7 @@ export class CanvasRenderer {
   private drawWeather(ctx: CanvasRenderingContext2D, theme: string, timeMs: number): void {
     const t = timeMs / 1000;
     ctx.save();
-    if (theme === 'station') {
+    if (theme === 'station' || theme === 'storm') {
       // Rain streaks + occasional lightning.
       ctx.strokeStyle = 'rgba(196, 224, 255, 0.35)';
       ctx.lineWidth = 1;
@@ -422,12 +425,12 @@ export class CanvasRenderer {
         ctx.lineTo(x - 5, y + 14);
         ctx.stroke();
       }
-      const flash = Math.sin(t * 1.7);
-      if (flash > 0.992) {
+      const flash = Math.sin(t * (theme === 'storm' ? 2.6 : 1.7));
+      if (flash > (theme === 'storm' ? 0.985 : 0.992)) {
         ctx.fillStyle = `rgba(214, 235, 255, ${(flash - 0.992) * 40})`;
         ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
       }
-    } else if (theme === 'street') {
+    } else if (theme === 'dawn' || theme === 'street') {
       // Warm dust motes drifting with the dusk.
       for (let i = 0; i < 16; i++) {
         const x = (i * 71 + Math.sin(t * 0.6 + i) * 22) % LOGICAL_WIDTH;
@@ -566,6 +569,10 @@ export class CanvasRenderer {
       ctx.stroke();
     }
     core.addRegion({ id: 'home-chest', x: chestX - 4, y: topY - 4, w: 48, h: 48, onTap: () => core.openDailyBox() });
+
+    const houseX = 142;
+    this.drawCartoonIconButton(ctx, houseX, topY, 40, '#c084fc', '#7c3aed', '#5b21b6', '🏠');
+    core.addRegion({ id: 'home-house', x: houseX - 4, y: topY - 4, w: 48, h: 48, onTap: () => core.openHouse() });
 
     this.drawCartoonIconButton(ctx, 254, topY, 40, '#38bdf8', '#0284c7', '#0369a1', '🎨');
     core.addRegion({ id: 'home-workshop-top', x: 250, y: topY - 4, w: 48, h: 48, onTap: () => core.openWorkshop('bulbs') });
@@ -833,8 +840,11 @@ export class CanvasRenderer {
     this.drawBoard(ctx, core, res, frameX + 10, frameY + 10, frameSize - 20, timeMs);
 
     // Theme tag floating on the board frame edge
-    const themeKey = { street: 'themeDusk', campus: 'themeMorning', station: 'themeRain', square: 'themeFestival' } as const;
-    const themeText = core.t(themeKey[core.currentTheme()]);
+    const themeKey: Record<string, 'themeDusk' | 'themeMorning' | 'themeRain' | 'themeFestival' | 'themeStorm' | 'themeDawn'> = {
+      street: 'themeDusk', campus: 'themeMorning', station: 'themeRain',
+      square: 'themeFestival', storm: 'themeStorm', dawn: 'themeDawn',
+    };
+    const themeText = core.t(themeKey[core.currentTheme()] ?? 'themeDusk');
     ctx.font = `800 10px ${FONT_FAMILY}`;
     const chipW = ctx.measureText(themeText).width + 26;
     const chipY = frameY + frameSize - 9;
@@ -1554,7 +1564,78 @@ export class CanvasRenderer {
       this.drawLeaderboardModal(ctx, core);
     } else if (ov === 'result' || ov === 'fail') {
       this.drawResultModal(ctx, core, res, timeMs, ov === 'fail');
+    } else if (ov === 'house') {
+      this.drawHouseModal(ctx, core);
     }
+  }
+
+  private drawHouseModal(ctx: CanvasRenderingContext2D, core: GameCore): void {
+    const mx = 16;
+    const my = 96;
+    const mw = 343;
+    const mh = 486;
+    this.fillRoundRect(ctx, mx, my + 6, mw, mh, 18, '#2b4460');
+    this.fillRoundRect(ctx, mx, my, mw, mh, 18, '#f6fbff', '#8fb6d8', 2);
+
+    ctx.textAlign = 'center';
+    ctx.font = `900 22px ${FONT_FAMILY}`;
+    this.drawOutlinedText(ctx, `🏠 ${core.t('houseTitle')}`, mx + mw / 2, my + 32, '#1e4e78', '#ffffff', 3);
+    ctx.font = `700 11px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#5e7d99';
+    ctx.fillText(core.t('houseDesc'), mx + mw / 2, my + 54);
+
+    // close
+    this.fillRoundRect(ctx, mx + mw - 40, my + 12, 28, 28, 14, '#218de4', '#ffffff', 1.8);
+    ctx.fillStyle = '#fff';
+    ctx.font = `900 14px ${FONT_FAMILY}`;
+    ctx.fillText('✕', mx + mw - 26, my + 26.5);
+    core.addRegion({ id: 'house-close', x: mx + mw - 44, y: my + 8, w: 36, h: 36, onTap: () => core.closeOverlay() });
+
+    const icons: Record<string, string> = {
+      post: '🧶', lamp: '💡', feeder: '🍚', cushion: '🛏', pinwheel: '🎡', shelf: '🐟',
+    };
+    const nameKeys: Record<string, Parameters<typeof core.t>[0]> = {
+      post: 'housePost', lamp: 'houseLamp', feeder: 'houseFeeder',
+      cushion: 'houseCushion', pinwheel: 'housePinwheel', shelf: 'houseShelf',
+    };
+
+    const cardW = 154;
+    const cardH = 108;
+    const gapX = 11;
+    const gapY = 12;
+    const startX = mx + (mw - (cardW * 2 + gapX)) / 2;
+    const startY = my + 74;
+    HOUSE_ITEMS.forEach((item, index) => {
+      const col = index % 2;
+      const row = Math.floor(index / 2);
+      const x = startX + col * (cardW + gapX);
+      const y = startY + row * (cardH + gapY);
+      const owned = core.session.progress.house.includes(item.id);
+      const affordable = core.session.progress.coins >= item.cost;
+      this.fillRoundRect(ctx, x, y, cardW, cardH, 12, owned ? '#fff6d9' : '#ffffff', owned ? '#e0a93b' : '#b9d3e8', 1.6);
+      ctx.font = `900 26px ${FONT_FAMILY}`;
+      ctx.fillStyle = '#24435f';
+      ctx.fillText(icons[item.id] ?? '🪑', x + cardW / 2, y + 32);
+      ctx.font = `800 12px ${FONT_FAMILY}`;
+      ctx.fillStyle = '#22415c';
+      ctx.fillText(core.t(nameKeys[item.id]), x + cardW / 2, y + 56);
+      if (owned) {
+        ctx.font = `900 11px ${FONT_FAMILY}`;
+        ctx.fillStyle = '#c47a11';
+        ctx.fillText(`✓ ${core.t('houseOwned')}`, x + cardW / 2, y + 80);
+      } else {
+        this.fillRoundRect(ctx, x + 14, y + 68, cardW - 28, 26, 13, affordable ? '#f7b32b' : '#dbe6ef', affordable ? '#b26a06' : '#a9bed0', 1.2);
+        ctx.font = `900 12px ${FONT_FAMILY}`;
+        ctx.fillStyle = affordable ? '#5c3200' : '#7e93a6';
+        ctx.fillText(`⚡ ${item.cost} · ${core.t('houseBuy')}`, x + cardW / 2, y + 81.5);
+        core.addRegion({ id: `house-buy-${item.id}`, x, y, w: cardW, h: cardH, onTap: () => core.buyHouseItem(item.id) });
+      }
+    });
+
+    const bonus = core.session.housePowerBonus;
+    ctx.font = `800 12px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#3c6185';
+    ctx.fillText(core.t('houseBonus', { count: bonus }), mx + mw / 2, my + mh - 22);
   }
 
   private drawLeaderboardModal(ctx: CanvasRenderingContext2D, core: GameCore): void {

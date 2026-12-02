@@ -2,6 +2,7 @@ export * from './rules';
 export * from './levels';
 export * from './campaign';
 export * from './generate';
+export * from './house';
 export * from './session';
 export type { Hint, HintFinder } from './hint';
 export * from './save';

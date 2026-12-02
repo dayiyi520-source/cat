@@ -12,6 +12,7 @@ import {
 } from '@circuit/core/save';
 import type { CatPoseId, Progress, ProgressStore } from '@circuit/core/save';
 import { GameSession } from '@circuit/core/session';
+import { HOUSE_ITEMS } from '@circuit/core/house';
 import type { Change, RunKind } from '@circuit/core/session';
 import { findHint } from '@circuit/core/solver';
 import type { PlatformAdapter, SoundName, TouchPoint } from './PlatformAdapter';
@@ -262,10 +263,31 @@ export class GameCore {
     this.catPoseTtl = 2.2;
   }
 
-  currentTheme(): 'street' | 'campus' | 'station' | 'square' {
-    if (this.session.running && this.session.run?.kind === 'endless') return 'station';
+  currentTheme(): string {
+    if (this.session.running && this.session.run?.kind === 'endless') {
+      // Endless changes scenery every 10 stages so a long run keeps evolving.
+      const cycle = ['station', 'square', 'street', 'campus', 'storm', 'dawn'];
+      return cycle[Math.floor(this.session.run.stage / 10) % cycle.length];
+    }
     const keys = ['street', 'campus', 'station', 'square'] as const;
     return keys[this.session.level.region] ?? 'street';
+  }
+
+  openHouse(): void {
+    this.play('select');
+    this.session.setOverlay('house');
+  }
+
+  buyHouseItem(id: string): void {
+    const item = HOUSE_ITEMS.find((entry) => entry.id === id);
+    if (!item) return;
+    if (this.session.progress.house.includes(id)) { this.showToast(this.t('houseOwned')); return; }
+    if (this.session.buyHouseItem(id)) {
+      this.play('complete');
+      this.showToast(this.t('houseOwned'));
+      return;
+    }
+    this.showToast(this.t('houseNeed', { count: Math.max(0, item.cost - this.session.progress.coins) }));
   }
 
   play(sound: SoundName): void {

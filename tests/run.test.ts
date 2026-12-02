@@ -68,7 +68,7 @@ test('daily progress resets by day and rewards once', () => {
   assert.equal(session.refreshDailyChallenge('2026-12-01'), true);
   assert.equal(session.markDailyClear(0), 0);
   assert.equal(progress.dailyCleared, 1);
-  assert.equal(session.markDailyClear(2), 30);
+  assert.equal(session.markDailyClear(2), 20);
   assert.equal(progress.dailyCleared, 3);
   assert.equal(progress.dailyRewarded, true);
   assert.equal(session.markDailyClear(2), 0, 'bonus is paid once per day');
@@ -103,4 +103,20 @@ test('daily chest grants once per day and feeds hint shards', () => {
   assert.equal(session.canOpenDailyBox, false, 'same day stays claimed');
   session.refreshDailyBox('2026-12-03');
   assert.equal(session.canOpenDailyBox, true, 'new day resets');
+});
+
+test('cat house items cost power, stack a daily bonus and reject duplicates', () => {
+  const session = new GameSession(defaultProgress(), () => {});
+  session.addCoins(200);
+  assert.equal(session.buyHouseItem('post'), true);
+  assert.equal(session.progress.coins, 140);
+  assert.deepEqual(session.progress.house, ['post']);
+  assert.equal(session.housePowerBonus, 2);
+  assert.equal(session.buyHouseItem('post'), false, 'already built');
+  assert.equal(session.buyHouseItem('shelf'), false, 'cannot afford 640');
+  session.addCoins(1000);
+  assert.equal(session.buyHouseItem('shelf'), true);
+  assert.equal(session.housePowerBonus, 12);
+  session.refreshDailyChallenge('2026-12-05');
+  assert.equal(session.markDailyClear(2), 32, 'daily completion pays base 20 plus house bonus');
 });
