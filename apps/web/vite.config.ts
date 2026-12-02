@@ -22,10 +22,7 @@ export default defineConfig(({ command }) => ({
       for (const catFile of ['cat-idle.png', 'cat-wave.png', 'cat-salute.png', 'cat-celebrate.png']) {
         this.emitFile({ type: 'asset', fileName: `assets/cat/${catFile}`, source: await readPublic(`assets/cat/${catFile}`) });
       }
-      for (const family of ['noto-sans-sc', 'nunito']) {
-        this.emitFile({ type: 'asset', fileName: `licenses/${family}.txt`, source: await readFile(new URL(`src/fonts/${family}-LICENSE.txt`, import.meta.url)) });
-      }
-      for (const [name, file] of [['phaser', 'node_modules/phaser/LICENSE.md'], ['lucide', 'node_modules/lucide/LICENSE'], ['logic-solver', 'node_modules/logic-solver/LICENSE']]) {
+      for (const [name, file] of [['logic-solver', 'node_modules/logic-solver/LICENSE']]) {
         this.emitFile({ type: 'asset', fileName: `licenses/${name}.txt`, source: await readRoot(file) });
       }
     },
@@ -33,14 +30,6 @@ export default defineConfig(({ command }) => ({
   build: {
     outDir: fileURLToPath(outDir),
     emptyOutDir: true,
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (id.includes('node_modules/phaser')) return 'phaser';
-          if (id.includes('node_modules/lucide')) return 'icons';
-        },
-      },
-    },
   },
   worker: { format: 'es' },
   server: {

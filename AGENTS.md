@@ -2,8 +2,7 @@
 
 A circuit puzzle game with 120 levels in four regions (40 authored, 80 generated). Rotate tiles
 clockwise to connect the power source to every bulb. Both the web build and the
-WeChat Mini Game build use the same zero-DOM canvas client in `apps/web`; the
-Cocos project is a legacy shell kept for reference only.
+WeChat Mini Game build use the same zero-DOM canvas client in `apps/web`.
 
 ## 微信小游戏与 HTML5 Canvas 跨平台全局规范（强制）
 
@@ -23,10 +22,8 @@ Cocos project is a legacy shell kept for reference only.
 ## Layout
 
 - `apps/web/` — 单 `<canvas>` 零 DOM 架构入口（`PlatformAdapter.ts`、`ResourceManager.ts`、`GameCore.ts`、`CanvasRenderer.ts`、`main.ts`）。
-- `apps/minigame/` — Cocos Creator 工程，历史存档，不再作为发版目标。
 - `dist-wechat/` — 微信小游戏产物（`npm run build:wechat`，Canvas 客户端）。
 - `packages/core/src/` — 纯游戏规则、120 关战役、生成器、会话状态机、存档校验与 i18n，禁止引入任何 DOM / `wx` / 浏览器 API。
-- `tools/sync-minigame.mjs` — 同步核心逻辑与资源到小游戏工程。
 - `public/art/` & `public/assets/cat/` — 运行时贴图与猫咪角色资源。
 
 ## Run and check
@@ -36,15 +33,14 @@ Requires Node.js 20.19+ or 22.12+.
 ```sh
 npm ci
 npm run dev        # web dev server
-npm test           # logic, i18n, art, canvas and workspace checks
+npm test           # logic, levels, i18n, art, analytics checks
 npm run build      # static site in dist/
 npm run build:wechat           # WeChat Mini Game package in dist-wechat/
-node tools/sync-minigame.mjs   # legacy: refresh the Cocos project
 ```
 
-The build writes a static site to `dist/` with relative asset URLs. Fonts are
-embedded in CSS; artwork and licenses are bundled locally. Pixel tests use
-`ffmpeg` when available and report skips otherwise.
+The build writes a static site to `dist/` with relative asset URLs; artwork is
+bundled locally and the canvas UI uses system fonts. Pixel tests use `ffmpeg`
+when available and report skips otherwise.
 
 ## Module map
 
@@ -56,7 +52,7 @@ embedded in CSS; artwork and licenses are bundled locally. Pixel tests use
 | Ports, connectivity and star scoring | `packages/core/src/rules.ts` |
 | Rotations, undo, hints and screen state | `packages/core/src/session.ts` |
 | Progress schema and save validation | `packages/core/src/save.ts` |
-| SAT-based hint search (web only) | `packages/core/src/solver.ts`, `apps/web/src/solver.worker.ts` |
+| SAT-based hint search (used by tests) | `packages/core/src/solver.ts` |
 | Canvas renderer (all screens, juice, themes) | `apps/web/src/CanvasRenderer.ts` |
 | Screen state, input routing, meta loop | `apps/web/src/GameCore.ts` |
 | Platform adapters (web / WeChat) | `apps/web/src/PlatformAdapter.ts`, `apps/web/src/platform/WeChatAdapter.ts` |
@@ -65,9 +61,7 @@ embedded in CSS; artwork and licenses are bundled locally. Pixel tests use
 | Synthesized sound effects | `apps/web/src/PlatformAdapter.ts` (web), `WeChatAdapter.ts` (wx) |
 | WeChat package build | `tools/build-wechat.mjs`, `apps/web/vite.wechat.config.ts` |
 | Tile geometry contract | `packages/core/src/circuit-art-geometry.json` |
-| Embedded font subsets and licenses | `apps/web/src/fonts.css`, `apps/web/src/fonts/` |
 | Artwork, dimensions, hashes and validation notes | `public/art/circuit-craftsman/` |
-| Design document, boards and asset references | `canvas/` |
 | Regression tests | `tests/` |
 | Static artwork and license packaging | `apps/web/vite.config.ts` |
 
@@ -79,16 +73,11 @@ embedded in CSS; artwork and licenses are bundled locally. Pixel tests use
 - Keep `packages/core` free of browser and mini-game APIs. Persistence goes
   through the injected `ProgressStore`.
 - Keep runtime artwork in `public/art/circuit-craftsman/`. Update
-  `apps/web/src/art-files.ts`, `manifest.json` and affected Canvas references
-  together when changing assets. The web build publishes only files in the
+  `apps/web/src/art-files.ts` and `manifest.json` together when changing assets. The web build publishes only files in the
   runtime list.
 - Record third-party assets and code in `CREDITS.md`, retain their licenses,
   and use sources compatible with the repository's license requirements.
-- Read `canvas/AGENTS.md`, its README and schemas before editing Canvas data.
-  Keep board, node, document and asset IDs stable and run `npm test` to check
-  references and layouts.
-- Commit Cocos `.meta` files for hand-written assets (scripts, scenes). Never
-  commit `library/`, `temp/`, `local/`, `build/` or `profiles/`.
+- Do not commit build output (`dist/`, `dist-wechat/`) or `node_modules/`.
 
 ## Browser checks
 
@@ -99,8 +88,8 @@ settings at desktop and mobile sizes. In development,
 `reset()` restarts the current level. These hooks are excluded from production.
 
 Tests cover all 120 reference solutions, generated levels, run modes (step and
-time limits, streak), hints, scoring, save validation, translations, asset
-hashes, geometry and Canvas references.
+time limits, streak), the daily chest, cat-house purchases, analytics, hints,
+scoring, save validation, translations, asset hashes and geometry.
 
 ## WeChat mini-game checks
 

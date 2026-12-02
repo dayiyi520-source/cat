@@ -7,16 +7,6 @@ out/
 *.tsbuildinfo
 npm-debug.log*
 
-# Cocos Creator
-apps/minigame/library/
-apps/minigame/temp/
-apps/minigame/local/
-apps/minigame/profiles/
-apps/minigame/build/
-apps/minigame/assets/bundles/*/
-
-# Cocos editor cache
-apps/minigame/.creator/
 
 # Local test artifacts
 tmp/

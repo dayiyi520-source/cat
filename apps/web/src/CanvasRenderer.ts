@@ -10,7 +10,7 @@ import type { GameCore } from './GameCore';
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH, SAFE_TOP } from './PlatformAdapter';
 import type { ResourceManager } from './ResourceManager';
 
-const FONT_FAMILY = "'Nunito', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif";
+const FONT_FAMILY = "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif";
 const LINK_COLORS = ['#3b82f6', '#ec4899', '#10b981', '#a855f7', '#f97316'];
 const LINK_LABELS = ['甲', '乙', '丙', '丁', '戊'];
 const TOOL_COLORS: Record<ToolKind, string> = {

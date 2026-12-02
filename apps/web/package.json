@@ -8,9 +8,7 @@
     "build": "tsc --noEmit -p ../../tsconfig.json && vite build"
   },
   "dependencies": {
-    "@circuit/core": "*",
-    "lucide": "^0.468.0",
-    "phaser": "3.90.0"
+    "@circuit/core": "*"
   },
   "devDependencies": {
     "vite": "^7.3.1"

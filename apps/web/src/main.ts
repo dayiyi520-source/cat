@@ -1,4 +1,3 @@
-import './fonts.css';
 import { CanvasRenderer } from './CanvasRenderer';
 import { GameCore } from './GameCore';
 import { WebPlatformAdapter } from './PlatformAdapter';
