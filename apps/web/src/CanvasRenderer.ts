@@ -4,8 +4,10 @@ import {
 } from '@circuit/core/rules';
 import type { ToolKind } from '@circuit/core/rules';
 import type { CatPoseId } from '@circuit/core/save';
+import type { WeatherBackdropSpec } from '@circuit/core/weather';
 import geometry from '@circuit/core/geometry';
 import { HOUSE_ITEMS } from '@circuit/core/house';
+import { ECONOMY_CONFIG } from '@circuit/core/economy';
 import type { GameCore } from './GameCore';
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH, SAFE_TOP } from './PlatformAdapter';
 import type { ResourceManager } from './ResourceManager';
@@ -54,7 +56,7 @@ export class CanvasRenderer {
 
     // 3. Persistent Header on Game / Levels screens (Home uses floating cartoon buttons)
     if (core.session.screen !== 'home') {
-      this.drawHeader(ctx, core, res);
+      this.drawHeader(ctx, core, res, timeMs);
     }
 
     // 4. Active Screen
@@ -73,7 +75,7 @@ export class CanvasRenderer {
 
     // 6. Floating Toast
     if (core.toastText && core.toastTtl > 0) {
-      this.drawToast(ctx, core.toastText);
+      this.drawToast(ctx, core, core.toastText);
     }
 
     ctx.restore();
@@ -174,18 +176,300 @@ export class CanvasRenderer {
     topColor: string,
     botColor: string,
     lipColor: string,
-    glyph: string,
+    iconKind: 'help' | 'workshop' | 'sound-on' | 'sound-off' | 'daily-progress' | 'daily-ready' | 'daily-done',
+    extraCount = 0,
   ): void {
-    this.fillRoundRect(ctx, x, y + 3, size, size, 11, lipColor);
+    this.fillRoundRect(ctx, x, y + 3, size, size, 12, lipColor);
     const grad = ctx.createLinearGradient(x, y, x, y + size);
     grad.addColorStop(0, topColor);
     grad.addColorStop(1, botColor);
-    this.fillRoundRect(ctx, x, y, size, size, 11, grad, '#ffffff', 2.2);
+    this.fillRoundRect(ctx, x, y, size, size, 12, grad, '#fff7e6', 2);
     // Subtle top gloss
-    this.fillRoundRect(ctx, x + 5, y + 3, size - 10, size * 0.28, 5, 'rgba(255,255,255,0.28)');
-    ctx.font = `900 ${Math.round(size * 0.48)}px ${FONT_FAMILY}`;
-    ctx.textAlign = 'center';
-    this.drawOutlinedText(ctx, glyph, x + size / 2, y + size / 2 + 1, '#ffffff', 'rgba(18, 40, 62, 0.72)', 3);
+    this.fillRoundRect(ctx, x + 5, y + 3, size - 10, size * 0.28, 5, 'rgba(255,255,255,0.32)');
+    this.drawHomeVectorIcon(ctx, iconKind, x + size / 2, y + size / 2 + 0.5, size * 0.58, extraCount);
+  }
+
+  private drawHomeVectorIcon(
+    ctx: CanvasRenderingContext2D,
+    kind:
+      | 'help'
+      | 'workshop'
+      | 'sound-on'
+      | 'sound-off'
+      | 'levels'
+      | 'endless'
+      | 'daily-progress'
+      | 'daily-ready'
+      | 'daily-done'
+      | 'leaderboard'
+      | 'play',
+    cx: number,
+    cy: number,
+    size: number,
+    extraCount = 0,
+  ): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    const s = size / 24;
+    ctx.scale(s, s);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (kind === 'help') {
+      // Glowing circuit question badge
+      ctx.fillStyle = 'rgba(255, 251, 235, 0.22)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0c4a6e';
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      ctx.arc(0, -3.5, 4.3, Math.PI * 0.9, Math.PI * 0.2);
+      ctx.quadraticCurveTo(0, 2.2, 0, 3.6);
+      ctx.stroke();
+      ctx.strokeStyle = '#fffdf5';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.fillStyle = '#0c4a6e';
+      ctx.beginPath();
+      ctx.arc(0, 8.2, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(0, 8.2, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (kind === 'workshop') {
+      // Cat-ear Attic Cottage icon matching electric cat style
+      ctx.fillStyle = '#fff8e1';
+      ctx.strokeStyle = '#5c2d06';
+      ctx.lineWidth = 1.9;
+      // Cat ears on roof
+      ctx.beginPath();
+      ctx.moveTo(-7.5, -3.5);
+      ctx.lineTo(-6, -10.5);
+      ctx.lineTo(-1.8, -6.8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(7.5, -3.5);
+      ctx.lineTo(6, -10.5);
+      ctx.lineTo(1.8, -6.8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Cottage body
+      ctx.fillStyle = '#fffbeb';
+      ctx.beginPath();
+      ctx.moveTo(-8.5, -1);
+      ctx.lineTo(0, -8.5);
+      ctx.lineTo(8.5, -1);
+      ctx.lineTo(7.2, -1);
+      ctx.lineTo(7.2, 8.8);
+      ctx.lineTo(-7.2, 8.8);
+      ctx.lineTo(-7.2, -1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Glowing amber attic window
+      ctx.fillStyle = '#f59e0b';
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(0, 3.6, 3.4, Math.PI, 0);
+      ctx.lineTo(3.4, 8.6);
+      ctx.lineTo(-3.4, 8.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (kind === 'sound-on' || kind === 'sound-off') {
+      ctx.fillStyle = kind === 'sound-on' ? '#fffdf5' : '#f1f5f9';
+      ctx.strokeStyle = kind === 'sound-on' ? '#1e3a8a' : '#475569';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-8.5, -3.2);
+      ctx.lineTo(-4.2, -3.2);
+      ctx.lineTo(1.2, -7.8);
+      ctx.lineTo(1.2, 7.8);
+      ctx.lineTo(-4.2, 3.2);
+      ctx.lineTo(-8.5, 3.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      if (kind === 'sound-on') {
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2.1;
+        ctx.beginPath();
+        ctx.arc(2.8, 0, 4.6, -0.78, 0.78);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(2.8, 0, 8.2, -0.72, 0.72);
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(4.2, -4.4);
+        ctx.lineTo(10.2, 4.4);
+        ctx.moveTo(10.2, -4.4);
+        ctx.lineTo(4.2, 4.4);
+        ctx.stroke();
+      }
+    } else if (kind === 'levels') {
+      // 2x2 Connected Circuit Map Nodes
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-6, -5.5);
+      ctx.lineTo(6, -5.5);
+      ctx.lineTo(6, 5.5);
+      ctx.lineTo(-6, 5.5);
+      ctx.stroke();
+      const nodes: [number, number, string][] = [
+        [-6, -5.5, '#fde047'],
+        [6, -5.5, '#38bdf8'],
+        [6, 5.5, '#fde047'],
+        [-6, 5.5, '#fb923c'],
+      ];
+      for (const [nx, ny, fill] of nodes) {
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = '#163859';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(nx, ny, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (kind === 'endless') {
+      // Twin-loop Infinity Voltage Wire
+      ctx.strokeStyle = '#163859';
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(3.5, -7, 10.5, -7, 10.5, 0);
+      ctx.bezierCurveTo(10.5, 7, 3.5, 7, 0, 0);
+      ctx.bezierCurveTo(-3.5, -7, -10.5, -7, -10.5, 0);
+      ctx.bezierCurveTo(-10.5, 7, -3.5, 7, 0, 0);
+      ctx.stroke();
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      // Center lightning spark
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#b45309';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(1.2, -5.8);
+      ctx.lineTo(-2.6, 0.4);
+      ctx.lineTo(0.4, 0.4);
+      ctx.lineTo(-1.2, 5.8);
+      ctx.lineTo(2.6, -0.4);
+      ctx.lineTo(-0.4, -0.4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (kind === 'daily-progress') {
+      // Electrician Work-Order Clipboard with 3 stage dots
+      ctx.fillStyle = '#fffbeb';
+      ctx.strokeStyle = '#163859';
+      ctx.lineWidth = 1.7;
+      this.roundRectPath(ctx, -7.8, -7.8, 15.6, 17.2, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f59e0b';
+      this.roundRectPath(ctx, -4, -10, 8, 4.2, 1.5);
+      ctx.fill();
+      ctx.stroke();
+      for (let i = 0; i < 3; i++) {
+        const ry = -2.2 + i * 4.6;
+        ctx.fillStyle = i < extraCount ? '#22c55e' : '#cbd5e1';
+        ctx.beginPath();
+        ctx.arc(-4.1, ry, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = i < extraCount ? '#15803d' : '#64748b';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-1, ry);
+        ctx.lineTo(4.8, ry);
+        ctx.stroke();
+      }
+    } else if (kind === 'daily-ready') {
+      // Glowing Supply Chest
+      ctx.fillStyle = '#f59e0b';
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = 1.6;
+      this.roundRectPath(ctx, -9, -3.5, 18, 12.5, 2.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fbbf24';
+      this.roundRectPath(ctx, -9.8, -8.5, 19.6, 6, 2.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fef08a';
+      this.roundRectPath(ctx, -2.2, -4.5, 4.4, 4.6, 1.2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (kind === 'daily-done') {
+      // Emerald Checkmark Seal
+      ctx.fillStyle = '#34d399';
+      ctx.strokeStyle = '#064e3b';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, 9.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-4.2, 0.2);
+      ctx.lineTo(-1, 3.6);
+      ctx.lineTo(4.8, -3.4);
+      ctx.stroke();
+    } else if (kind === 'leaderboard') {
+      // Golden Champion Trophy with Star
+      ctx.fillStyle = '#fde047';
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 1.6;
+      // Handles
+      ctx.beginPath();
+      ctx.arc(-6.8, -3.2, 3.2, Math.PI * 0.5, Math.PI * 1.5);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(6.8, -3.2, 3.2, -Math.PI * 0.5, Math.PI * 0.5);
+      ctx.stroke();
+      // Cup
+      ctx.beginPath();
+      ctx.moveTo(-6.2, -8);
+      ctx.lineTo(6.2, -8);
+      ctx.quadraticCurveTo(6.2, 2, 0, 3.5);
+      ctx.quadraticCurveTo(-6.2, 2, -6.2, -8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Stem & base
+      ctx.fillRect(-1.6, 3.5, 3.2, 4.2);
+      this.roundRectPath(ctx, -5.4, 7.2, 10.8, 3, 1.2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (kind === 'play') {
+      // Play badge with subtle lightning glow
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 10.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fffdf5';
+      ctx.strokeStyle = '#7d2902';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-3.6, -5.8);
+      ctx.lineTo(6.4, 0);
+      ctx.lineTo(-3.6, 5.8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.restore();
   }
 
   private drawStarShape(ctx: CanvasRenderingContext2D, cx: number, cy: number, outerR: number, innerR: number, fill: string, stroke?: string): void {
@@ -324,47 +608,37 @@ export class CanvasRenderer {
     }
     void regIdx;
 
-    // Theme + Dynamic Weather grade
-    const weather = core.getWeatherState();
-    const tints: Record<string, string> = {
-      street: 'rgba(255, 176, 92, 0.18)',
-      campus: 'rgba(150, 214, 255, 0.10)',
-      station: 'rgba(24, 38, 82, 0.34)',
-      square: 'rgba(74, 42, 124, 0.22)',
-      storm: 'rgba(10, 18, 44, 0.44)',
-      dawn: 'rgba(255, 200, 138, 0.16)',
-    };
-    ctx.fillStyle = tints[theme] ?? tints.street;
-    ctx.fillRect(0, 0, this.vw, this.vh);
-    if (weather.weather === 'rain') {
-      ctx.fillStyle = 'rgba(14, 28, 56, 0.24)';
+    // Theme + Mapped Weather Backdrop grade (keeps visual lighting/particles strictly aligned with weather state)
+    const backdrop = core.getWeatherBackdrop();
+    if (theme === 'storm') {
+      ctx.fillStyle = 'rgba(10, 18, 44, 0.44)';
       ctx.fillRect(0, 0, this.vw, this.vh);
-    } else if (weather.weather === 'snow') {
-      ctx.fillStyle = 'rgba(22, 42, 78, 0.22)';
+    } else {
+      ctx.fillStyle = backdrop.backdropTint;
       ctx.fillRect(0, 0, this.vw, this.vh);
-    } else if (weather.timeOfDay === 'night') {
-      ctx.fillStyle = 'rgba(15, 26, 56, 0.18)';
+      ctx.fillStyle = backdrop.weatherWash;
       ctx.fillRect(0, 0, this.vw, this.vh);
     }
-    this.drawWeather(ctx, theme, weather.weather, weather.timeOfDay, core.session.progress.reducedMotion, timeMs);
+    this.drawWeather(ctx, theme, backdrop, core.session.progress.reducedMotion, timeMs);
   }
 
   private drawWeather(
     ctx: CanvasRenderingContext2D,
     theme: string,
-    weatherKind: 'clear' | 'rain' | 'snow',
-    timeOfDay: 'day' | 'night',
+    backdrop: WeatherBackdropSpec,
     reducedMotion: boolean,
     timeMs: number,
   ): void {
     if (reducedMotion) return;
     const t = timeMs / 1000;
+    const mode = theme === 'storm' ? 'rain' : backdrop.particleMode;
+    const hasLightning = theme === 'storm' || backdrop.lightning;
     ctx.save();
-    if (weatherKind === 'rain' || theme === 'station' || theme === 'storm') {
+    if (mode === 'rain') {
       // Rain streaks + occasional distant lightning.
-      ctx.strokeStyle = weatherKind === 'rain' ? 'rgba(186, 230, 253, 0.45)' : 'rgba(196, 224, 255, 0.35)';
-      ctx.lineWidth = weatherKind === 'rain' ? 1.25 : 1;
-      const count = weatherKind === 'rain' ? 58 : 46;
+      ctx.strokeStyle = backdrop.key === 'rain' ? 'rgba(186, 230, 253, 0.45)' : 'rgba(196, 224, 255, 0.35)';
+      ctx.lineWidth = backdrop.key === 'rain' ? 1.25 : 1;
+      const count = backdrop.key === 'rain' ? 58 : 46;
       for (let i = 0; i < count; i++) {
         const x = ((i * 97 + t * 145) % (this.vw + 40)) - 20;
         const y = ((i * 151 + t * 650) % (this.vh + 80)) - 40;
@@ -373,12 +647,14 @@ export class CanvasRenderer {
         ctx.lineTo(x - 6, y + 16);
         ctx.stroke();
       }
-      const flash = Math.sin(t * (theme === 'storm' || weatherKind === 'rain' ? 2.4 : 1.7));
-      if (flash > (theme === 'storm' ? 0.985 : 0.993)) {
-        ctx.fillStyle = `rgba(214, 235, 255, ${(flash - 0.992) * 38})`;
-        ctx.fillRect(0, 0, this.vw, this.vh);
+      if (hasLightning) {
+        const flash = Math.sin(t * (theme === 'storm' || backdrop.key === 'rain' ? 2.4 : 1.7));
+        if (flash > (theme === 'storm' ? 0.985 : 0.993)) {
+          ctx.fillStyle = `rgba(214, 235, 255, ${(flash - 0.992) * 38})`;
+          ctx.fillRect(0, 0, this.vw, this.vh);
+        }
       }
-    } else if (weatherKind === 'snow') {
+    } else if (mode === 'snow') {
       // Drifting soft snowflakes across gameplay backdrop
       for (let i = 0; i < 42; i++) {
         const x = ((i * 83 + Math.sin(t * 0.9 + i) * 20 + t * 14) % (this.vw + 20)) - 10;
@@ -389,7 +665,7 @@ export class CanvasRenderer {
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
       }
-    } else if (timeOfDay === 'day' && (theme === 'dawn' || theme === 'street' || theme === 'campus')) {
+    } else if (mode === 'sunbeams') {
       // Warm sunlit dust motes
       for (let i = 0; i < 16; i++) {
         const x = (i * 71 + Math.sin(t * 0.6 + i) * 22) % this.vw;
@@ -425,7 +701,55 @@ export class CanvasRenderer {
     this.fillRoundRect(ctx, this.vw - 84, 7, 72, 22, 11, 'rgba(15, 34, 54, 0.24)', 'rgba(255,255,255,0.28)', 1);
   }
 
-  private drawHeader(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager): void {
+  private drawSupplyChestIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, isOpen: boolean, timeMs: number): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (isOpen) {
+      const pulse = 0.75 + 0.25 * Math.sin(timeMs / 240);
+      const glow = ctx.createRadialGradient(0, -3, 2, 0, -3, 15);
+      glow.addColorStop(0, `rgba(254, 240, 138, ${0.85 * pulse})`);
+      glow.addColorStop(1, 'rgba(250, 204, 21, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, -3, 15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Chest base box
+    this.fillRoundRect(ctx, -10, -2, 20, 11, 2.5, '#b45309', '#5c2805', 1.3);
+    // Golden base trim
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(-10, -2, 20, 2.4);
+    ctx.fillRect(-3, -2, 6, 11);
+
+    if (isOpen) {
+      // Glowing gold treasure inside
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.ellipse(0, -2.5, 7.5, 3, 0, Math.PI, 0);
+      ctx.fill();
+      // Tilted open lid
+      ctx.save();
+      ctx.translate(-9, -2.5);
+      ctx.rotate(-0.46);
+      this.fillRoundRect(ctx, 0, -7, 19, 6.5, 3, '#d97706', '#5c2805', 1.3);
+      ctx.fillStyle = '#fde68a';
+      ctx.fillRect(2, -5.2, 15, 1.8);
+      ctx.restore();
+      // Tiny sparkle
+      this.drawStarShape(ctx, 8, -9, 3.6, 1.4, '#fef08a', '#d97706');
+    } else {
+      // Closed arched lid
+      this.fillRoundRect(ctx, -10.5, -8.5, 21, 7, 3.2, '#d97706', '#5c2805', 1.3);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(-3, -8.5, 6, 7);
+      // Lock clasp
+      this.fillRoundRect(ctx, -2.6, -3.4, 5.2, 5.4, 1.2, '#fde047', '#78350f', 1);
+    }
+    ctx.restore();
+  }
+
+  private drawHeader(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs = 0): void {
     const y = this.vt;
     const h = 44;
     ctx.fillStyle = 'rgba(244, 249, 255, 0.96)';
@@ -435,30 +759,50 @@ export class CanvasRenderer {
 
     const meta = core.getMetaSummary();
 
-    // Left: Coins pill + Stars pill only
-    this.fillRoundRect(ctx, 14, y + 9, 72, 26, 13, '#eaf7ff', '#7db4dd', 1.4);
-    ctx.fillStyle = '#f0a021';
-    ctx.beginPath();
-    ctx.moveTo(28.5, y + 14.5);
-    ctx.lineTo(23.5, y + 23.5);
-    ctx.lineTo(26.6, y + 23.5);
-    ctx.lineTo(24.8, y + 30);
-    ctx.lineTo(31.2, y + 20.6);
-    ctx.lineTo(27.8, y + 20.6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#1d4f79';
-    ctx.font = `800 12.5px ${FONT_FAMILY}`;
-    ctx.textAlign = 'left';
-    ctx.fillText(String(meta.coins), 37, y + 22.5);
+    if (core.session.run?.kind === 'daily') {
+      const stage = Math.min(3, core.session.run.stage + 1);
+      const cleared = core.getDailyClearedCount();
+      const isChestOpen = cleared >= 3 || (core.session.run.stage + 1 >= core.session.run.total && core.session.phase === 'won');
+      const label = core.t('dailyOrderHeader', { stage });
+      ctx.font = `800 12.5px ${FONT_FAMILY}`;
+      const textW = Math.min(205, ctx.measureText(label).width);
+      const pillW = Math.min(this.vw - 74, textW + 52);
+      this.fillRoundRect(
+        ctx, 14, y + 7, pillW, 30, 15,
+        isChestOpen ? '#fff8dc' : '#eaf4fd',
+        isChestOpen ? '#f59e0b' : '#7db4dd',
+        1.5,
+      );
+      ctx.fillStyle = isChestOpen ? '#92400e' : '#1d4f79';
+      ctx.textAlign = 'left';
+      ctx.fillText(label, 26, y + 22.5, textW);
+      this.drawSupplyChestIcon(ctx, 26 + textW + 18, y + 22.5, isChestOpen, timeMs);
+    } else {
+      // Left: Coins pill + Stars pill only
+      this.fillRoundRect(ctx, 14, y + 9, 72, 26, 13, '#eaf7ff', '#7db4dd', 1.4);
+      ctx.fillStyle = '#f0a021';
+      ctx.beginPath();
+      ctx.moveTo(28.5, y + 14.5);
+      ctx.lineTo(23.5, y + 23.5);
+      ctx.lineTo(26.6, y + 23.5);
+      ctx.lineTo(24.8, y + 30);
+      ctx.lineTo(31.2, y + 20.6);
+      ctx.lineTo(27.8, y + 20.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#1d4f79';
+      ctx.font = `800 12.5px ${FONT_FAMILY}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(String(meta.coins), 37, y + 22.5);
 
-    this.fillRoundRect(ctx, 94, y + 9, 68, 26, 13, '#eaf4fd', '#9ec5e6', 1.4);
-    const starTex = res.get('star-earned');
-    if (starTex) ctx.drawImage(starTex, 100, y + 14, 15, 15);
-    ctx.fillStyle = '#23527a';
-    ctx.fillText(String(meta.stars), 119, y + 22.5);
+      this.fillRoundRect(ctx, 94, y + 9, 68, 26, 13, '#eaf4fd', '#9ec5e6', 1.4);
+      const starTex = res.get('star-earned');
+      if (starTex) ctx.drawImage(starTex, 100, y + 14, 15, 15);
+      ctx.fillStyle = '#23527a';
+      ctx.fillText(String(meta.stars), 119, y + 22.5);
+    }
 
-    // Right: Home icon button only
+    // Right: Home icon button (always available across Campaign, Daily, Endless, Levels)
     const hx = this.vw - 44;
     const hy = y + 7;
     const active = core.hoveredRegionId === 'top-home';
@@ -852,7 +1196,7 @@ export class CanvasRenderer {
         ctx.fill();
       }
       ctx.restore();
-      if (!hasLamp) drawNextBadge(lx + 16, baseY - 122, 3, nextId === 'lamp', core.session.progress.coins >= 140);
+      if (!hasLamp) drawNextBadge(lx + 16, baseY - 122, 3, nextId === 'lamp', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.lamp);
       core.addRegion({ id: 'home-furn-lamp', x: 24, y: baseY - 122, w: 62, h: 126, onTap: () => core.interactFurniture('lamp') });
     }
 
@@ -892,7 +1236,7 @@ export class CanvasRenderer {
       ctx.arc(yx, yy, 6.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
-      if (!hasPost) drawNextBadge(px, py - 74, 2, nextId === 'post', core.session.progress.coins >= 60);
+      if (!hasPost) drawNextBadge(px, py - 74, 2, nextId === 'post', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.post);
       core.addRegion({ id: 'home-furn-post', x: px - 30, y: py - 72, w: 60, h: 86, onTap: () => core.interactFurniture('post') });
     }
 
@@ -935,7 +1279,7 @@ export class CanvasRenderer {
       ctx.arc(0, 0, 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
-      if (!hasPinwheel) drawNextBadge(wx, wy - 30, 4, nextId === 'pinwheel', core.session.progress.coins >= 260);
+      if (!hasPinwheel) drawNextBadge(wx, wy - 30, 4, nextId === 'pinwheel', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.pinwheel);
       core.addRegion({ id: 'home-furn-pinwheel', x: wx - 32, y: wy - 32, w: 64, h: 84, onTap: () => core.interactFurniture('pinwheel') });
     }
 
@@ -976,7 +1320,7 @@ export class CanvasRenderer {
         ctx.fill();
       }
       ctx.restore();
-      if (!hasFeeder) drawNextBadge(fx, fy - 62, 1, nextId === 'feeder', core.session.progress.coins >= 40);
+      if (!hasFeeder) drawNextBadge(fx, fy - 62, 1, nextId === 'feeder', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.feeder);
       core.addRegion({ id: 'home-furn-feeder', x: fx - 28, y: fy - 62, w: 56, h: 76, onTap: () => core.interactFurniture('feeder') });
     }
 
@@ -1062,63 +1406,55 @@ export class CanvasRenderer {
     const hasCollectible = attic.vaultCoins > 0 || attic.vaultShards > 0;
     const canAffordNext = Boolean(attic.nextItem && p.coins >= attic.nextItem.cost);
 
-    // 1. Clean Top Utility Buttons in Pairs (Left: Help & Chest, Right: Workshop & Sound)
+    // 1. Clean Top Utility Buttons (Left: Workshop, Right: Help & Sound)
     const topY = this.vt + 8;
     const btnSize = 42;
     const btnGap = 8;
     const left1X = 24;
-    const left2X = left1X + btnSize + btnGap;
     const right2X = this.vw - 24 - btnSize;
     const right1X = right2X - btnSize - btnGap;
 
-    // Help button (top-left 1)
-    this.drawCartoonIconButton(ctx, left1X, topY, btnSize, '#ffbe3d', '#f27c14', '#a84705', '?');
-    core.addRegion({ id: 'home-help', x: left1X - 2, y: topY - 2, w: btnSize + 4, h: btnSize + 4, onTap: () => core.openHelp() });
+    // Daily Work Order button (top-left)
+    const dailyCleared = core.getDailyClearedCount();
+    const dailyAllDone = dailyCleared >= 3;
+    const dailyChestReady = dailyAllDone && core.session.canOpenDailyBox;
+    const dailyCompleted = dailyAllDone && !core.session.canOpenDailyBox;
+    const weeklyState = core.getWeeklyAttendanceState();
+    const dailyIconKind = dailyCompleted ? 'daily-done' : dailyChestReady ? 'daily-ready' : 'daily-progress';
+    const dailyTopColor = dailyCompleted ? '#34d399' : dailyChestReady ? '#fbbf24' : '#60a5fa';
+    const dailyBotColor = dailyCompleted ? '#059669' : dailyChestReady ? '#d97706' : '#2563eb';
+    const dailyLipColor = dailyCompleted ? '#065f46' : dailyChestReady ? '#92400e' : '#1e40af';
 
-    // Daily Challenge & Chest button (top-left 2)
-    const cleared = core.getDailyClearedCount();
-    const chestReady = core.session.canOpenDailyBox && cleared >= 3;
-    const dailyGlyph = cleared >= 3 ? (chestReady ? '🎁' : '✅') : `${cleared}/3`;
-    this.drawCartoonIconButton(
-      ctx, left2X, topY, btnSize,
-      cleared >= 3 ? (chestReady ? '#fbbf24' : '#10b981') : '#3b82f6',
-      cleared >= 3 ? (chestReady ? '#d97706' : '#059669') : '#1d4ed8',
-      '#1e293b',
-      dailyGlyph,
-    );
-    if (chestReady || cleared < 3) {
-      const pulse = 0.6 + Math.abs(Math.sin(timeMs / 380)) * 0.4;
-      ctx.fillStyle = `rgba(239, 68, 68, ${pulse})`;
+    this.drawCartoonIconButton(ctx, left1X, topY, btnSize, dailyTopColor, dailyBotColor, dailyLipColor, dailyIconKind, dailyCleared);
+    if (dailyCleared > 0 && !dailyAllDone) {
+      this.fillRoundRect(ctx, left1X + btnSize - 18, topY - 5, 22, 14, 7, '#2563eb', '#ffffff', 1.2);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = `900 8.5px ${FONT_FAMILY}`;
+      ctx.fillText(`${dailyCleared}/3`, left1X + btnSize - 7, topY + 2.5);
+    } else if (dailyChestReady || weeklyState.canClaim) {
+      const pulse = 0.6 + 0.4 * Math.sin(timeMs / 280);
+      ctx.fillStyle = `rgba(250, 204, 21, ${pulse})`;
       ctx.beginPath();
-      ctx.arc(left2X + btnSize - 6, topY + 8, 5.5, 0, Math.PI * 2);
+      ctx.arc(left1X + btnSize - 6, topY + 8, 5.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#fff';
       ctx.lineWidth = 1.4;
       ctx.stroke();
     }
-    core.addRegion({ id: 'home-chest', x: left2X - 2, y: topY - 2, w: btnSize + 4, h: btnSize + 4, onTap: () => core.openDailyFeature() });
+    core.addRegion({ id: 'home-daily', x: left1X - 2, y: topY - 2, w: btnSize + 4, h: btnSize + 4, onTap: () => core.openDailyFeature() });
 
-    // Workshop button (top-right 1)
-    this.drawCartoonIconButton(ctx, right1X, topY, btnSize, '#a855f7', '#7c3aed', '#581c87', '🏠');
-    if (hasCollectible || canAffordNext) {
-      const pulse = 0.65 + 0.35 * Math.sin(timeMs / 280);
-      ctx.fillStyle = hasCollectible ? `rgba(250, 204, 21, ${pulse})` : `rgba(52, 211, 153, ${pulse})`;
-      ctx.beginPath();
-      ctx.arc(right1X + btnSize - 6, topY + 8, 5.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-    }
-    core.addRegion({ id: 'home-workshop', x: right1X - 2, y: topY - 2, w: btnSize + 4, h: btnSize + 4, onTap: () => core.openWorkshop('house') });
+    // Help / Guide button (top-right 1)
+    this.drawCartoonIconButton(ctx, right1X, topY, btnSize, '#38bdf8', '#0284c7', '#075985', 'help');
+    core.addRegion({ id: 'home-help', x: right1X - 2, y: topY - 2, w: btnSize + 4, h: btnSize + 4, onTap: () => core.openHelp() });
 
     // Mute button (top-right 2)
     this.drawCartoonIconButton(
       ctx, right2X, topY, btnSize,
-      p.muted ? '#d1d5db' : '#fbbf24',
-      p.muted ? '#9ca3af' : '#f59e0b',
-      p.muted ? '#4b5563' : '#b45309',
-      p.muted ? '🔇' : '🔊',
+      p.muted ? '#cbd5e1' : '#60a5fa',
+      p.muted ? '#94a3b8' : '#2563eb',
+      p.muted ? '#475569' : '#1e40af',
+      p.muted ? 'sound-off' : 'sound-on',
     );
     core.addRegion({
       id: 'top-sound', x: right2X - 2, y: topY - 2, w: btnSize + 4, h: btnSize + 4,
@@ -1157,49 +1493,22 @@ export class CanvasRenderer {
     ctx.font = `900 21px ${FONT_FAMILY}`;
     this.drawOutlinedText(ctx, '来电了喵', starMedalX, cardY + cardH / 2 + 3, '#ffffff', '#163859', 3.6);
 
-    // 3. Collect & Weather Status Bar (Placed BELOW the card border)
+    // 3. Clean Weather Pill Below Title Card (no rate or daily cap clutter on Home)
     const barY = cardY + cardH + 8;
-    const leftPillW = 210;
-    const rightPillW = 105;
-    const gapW = 8;
-    const innerX = cardX;
-
-    if (hasCollectible) {
-      const pulseScale = 0.85 + 0.15 * Math.sin(timeMs / 240);
-      this.fillRoundRect(ctx, innerX, barY, leftPillW, 28, 14, '#f59e0b', `rgba(255, 250, 210, ${pulseScale})`, 1.4);
-      ctx.fillStyle = '#4a2200';
-      ctx.font = `900 10.5px ${FONT_FAMILY}`;
-      const colLabel = attic.vaultShards > 0
-        ? core.t('atticCollectBoth', { coins: attic.vaultCoins, shards: attic.vaultShards })
-        : core.t('atticCollect', { coins: attic.vaultCoins });
-      ctx.textAlign = 'center';
-      ctx.fillText(colLabel, innerX + leftPillW / 2, barY + 14.5, leftPillW - 10);
-      core.addRegion({ id: 'home-house-collect', x: innerX, y: barY - 2, w: leftPillW, h: 32, onTap: () => core.collectHouseOutput() });
-    } else {
-      this.fillRoundRect(ctx, innerX, barY, leftPillW, 28, 14, 'rgba(15, 32, 54, 0.90)', '#a78bfa', 1.2);
-      ctx.fillStyle = '#f5f3ff';
-      ctx.font = `800 10.5px ${FONT_FAMILY}`;
-      const leftLabel = attic.litCount === 0
-        ? `🕯 ${core.t('atticTitle')} · 点击点亮`
-        : `⚡ 持续产出 · +${attic.rates.coinsPerMin}⚡/分 (${attic.litCount}/4)`;
-      ctx.textAlign = 'center';
-      ctx.fillText(leftLabel, innerX + leftPillW / 2, barY + 14.5, leftPillW - 10);
-      core.addRegion({ id: 'home-attic-bar', x: innerX, y: barY - 2, w: leftPillW, h: 32, onTap: () => core.openHouse() });
-    }
-
-    const rightX = innerX + leftPillW + gapW;
+    const weatherW = 132;
+    const weatherX = (this.vw - weatherW) / 2;
     const weather = core.getWeatherState();
     const eff = core.getWeatherEffects();
     const effPct = Math.round(eff.efficiencyMultiplier * 100);
     const weatherBorder = weather.weather === 'rain' ? '#38bdf8' : weather.weather === 'snow' ? '#bae6fd' : weather.timeOfDay === 'night' ? '#a78bfa' : '#fbbf24';
     const weatherBg = weather.weather === 'rain' ? 'rgba(14, 38, 68, 0.88)' : weather.weather === 'snow' ? 'rgba(18, 42, 74, 0.88)' : weather.timeOfDay === 'night' ? 'rgba(22, 32, 62, 0.86)' : 'rgba(56, 36, 16, 0.84)';
-    this.fillRoundRect(ctx, rightX, barY, rightPillW, 28, 14, weatherBg, weatherBorder, 1.3);
-    ctx.textAlign = 'left';
+    this.fillRoundRect(ctx, weatherX, barY, weatherW, 26, 13, weatherBg, weatherBorder, 1.3);
+    ctx.textAlign = 'center';
     ctx.fillStyle = '#f8fafc';
-    ctx.font = `800 10px ${FONT_FAMILY}`;
+    ctx.font = `800 10.5px ${FONT_FAMILY}`;
     const autoSuffix = p.weatherPreset === 'auto' ? '(自)' : '';
-    ctx.fillText(`${core.weatherIcon(weather)}${weather.weather === 'rain' ? '雨夜' : weather.weather === 'snow' ? '雪夜' : weather.timeOfDay === 'night' ? '星夜' : '晴昼'}${autoSuffix} ${effPct}%`, rightX + 6, barY + 14.5, rightPillW - 14);
-    core.addRegion({ id: 'home-weather', x: rightX - 2, y: barY - 2, w: rightPillW + 4, h: 32, onTap: () => core.cycleWeather() });
+    ctx.fillText(`${core.weatherIcon(weather)} ${weather.weather === 'rain' ? '雨夜' : weather.weather === 'snow' ? '雪夜' : weather.timeOfDay === 'night' ? '星夜' : '晴昼'}${autoSuffix} ${effPct}%`, weatherX + weatherW / 2, barY + 13.5, weatherW - 14);
+    core.addRegion({ id: 'home-weather', x: weatherX - 2, y: barY - 2, w: weatherW + 4, h: 30, onTap: () => core.cycleWeather() });
 
     // 3. Center Mascot Spotlight Stage (and Cozy Lamp Hearth Shift in Rain/Snow!)
     const warming = core.isCatWarmingByLamp() && !core.atticInteractId;
@@ -1293,6 +1602,20 @@ export class CanvasRenderer {
     );
     core.addRegion({ id: 'home-cat', x: catCx - 80, y: catTop - 6, w: 160, h: 180, onTap: () => core.petHomeCat() });
 
+    // Glowing Attic Pickup Orbs (电量光圈 & 碎片光圈) rendered directly at the Cat House when yields are ready
+    if (attic.vaultCoins > 0) {
+      const orbX = stageCx - 92;
+      const orbY = stageCy - 102 + (p.reducedMotion ? 0 : Math.sin(timeMs / 340) * 4);
+      this.drawHomePickupOrb(ctx, orbX, orbY, 'power', attic.vaultCoins, timeMs, p.reducedMotion);
+      core.addRegion({ id: 'home-collect-power', x: orbX - 25, y: orbY - 25, w: 50, h: 56, onTap: () => core.collectHouseOutput('coins') });
+    }
+    if (attic.vaultShards > 0) {
+      const orbX = stageCx + 92;
+      const orbY = stageCy - 102 + (p.reducedMotion ? 0 : Math.sin(timeMs / 340 + 2.1) * 4);
+      this.drawHomePickupOrb(ctx, orbX, orbY, 'shards', attic.vaultShards, timeMs, p.reducedMotion);
+      core.addRegion({ id: 'home-collect-shards', x: orbX - 25, y: orbY - 25, w: 50, h: 56, onTap: () => core.collectHouseOutput('shards') });
+    }
+
     // Compact Floating Speech Bubble ONLY when user taps cat, furniture, or weather
     if (core.catBubbleText && core.catBubbleTtl > 0) {
       this.fillRoundRect(ctx, 40, stageCy - 196, 295, 36, 18, 'rgba(255, 253, 242, 0.96)', '#e5a432', 2);
@@ -1328,19 +1651,27 @@ export class CanvasRenderer {
     this.fillRoundRect(ctx, ctaX + 18, ctaY + 5, ctaW - 36, 14, 7, 'rgba(255,255,255,0.28)');
 
     const ctaText = currentLvl === 1 && meta.cleared === 0
-      ? `▶  ${core.t('campaign')}`
-      : `▶  ${core.t('continueLevel', { level: currentLvl })}`;
+      ? core.t('campaign')
+      : core.t('continueLevel', { level: currentLvl });
     ctx.textAlign = 'center';
     ctx.font = `900 19px ${FONT_FAMILY}`;
-    this.drawOutlinedText(ctx, ctaText, this.vw / 2, ctaY + ctaH / 2 + 1, '#ffffff', '#7d2902', 3.6, ctaW - 28);
+    const ctaTextW = Math.min(ctaW - 60, ctx.measureText(ctaText).width);
+    const playIconX = this.vw / 2 - ctaTextW / 2 - 14;
+    this.drawHomeVectorIcon(ctx, 'play', playIconX, ctaY + ctaH / 2 + 0.5, 22);
+    this.drawOutlinedText(ctx, ctaText, this.vw / 2 + 10, ctaY + ctaH / 2 + 1, '#ffffff', '#7d2902', 3.6, ctaW - 56);
     core.addRegion({ id: 'home-campaign', x: ctaX, y: ctaY, w: ctaW, h: ctaH + 6, onTap: () => core.playCampaign() });
 
     // 5. Four Compact Cartoon Bottom Dock Buttons (y: 568..620)
     const dockItems = [
-      { id: 'home-levels', icon: '🗺', label: core.t('levels'), onTap: () => core.openLevels() },
-      { id: 'home-endless', icon: '∞', label: core.t('endless'), onTap: () => core.startRun('endless') },
-      { id: 'home-daily', icon: '📅', label: core.t('daily'), onTap: () => core.openDailyFeature() },
-      { id: 'home-leaderboard', icon: '🏆', label: core.t('leaderboard'), onTap: () => core.openLeaderboard() },
+      { id: 'home-levels', iconKind: 'levels' as const, label: core.t('levels'), onTap: () => core.openLevels() },
+      { id: 'home-endless', iconKind: 'endless' as const, label: core.t('endless'), onTap: () => core.startRun('endless') },
+      {
+        id: 'home-workshop',
+        iconKind: 'workshop' as const,
+        label: core.t('workshop'),
+        onTap: () => core.openWorkshop('house'),
+      },
+      { id: 'home-leaderboard', iconKind: 'leaderboard' as const, label: core.t('leaderboard'), onTap: () => core.openLeaderboard() },
     ];
     const dockW = 78;
     const dockH = 52;
@@ -1350,17 +1681,160 @@ export class CanvasRenderer {
 
     dockItems.forEach((d, idx) => {
       const dx = dockStartX + idx * (dockW + dockGap);
-      this.fillRoundRect(ctx, dx, dockY + 3, dockW, dockH, 12, '#7d4b0a');
-      this.fillRoundRect(ctx, dx, dockY, dockW, dockH, 12, 'rgba(20, 44, 70, 0.90)', '#ebb143', 1.8);
-      this.fillRoundRect(ctx, dx + 5, dockY + 3, dockW - 10, 12, 6, 'rgba(255,255,255,0.08)');
+      const isWorkshop = d.id === 'home-workshop';
+      const workshopAlert = isWorkshop && (hasCollectible || canAffordNext);
+
+      // Unified warm craftsman fill color style matching 猫窝工坊
+      const lipColor = workshopAlert ? '#b45309' : '#7d3e07';
+      const fillColor = 'rgba(92, 46, 8, 0.92)';
+      const borderColor = workshopAlert ? '#fde047' : '#fbbf24';
+      const borderWidth = workshopAlert ? 2.2 : 2.0;
+
+      this.fillRoundRect(ctx, dx, dockY + 3, dockW, dockH, 12, lipColor);
+      this.fillRoundRect(ctx, dx, dockY, dockW, dockH, 12, fillColor, borderColor, borderWidth);
+      this.fillRoundRect(ctx, dx + 5, dockY + 3, dockW - 10, 12, 6, 'rgba(255, 255, 255, 0.10)');
+      this.drawHomeVectorIcon(ctx, d.iconKind, dx + dockW / 2, dockY + 17, 21);
       ctx.textAlign = 'center';
-      ctx.font = `900 15px ${FONT_FAMILY}`;
-      ctx.fillStyle = '#ffd966';
-      ctx.fillText(d.icon, dx + dockW / 2, dockY + 17);
-      ctx.font = `800 12.5px ${FONT_FAMILY}`;
-      this.drawOutlinedText(ctx, d.label, dx + dockW / 2, dockY + 37, '#fff4cf', 'rgba(12, 26, 42, 0.85)', 2.4);
+      ctx.font = `800 12px ${FONT_FAMILY}`;
+      this.drawOutlinedText(ctx, d.label, dx + dockW / 2, dockY + 38.5, '#fff7ed', 'rgba(45, 18, 4, 0.90)', 2.4, dockW - 8);
+
+      if (workshopAlert) {
+        const pulse = 0.6 + 0.4 * Math.sin(timeMs / 280);
+        ctx.fillStyle = `rgba(250, 204, 21, ${pulse})`;
+        ctx.beginPath();
+        ctx.arc(dx + dockW - 8, dockY + 8, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
       core.addRegion({ id: d.id, x: dx, y: dockY, w: dockW, h: dockH + 4, onTap: d.onTap });
     });
+  }
+
+  private drawHomePickupOrb(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    kind: 'power' | 'shards',
+    amount: number,
+    timeMs: number,
+    reducedMotion: boolean,
+  ): void {
+    const isPower = kind === 'power';
+    const pulse = reducedMotion ? 1 : 0.92 + 0.08 * Math.sin(timeMs / 240);
+    const spin = reducedMotion ? 0 : (timeMs / 1000) * (isPower ? 1.5 : -1.5);
+
+    ctx.save();
+    // Outer soft aura halo
+    const aura = ctx.createRadialGradient(cx, cy, 4, cx, cy, 27 * pulse);
+    if (isPower) {
+      aura.addColorStop(0, 'rgba(253, 224, 71, 0.72)');
+      aura.addColorStop(0.55, 'rgba(245, 158, 11, 0.36)');
+      aura.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    } else {
+      aura.addColorStop(0, 'rgba(125, 211, 252, 0.75)');
+      aura.addColorStop(0.55, 'rgba(168, 85, 247, 0.36)');
+      aura.addColorStop(1, 'rgba(168, 85, 247, 0)');
+    }
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 27 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rotating dashed halo ring
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(spin);
+    ctx.strokeStyle = isPower ? 'rgba(254, 240, 138, 0.92)' : 'rgba(186, 230, 253, 0.95)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 21, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Solid cartoon orb badge
+    const orbGrad = ctx.createRadialGradient(cx - 4, cy - 5, 2, cx, cy, 17);
+    if (isPower) {
+      orbGrad.addColorStop(0, '#fffbeb');
+      orbGrad.addColorStop(0.45, '#fde047');
+      orbGrad.addColorStop(1, '#d97706');
+    } else {
+      orbGrad.addColorStop(0, '#f0f9ff');
+      orbGrad.addColorStop(0.45, '#38bdf8');
+      orbGrad.addColorStop(1, '#7c3aed');
+    }
+    ctx.fillStyle = orbGrad;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 16.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Vector glyph inside orb
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (isPower) {
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(2.2, -9);
+      ctx.lineTo(-5.5, 1.2);
+      ctx.lineTo(0.2, 1.2);
+      ctx.lineTo(-2.2, 9);
+      ctx.lineTo(5.5, -1.2);
+      ctx.lineTo(-0.2, -1.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = '#e0f2fe';
+      ctx.strokeStyle = '#3b0764';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(0, -8.5);
+      ctx.lineTo(7.2, -1);
+      ctx.lineTo(4.2, 7.8);
+      ctx.lineTo(-4.2, 7.8);
+      ctx.lineTo(-7.2, -1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.lineTo(3.5, -1);
+      ctx.lineTo(0, 3);
+      ctx.lineTo(-3.5, -1);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Compact pickup count pill below orb
+    const pillText = isPower ? `+${amount}` : `×${amount}`;
+    ctx.font = `900 10px ${FONT_FAMILY}`;
+    const pillW = Math.max(26, ctx.measureText(pillText).width + 10);
+    this.fillRoundRect(
+      ctx,
+      cx - pillW / 2,
+      cy + 13,
+      pillW,
+      15,
+      7.5,
+      isPower ? '#b45309' : '#4c1d95',
+      '#ffffff',
+      1.3,
+    );
+    ctx.fillStyle = '#fffbeb';
+    ctx.textAlign = 'center';
+    ctx.fillText(pillText, cx, cy + 20.5);
+
+    ctx.restore();
   }
 
   private drawGameScreen(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
@@ -1379,8 +1853,9 @@ export class CanvasRenderer {
     const levelTitle = core.localizedLevel();
     const levelSub = core.getLevelSubtitle();
     const slotInDistrict = level.id - level.region * 30;
-    const isDuplicateTitle = !core.session.running
-      && (slotInDistrict > 10 || levelSub.replace(/\s*\/\s*/g, ' ') === levelTitle);
+    const isDaily = Boolean(core.session.running && core.session.run?.kind === 'daily');
+    const isDuplicateTitle = isDaily
+      || (!core.session.running && (slotInDistrict > 10 || levelSub.replace(/\s*\/\s*/g, ' ') === levelTitle));
     if (isDuplicateTitle) {
       ctx.fillStyle = '#ffffff';
       ctx.font = `900 18px ${FONT_FAMILY}`;
@@ -1464,15 +1939,30 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // Active weather & terrain impact tag floating on the board frame edge
+    // Active weather & mapped backdrop description tag floating on the board frame edge
+    const gameMode = core.session.mode;
+    const toolsAllowed = gameMode === 'campaign' || gameMode === 'endless';
+    const remTools = core.session.toolsRemainingThisLevel;
+    const maxTools = core.session.maxToolsPerLevel;
+    const limitLabel = `🔧 ${core.t('toolStageLimit', { left: remTools, max: maxTools })}`;
+    let limitW = 0;
+    if (toolsAllowed) {
+      ctx.font = `800 9.5px ${FONT_FAMILY}`;
+      limitW = Math.min(120, ctx.measureText(limitLabel).width + 16);
+    }
+
     const weather = core.getWeatherState();
-    const chipLabel = core.session.running
-      ? `${core.weatherIcon(weather)} ${core.weatherLabel(weather)} · ${core.weatherTerrainTag(weather)}`
-      : `${core.weatherIcon(weather)} ${core.weatherLabel(weather)}`;
+    const backdrop = core.getWeatherBackdrop(weather);
+    const chipLabel = core.session.mode === 'daily'
+      ? `${core.weatherIcon(weather)} ${core.weatherLabel(weather)} · ${core.weatherBackdropDesc(weather)}`
+      : core.session.running
+        ? `${core.weatherIcon(weather)} ${core.weatherLabel(weather)} · ${core.weatherTerrainTag(weather)}`
+        : `${core.weatherIcon(weather)} ${core.weatherLabel(weather)}`;
     ctx.font = `800 10px ${FONT_FAMILY}`;
-    const chipW = Math.min(frameSize - 16, ctx.measureText(chipLabel).width + 20);
+    const maxChipW = toolsAllowed ? frameSize - limitW - 22 : frameSize - 16;
+    const chipW = Math.min(maxChipW, ctx.measureText(chipLabel).width + 20);
     const chipY = frameY + frameSize - 9;
-    this.fillRoundRect(ctx, frameX + 8, chipY, chipW, 18, 9, 'rgba(16, 38, 60, 0.92)', weather.weather === 'snow' ? '#bae6fd' : weather.weather === 'rain' ? '#38bdf8' : '#f2c14e', 1.2);
+    this.fillRoundRect(ctx, frameX + 8, chipY, chipW, 18, 9, 'rgba(16, 38, 60, 0.92)', backdrop.accentColor, 1.2);
     ctx.fillStyle = '#ffe9a8';
     ctx.textAlign = 'left';
     ctx.fillText(chipLabel, frameX + 16, chipY + 9.5, chipW - 14);
@@ -1492,74 +1982,90 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // 4. Cat speech toast over bottom of frame if active
+    // 4. Cat speech toast positioned strictly below board/weather chip and above action toolbar
     if (core.catBubbleText && core.catBubbleTtl > 0) {
-      this.fillRoundRect(ctx, 28, frameY + 6, 319, 32, 9, 'rgba(255, 253, 242, 0.95)', '#dfb457', 1.5);
+      const bubbleY = this.vh - 146;
+      this.fillRoundRect(ctx, 20, bubbleY, this.vw - 40, 32, 16, 'rgba(255, 253, 242, 0.96)', '#dfb457', 1.5);
       ctx.fillStyle = '#5b421f';
       ctx.font = `700 11px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
-      ctx.fillText(`🐱 ${core.catBubbleText}`, this.vw / 2, frameY + 22, 304);
+      ctx.fillText(`🐱 ${core.catBubbleText}`, this.vw / 2, bubbleY + 16.5, this.vw - 56);
     }
 
-
-
-    // 6. Bottom Action Toolbar: Hint, Wrench (x), Drill (x), Patch (x)
-    const actions: { id: string; label: string; icon: string; kind: string; count?: number; onTap: () => void }[] = [
-      {
-        id: 'act-hint', label: core.t(core.session.hintBusy ? 'computing' : 'hint'), icon: '💡', kind: 'hint',
-        onTap: () => core.requestHint(),
-      },
-      {
-        id: 'tool-wrench', label: core.t('toolWrench'), icon: '🔧', kind: 'wrench', count: p.tools.wrench,
-        onTap: () => core.toggleTool('wrench'),
-      },
-      {
-        id: 'tool-drill', label: core.t('toolDrill'), icon: '⚡', kind: 'drill', count: p.tools.drill,
-        onTap: () => core.toggleTool('drill'),
-      },
-      {
-        id: 'tool-patch', label: core.t('toolPatch'), icon: '🧱', kind: 'patch', count: p.tools.patch,
-        onTap: () => core.toggleTool('patch'),
-      },
-    ];
-
-    const btnW = 78;
-    const gap = 11;
-    const startX = (this.vw - (btnW * 4 + gap * 3)) / 2;
-    actions.forEach((act, idx) => {
-      const bx = startX + idx * (btnW + gap);
-      const by = this.vh - 109;
-      const bh = 84;
-      const isArmedTool = core.armedTool === act.kind;
-      const isHintedTool = core.pulseToolHint === act.kind;
-      const isLockedForMode = act.kind !== 'hint' && !core.session.running;
-      ctx.save();
-      this.fillRoundRect(ctx, bx, by + 3, btnW, bh, 12, '#2d5780');
-      const bg = isArmedTool ? '#f59e0b' : isHintedTool ? '#fff3d1' : act.kind === 'hint' ? '#fff7d6' : isLockedForMode ? '#e9f1f8' : '#f1f8ff';
-      const border = isArmedTool ? '#b45309' : isHintedTool ? '#f59e0b' : act.kind === 'hint' ? '#d9a42e' : isLockedForMode ? '#b4c9dc' : '#7eb0da';
-      this.fillRoundRect(ctx, bx, by, btnW, bh, 12, bg, border, isHintedTool ? 2.6 : 1.8);
-      ctx.fillStyle = isArmedTool ? '#ffffff' : act.kind === 'hint' ? '#8c5a12' : isLockedForMode ? '#7590a8' : '#1f4e77';
-      ctx.font = `900 20px ${FONT_FAMILY}`;
+    if (toolsAllowed) {
+      ctx.font = `800 9.5px ${FONT_FAMILY}`;
+      this.fillRoundRect(
+        ctx,
+        frameX + frameSize - limitW - 8,
+        chipY,
+        limitW,
+        18,
+        9,
+        remTools > 0 ? 'rgba(16, 38, 60, 0.92)' : 'rgba(88, 28, 36, 0.92)',
+        remTools > 0 ? '#60a5fa' : '#f87171',
+        1.2,
+      );
+      ctx.fillStyle = remTools > 0 ? '#e0f2fe' : '#fecaca';
       ctx.textAlign = 'center';
-      ctx.fillText(act.icon, bx + btnW / 2, by + 25);
-      ctx.font = `800 11.5px ${FONT_FAMILY}`;
-      ctx.fillText(isArmedTool ? `${act.label}✓` : act.label, bx + btnW / 2, by + 48);
+      ctx.fillText(limitLabel, frameX + frameSize - limitW / 2 - 8, chipY + 9.5, limitW - 10);
 
-      if (act.count !== undefined) {
-        ctx.fillStyle = isLockedForMode ? '#8aa2b8' : act.count > 0 ? '#1e40af' : '#94a3b8';
-        ctx.font = `800 11px ${FONT_FAMILY}`;
-        ctx.fillText(isLockedForMode ? '速通专享' : `×${act.count}`, bx + btnW / 2, by + 68);
-      }
+      const actions: { id: string; label: string; icon: string; kind: string; count?: number; capped?: boolean; onTap: () => void }[] = [
+        {
+          id: 'act-hint', label: core.t(core.session.hintBusy ? 'computing' : 'hint'), icon: '💡', kind: 'hint',
+          onTap: () => core.requestHint(),
+        },
+        {
+          id: 'tool-wrench', label: core.t('toolWrench'), icon: '🔧', kind: 'wrench', count: p.tools.wrench,
+          capped: remTools <= 0, onTap: () => core.toggleTool('wrench'),
+        },
+        {
+          id: 'tool-drill', label: core.t('toolDrill'), icon: '⚡', kind: 'drill', count: p.tools.drill,
+          capped: remTools <= 0, onTap: () => core.toggleTool('drill'),
+        },
+        {
+          id: 'tool-patch', label: core.t('toolPatch'), icon: '🧱', kind: 'patch', count: p.tools.patch,
+          capped: remTools <= 0, onTap: () => core.toggleTool('patch'),
+        },
+      ];
 
-      if (act.kind === 'hint' && core.session.usedHint) {
-        ctx.fillStyle = '#eab308';
-        ctx.beginPath();
-        ctx.arc(bx + btnW - 11, by + 11, 4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-      core.addRegion({ id: act.id, x: bx, y: by, w: btnW, h: bh + 4, onTap: act.onTap });
-    });
+      const btnW = 78;
+      const gap = 10;
+      const startX = (this.vw - (btnW * actions.length + gap * (actions.length - 1))) / 2;
+      actions.forEach((act, idx) => {
+        const bx = startX + idx * (btnW + gap);
+        const by = this.vh - 109;
+        const bh = 84;
+        const isArmedTool = core.armedTool === act.kind;
+        const isHintedTool = core.pulseToolHint === act.kind && !act.capped;
+        ctx.save();
+        if (act.capped) ctx.globalAlpha = 0.56;
+        this.fillRoundRect(ctx, bx, by + 3, btnW, bh, 12, '#2d5780');
+        const bg = isArmedTool ? '#f59e0b' : isHintedTool ? '#fff3d1' : act.kind === 'hint' ? '#fff7d6' : '#f1f8ff';
+        const border = isArmedTool ? '#b45309' : isHintedTool ? '#f59e0b' : act.kind === 'hint' ? '#d9a42e' : '#7eb0da';
+        this.fillRoundRect(ctx, bx, by, btnW, bh, 12, bg, border, isHintedTool ? 2.6 : 1.8);
+        ctx.fillStyle = isArmedTool ? '#ffffff' : act.kind === 'hint' ? '#8c5a12' : '#1f4e77';
+        ctx.font = `900 20px ${FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(act.icon, bx + btnW / 2, by + 25);
+        ctx.font = `800 11.5px ${FONT_FAMILY}`;
+        ctx.fillText(isArmedTool ? `${act.label}✓` : act.label, bx + btnW / 2, by + 48);
+
+        if (act.count !== undefined) {
+          ctx.fillStyle = act.capped ? '#dc2626' : act.count > 0 ? '#1e40af' : '#94a3b8';
+          ctx.font = `800 11px ${FONT_FAMILY}`;
+          ctx.fillText(act.capped ? `${remTools}/${maxTools}` : `×${act.count}`, bx + btnW / 2, by + 68);
+        }
+
+        if (act.kind === 'hint' && core.session.usedHint) {
+          ctx.fillStyle = '#eab308';
+          ctx.beginPath();
+          ctx.arc(bx + btnW - 11, by + 11, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        core.addRegion({ id: act.id, x: bx, y: by, w: btnW, h: bh + 4, onTap: act.onTap });
+      });
+    }
   }
 
   private drawBoard(
@@ -2659,12 +3165,15 @@ export class CanvasRenderer {
   private drawOverlay(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
     ctx.fillStyle = 'rgba(14, 32, 52, 0.65)';
     ctx.fillRect(0, 0, this.vw, this.vh);
+    core.addRegion({ id: 'overlay-backdrop', x: 0, y: 0, w: this.vw, h: this.vh, cursor: 'default', onTap: () => {} });
 
     const ov = core.session.overlay;
     if (ov === 'skins' || ov === 'house') {
       this.drawWorkshopModal(ctx, core, res, timeMs);
     } else if (ov === 'help') {
       this.drawHelpModal(ctx, core);
+    } else if (ov === 'daily') {
+      this.drawDailyOrderModal(ctx, core, timeMs);
     } else if (ov === 'leaderboard' as any) {
       this.drawLeaderboardModal(ctx, core);
     } else if (ov === 'result' || ov === 'fail') {
@@ -2780,6 +3289,423 @@ export class CanvasRenderer {
     core.addRegion({ id: 'help-ok', x: mx + 76, y: my + 350, w: 179, h: 52, onTap: () => core.closeOverlay() });
   }
 
+  private drawDailyOrderModal(ctx: CanvasRenderingContext2D, core: GameCore, timeMs: number): void {
+    const mx = 16;
+    const my = this.vt + 20;
+    const mw = 343;
+    const mh = this.vh - my - 18;
+    const p = core.session.progress;
+    const dailyCleared = core.getDailyClearedCount();
+    const dailyAllDone = dailyCleared >= 3;
+    const canOpenBox = dailyAllDone && core.session.canOpenDailyBox;
+    const weekly = core.getWeeklyAttendanceState();
+
+    this.fillRoundRect(ctx, mx, my + 5, mw, mh, 16, '#284a6b');
+    this.fillRoundRect(ctx, mx, my, mw, mh, 16, '#f4f9ff', '#80b1db', 2);
+
+    // Header
+    ctx.textAlign = 'left';
+    ctx.font = `900 19px ${FONT_FAMILY}`;
+    this.drawOutlinedText(ctx, `📋 ${core.t('dailyListTitle')}`, mx + 16, my + 24, '#1e4e78', '#ffffff', 3);
+
+    this.fillRoundRect(ctx, mx + 16, my + 38, 124, 20, 10, '#fff7ed', '#f59e0b', 1.2);
+    ctx.fillStyle = '#b45309';
+    ctx.font = `800 10.5px ${FONT_FAMILY}`;
+    ctx.fillText(`🔥 ${core.t('dailyStreakPill', { days: weekly.dailyStreak })}`, mx + 24, my + 48.5, 110);
+
+    // Close button
+    this.fillRoundRect(ctx, mx + mw - 40, my + 12, 28, 28, 14, '#218de4', '#ffffff', 1.8);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = `900 14px ${FONT_FAMILY}`;
+    ctx.fillText('✕', mx + mw - 26, my + 26.5);
+    core.addRegion({ id: 'daily-close', x: mx + mw - 44, y: my + 8, w: 36, h: 36, onTap: () => core.closeOverlay() });
+
+    // Section 1: Today's 3-Order List + Daily Supply Box
+    const s1Y = my + 66;
+    const s1H = 212;
+    this.fillRoundRect(ctx, mx + 12, s1Y, mw - 24, s1H, 12, '#e8f3fe', '#9cc3e6', 1.5);
+
+    const stageDescs = [core.t('dailyStageDesc1'), core.t('dailyStageDesc2'), core.t('dailyStageDesc3')];
+    for (let i = 0; i < 3; i++) {
+      const ry = s1Y + 10 + i * 42;
+      const done = i < dailyCleared;
+      const isNext = i === dailyCleared && !dailyAllDone;
+      this.fillRoundRect(
+        ctx,
+        mx + 20,
+        ry,
+        mw - 40,
+        36,
+        9,
+        done ? '#ecfdf5' : isNext ? '#fffbeb' : '#f8fafc',
+        done ? '#34d399' : isNext ? '#f59e0b' : '#cbd5e1',
+        done || isNext ? 1.5 : 1.1,
+      );
+
+      ctx.fillStyle = done ? '#10b981' : isNext ? '#f59e0b' : '#94a3b8';
+      ctx.beginPath();
+      ctx.arc(mx + 38, ry + 18, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = `900 11px ${FONT_FAMILY}`;
+      ctx.fillText(done ? '✓' : String(i + 1), mx + 38, ry + 18.5);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = done ? '#065f46' : '#1e3a5f';
+      ctx.font = `800 11.5px ${FONT_FAMILY}`;
+      ctx.fillText(core.t('dailyStageCardTitle', { stage: i + 1 }), mx + 56, ry + 12.5);
+      ctx.fillStyle = '#5a7891';
+      ctx.font = `700 10px ${FONT_FAMILY}`;
+      ctx.fillText(stageDescs[i], mx + 56, ry + 26, mw - 165);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = done ? '#059669' : isNext ? '#d97706' : '#64748b';
+      ctx.font = `800 10.5px ${FONT_FAMILY}`;
+      ctx.fillText(core.t(done ? 'dailyStageDoneTag' : 'dailyStageTodoTag'), mx + mw - 30, ry + 18.5);
+    }
+
+    // Daily supply box + Start/Claim CTA row
+    const boxRowY = s1Y + 142;
+    this.fillRoundRect(ctx, mx + 20, boxRowY, mw - 40, 60, 10, '#fff7ed', '#f59e0b', 1.4);
+    this.drawSupplyChestIcon(ctx, mx + 44, boxRowY + 30, dailyAllDone, timeMs);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#78350f';
+    ctx.font = `900 11.5px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('dailySupplyBoxTitle'), mx + 68, boxRowY + 21, 134);
+    ctx.fillStyle = '#92400e';
+    ctx.font = `700 9.5px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('dailySupplyBoxDesc'), mx + 68, boxRowY + 39, 134);
+
+    if (!dailyAllDone || canOpenBox) {
+      const ctaX = mx + mw - 144;
+      const ctaY = boxRowY + 11;
+      const ctaW = 114;
+      const ctaH = 38;
+      const ctaBg = !dailyAllDone ? '#f59e0b' : '#eab308';
+      const ctaBorder = !dailyAllDone ? '#b45309' : '#854d0e';
+      this.fillRoundRect(ctx, ctaX, ctaY, ctaW, ctaH, 10, ctaBg, ctaBorder, 1.6);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = `900 11px ${FONT_FAMILY}`;
+      const ctaLabel = !dailyAllDone
+        ? core.t('dailyStartBtn', { done: dailyCleared })
+        : `🎁 ${core.t('claimSupplyBox')}`;
+      ctx.fillText(ctaLabel, ctaX + ctaW / 2, ctaY + ctaH / 2 + 0.5, ctaW - 10);
+      core.addRegion({ id: 'daily-start-or-claim', x: ctaX, y: ctaY, w: ctaW, h: ctaH, onTap: () => core.startDailyPatrol() });
+    } else {
+      // Completed state: button removed, directly represented by a clean checkmark (对号)
+      const checkX = mx + mw - 54;
+      const checkY = boxRowY + 30;
+      ctx.fillStyle = '#ecfdf5';
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(checkX, checkY, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#059669';
+      ctx.lineWidth = 2.8;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(checkX - 6.5, checkY - 0.5);
+      ctx.lineTo(checkX - 1.5, checkY + 4.8);
+      ctx.lineTo(checkX + 6.5, checkY - 5);
+      ctx.stroke();
+    }
+
+    // Section 2: Weekly Full-Attendance Supply Progress Bar (本周全勤补给)
+    const wkY = s1Y + s1H + 10;
+    const wkH = 248;
+    const sevenDayReady = weekly.weeklyStreak >= weekly.target;
+    const burst = weekly.goldenBurstRatio;
+    const goldPulse = p.reducedMotion ? 0.6 : 0.5 + 0.5 * Math.sin(timeMs * 0.006);
+
+    if (sevenDayReady || burst > 0) {
+      const auraAlpha = Math.min(0.65, (sevenDayReady ? 0.22 + 0.16 * goldPulse : 0) + burst * 0.45);
+      const auraPad = 3 + burst * 5;
+      this.fillRoundRect(
+        ctx,
+        mx + 12 - auraPad,
+        wkY - auraPad,
+        mw - 24 + auraPad * 2,
+        wkH + auraPad * 2,
+        14 + auraPad,
+        `rgba(251, 191, 36, ${auraAlpha.toFixed(3)})`,
+      );
+    }
+
+    this.fillRoundRect(
+      ctx,
+      mx + 12,
+      wkY,
+      mw - 24,
+      wkH,
+      12,
+      sevenDayReady ? '#fffbeb' : '#fffdf5',
+      sevenDayReady || burst > 0 ? '#fbbf24' : '#f59e0b',
+      sevenDayReady || burst > 0 ? 2.4 : 2,
+    );
+    this.fillRoundRect(ctx, mx + 14, wkY + 2, mw - 28, 30, 10, sevenDayReady ? '#fde68a' : '#fef3c7');
+
+    // Diagonal golden sheen sweep across the card on 7-day unlock
+    if ((sevenDayReady || burst > 0) && !p.reducedMotion) {
+      ctx.save();
+      this.roundRectPath(ctx, mx + 12, wkY, mw - 24, wkH, 12);
+      ctx.clip();
+      const sweepPos = ((timeMs * 0.00085) % 1.8) - 0.4;
+      const sx = mx + 12 + sweepPos * (mw - 24);
+      const sheen = ctx.createLinearGradient(sx - 44, wkY, sx + 44, wkY + wkH);
+      const peak = (0.14 + burst * 0.28).toFixed(3);
+      sheen.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      sheen.addColorStop(0.5, `rgba(254, 240, 138, ${peak})`);
+      sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(mx + 12, wkY, mw - 24, wkH);
+      ctx.restore();
+    }
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#92400e';
+    ctx.font = `900 13px ${FONT_FAMILY}`;
+    ctx.fillText(`🏆 ${core.t('weeklyTitle')}`, mx + 22, wkY + 17.5);
+
+    this.fillRoundRect(ctx, mx + mw - 92, wkY + 7, 70, 20, 10, sevenDayReady ? '#ea580c' : '#d97706', '#ffffff', 1.2);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = `900 10.5px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('weeklyProgressCount', { done: weekly.weeklyStreak, max: weekly.target }), mx + mw - 57, wkY + 17.5);
+
+    // Rare Cat Engineer Outfit Showcase Row
+    const prevX = mx + 22;
+    const prevY = wkY + 42;
+    this.fillRoundRect(
+      ctx,
+      prevX,
+      prevY,
+      72,
+      72,
+      11,
+      sevenDayReady ? '#172554' : '#0f2942',
+      sevenDayReady || burst > 0 ? '#fde047' : '#fbbf24',
+      sevenDayReady || burst > 0 ? 2.4 : 1.8,
+    );
+    if (sevenDayReady || burst > 0) {
+      ctx.save();
+      this.roundRectPath(ctx, prevX + 2, prevY + 2, 68, 68, 9);
+      ctx.clip();
+      const sCx = prevX + 36;
+      const sCy = prevY + 36;
+      const rot = p.reducedMotion ? 0 : timeMs * 0.0012;
+      for (let r = 0; r < 8; r++) {
+        const a = rot + (Math.PI * 2 * r) / 8;
+        ctx.fillStyle = `rgba(253, 224, 71, ${(0.12 + 0.1 * goldPulse + burst * 0.16).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(sCx, sCy);
+        ctx.lineTo(sCx + Math.cos(a - 0.14) * 56, sCy + Math.sin(a - 0.14) * 56);
+        ctx.lineTo(sCx + Math.cos(a + 0.14) * 56, sCy + Math.sin(a + 0.14) * 56);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    this.drawCatSprite(ctx, 'celebrate', p.catAccessory, 'engineer', prevX, prevY - 2, 72, timeMs);
+    if ((sevenDayReady || burst > 0) && !p.reducedMotion) {
+      this.drawStarShape(ctx, prevX + 10, prevY + 12, 4.5 + burst * 2, 1.8, '#fef08a', '#d97706');
+      this.drawStarShape(ctx, prevX + 62, prevY + 14, 4 + burst * 2, 1.6, '#ffffff', '#f59e0b');
+    }
+
+    const wInfoX = mx + 104;
+    const wInfoW = mw - 124;
+    this.fillRoundRect(ctx, wInfoX, prevY + 2, 92, 18, 9, '#0284c7', '#bae6fd', 1);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = `800 9.5px ${FONT_FAMILY}`;
+    ctx.fillText(`✨ ${core.t('weeklyExclusiveBadge')}`, wInfoX + 46, prevY + 11.5);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#1e3a5f';
+    ctx.font = `900 12.5px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('weeklyGrandLabel', { item: core.outfitName('engineer') }), wInfoX, prevY + 34, wInfoW);
+
+    ctx.fillStyle = weekly.midClaimed ? '#059669' : '#b45309';
+    ctx.font = `800 10px ${FONT_FAMILY}`;
+    const midPrefix = weekly.midClaimed ? '✓ ' : '🎁 ';
+    ctx.fillText(
+      `${midPrefix}${core.t('weeklyMidMilestone', {
+        power: ECONOMY_CONFIG.weights.coins.weeklyMidMilestonePower,
+        shards: ECONOMY_CONFIG.weights.coins.weeklyMidMilestoneShards,
+      })}`,
+      wInfoX,
+      prevY + 52,
+      wInfoW,
+    );
+    ctx.fillStyle = '#5a7891';
+    ctx.font = `700 10px ${FONT_FAMILY}`;
+    ctx.fillText(
+      `7天赠 +${ECONOMY_CONFIG.weights.coins.weeklyGrandPower}⚡ · +${ECONOMY_CONFIG.weights.coins.weeklyGrandShards}🧩`,
+      wInfoX,
+      prevY + 68,
+      wInfoW,
+    );
+
+    // 7-Day Segmented Gradient Progress Bar (with smooth growth animation)
+    const barX = mx + 24;
+    const barY = wkY + 132;
+    const barW = mw - 48;
+    const barH = 18;
+    const barRatio = weekly.displayRatio;
+    const shownDays = weekly.isAnimating
+      ? Math.min(weekly.target, Math.max(0, Math.round(barRatio * weekly.target)))
+      : weekly.weeklyStreak;
+    this.drawSmelterProgressBar(
+      ctx,
+      barX,
+      barY,
+      barW,
+      barH,
+      barRatio,
+      `${shownDays}/${weekly.target}`,
+      9.5,
+      timeMs,
+      p.reducedMotion,
+    );
+
+    // Glowing surge tip while the progress bar smoothly grows
+    if (weekly.isAnimating && barRatio > 0.02 && !p.reducedMotion) {
+      const tipX = Math.min(barX + barW - 4, barX + barW * barRatio);
+      const tipY = barY + barH / 2;
+      const tipGlow = ctx.createRadialGradient(tipX, tipY, 2, tipX, tipY, 16);
+      tipGlow.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+      tipGlow.addColorStop(0.45, 'rgba(253, 224, 71, 0.85)');
+      tipGlow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = tipGlow;
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, 16, 0, Math.PI * 2);
+      ctx.fill();
+      this.drawStarShape(ctx, tipX, tipY - 12, 5.5, 2.1, '#fef08a', '#d97706');
+    }
+
+    // 7 Day Checkpoints below/along bar (read-only status nodes, NEVER enter levels)
+    for (let day = 1; day <= weekly.target; day++) {
+      const ratio = (day - 0.5) / weekly.target;
+      const nx = barX + barW * ratio;
+      const ny = barY + barH + 17;
+      const barPassed = !weekly.isAnimating || barRatio >= (day - 0.18) / weekly.target;
+      const reached = day <= weekly.weeklyStreak && barPassed;
+      const isGrand = day === weekly.target;
+      const isMid = day === weekly.midTarget;
+
+      if (reached && day === weekly.weeklyStreak && (weekly.isAnimating || burst > 0 || sevenDayReady)) {
+        const ringR = (isGrand ? 13 : 11.5) + (p.reducedMotion ? 1 : 2.5 * goldPulse);
+        ctx.fillStyle = `rgba(251, 191, 36, ${(0.28 + burst * 0.35).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(nx, ny, ringR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = reached ? (isGrand ? '#f59e0b' : '#10b981') : isGrand ? '#fef3c7' : isMid ? '#e0f2fe' : '#e2e8f0';
+      ctx.strokeStyle = reached ? (isGrand ? '#b45309' : '#047857') : isGrand ? '#d97706' : isMid ? '#0284c7' : '#94a3b8';
+      ctx.lineWidth = isGrand || isMid ? 1.8 : 1.2;
+      ctx.beginPath();
+      ctx.arc(nx, ny, isGrand ? 11 : 9.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = reached ? '#ffffff' : isGrand ? '#92400e' : '#334155';
+      ctx.textAlign = 'center';
+      ctx.font = `900 ${isGrand ? 9.5 : 8.5}px ${FONT_FAMILY}`;
+      ctx.fillText(isGrand ? '👔' : isMid && !reached ? '🎁' : reached ? '✓' : `${day}`, nx, ny + 0.5);
+
+      core.addRegion({
+        id: `daily-week-day-${day}`,
+        x: nx - 14,
+        y: ny - 14,
+        w: 28,
+        h: 28,
+        onTap: () => core.inspectWeeklyDay(day),
+      });
+    }
+
+    // Weekly Claim Button / Guidance
+    const wBtnX = mx + 24;
+    const wBtnY = wkY + 194;
+    const wBtnW = mw - 48;
+    const wBtnH = 38;
+    if (weekly.canClaim) {
+      this.drawSmelterForgeButton(
+        ctx,
+        wBtnX,
+        wBtnY,
+        wBtnW,
+        wBtnH,
+        19,
+        true,
+        `✨ ${core.t(weekly.outfitUnlocked ? 'weeklyClaimRepeatBtn' : 'weeklyClaimBtn')}`,
+        12,
+        timeMs,
+        p.reducedMotion,
+      );
+      core.addRegion({ id: 'daily-claim-weekly', x: wBtnX, y: wBtnY, w: wBtnW, h: wBtnH, onTap: () => core.claimWeeklyAttendance() });
+    } else if (weekly.rewardClaimed) {
+      this.fillRoundRect(ctx, wBtnX, wBtnY, wBtnW, wBtnH, 19, '#d1fae5', '#10b981', 1.6);
+      ctx.fillStyle = '#065f46';
+      ctx.textAlign = 'center';
+      ctx.font = `800 11px ${FONT_FAMILY}`;
+      ctx.fillText(`✅ ${core.t('weeklyClaimedDone')}`, wBtnX + wBtnW / 2, wBtnY + wBtnH / 2 + 0.5, wBtnW - 16);
+    } else {
+      this.fillRoundRect(ctx, wBtnX, wBtnY, wBtnW, wBtnH, 12, '#f1f5f9', '#cbd5e1', 1.2);
+      ctx.fillStyle = '#475569';
+      ctx.textAlign = 'center';
+      ctx.font = `700 10px ${FONT_FAMILY}`;
+      ctx.fillText(core.t('weeklyStartHint'), wBtnX + wBtnW / 2, wBtnY + wBtnH / 2 + 0.5, wBtnW - 14);
+    }
+
+    // Bottom close pill
+    const closeBtnY = wkY + wkH + 10;
+    if (closeBtnY + 38 <= my + mh - 6) {
+      this.fillRoundRect(ctx, mx + 96, closeBtnY, mw - 192, 36, 18, '#2d80c7', '#1a5284', 1.6);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = `800 13px ${FONT_FAMILY}`;
+      ctx.fillText(core.t('close'), mx + mw / 2, closeBtnY + 18.5);
+      core.addRegion({ id: 'daily-ok', x: mx + 96, y: closeBtnY, w: mw - 192, h: 36, onTap: () => core.closeOverlay() });
+    }
+
+    // Celebratory Golden Sparkle & Starburst Overlay Particles on 7-Day Full Attendance
+    if (core.weeklyParticles.length > 0) {
+      ctx.save();
+      for (const wp of core.weeklyParticles) {
+        const alpha = Math.max(0, Math.min(1, (wp.ttl / wp.maxTtl) * 1.4));
+        ctx.globalAlpha = alpha;
+        if (wp.kind === 'star') {
+          ctx.save();
+          ctx.translate(wp.x, wp.y);
+          ctx.rotate(wp.rot);
+          this.drawStarShape(ctx, 0, 0, wp.size * 1.35, wp.size * 0.55, wp.color, '#b45309');
+          ctx.restore();
+        } else if (wp.kind === 'coin') {
+          ctx.fillStyle = wp.color;
+          ctx.strokeStyle = '#d97706';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.arc(wp.x, wp.y, wp.size * 0.72, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = wp.color;
+          ctx.beginPath();
+          ctx.arc(wp.x, wp.y, wp.size * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
 
 
   private drawWorkshopModal(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
@@ -2798,7 +3724,7 @@ export class CanvasRenderer {
     const meta = core.getMetaSummary();
     ctx.fillStyle = '#8c5c19';
     ctx.font = `800 12px ${FONT_FAMILY}`;
-    ctx.fillText(`⭐ ${meta.stars}/${meta.maxStars}   ⚡ ${meta.coins}`, mx + 16, my + 48);
+    ctx.fillText(`⭐ ${meta.stars}/${meta.maxStars}   ⚡ ${meta.coins}   🧩 ${meta.gearShards}`, mx + 16, my + 48, mw - 64);
 
     this.fillRoundRect(ctx, mx + mw - 38, my + 12, 26, 26, 13, '#e1f0fc', '#82b4de', 1.4);
     ctx.fillStyle = '#245885';
@@ -2867,13 +3793,13 @@ export class CanvasRenderer {
       ctx.fillStyle = '#1e4e78';
       ctx.font = `800 11px ${FONT_FAMILY}`;
       ctx.fillText(
-        core.t('atticRate', { coins: attic.rates.coinsPerMin, shards: attic.rates.shardsPerMin }),
+        core.t('atticRate', { coins: attic.rates.coinsPerHour, shards: attic.rates.shardsPerHour }),
         mx + 22, sumY + 14, hasCollectible ? mw - 144 : mw - 44,
       );
       ctx.fillStyle = '#577796';
-      ctx.font = `700 10px ${FONT_FAMILY}`;
+      ctx.font = `700 9.5px ${FONT_FAMILY}`;
       ctx.fillText(
-        `${core.t('atticActionsUnlocked', { count: attic.actionsCount })}  ·  🧩 ${core.t('atticFragProgress', { frag: attic.toolFragments })}`,
+        core.t('atticDailyCap', { coins: attic.dailyCoins, coinsCap: attic.coinsCap, shards: attic.dailyShards, shardsCap: attic.shardsCap }),
         mx + 22, sumY + 31, hasCollectible ? mw - 144 : mw - 44,
       );
       if (hasCollectible) {
@@ -2890,6 +3816,74 @@ export class CanvasRenderer {
         core.addRegion({ id: 'house-collect-modal', x: bx - 2, y: by - 2, w: 98, h: 32, clipY: bodyY, clipH: bodyH, onTap: () => core.collectHouseOutput() });
       }
 
+      const smelter = core.getSmelterState();
+      const smeltY = sumY + 50;
+      const targetName = smelter.activeRecipe
+        ? (smelter.activeRecipe.kind === 'outfit' ? core.outfitName(smelter.activeRecipe.itemId) : core.accessoryName(smelter.activeRecipe.itemId))
+        : core.t('smelterSupplyName');
+      this.fillRoundRect(
+        ctx, mx + 14, smeltY, mw - 28, 54, 10,
+        smelter.canForge ? '#fffbeb' : '#fff7ed',
+        smelter.canForge ? '#ea580c' : '#f59e0b',
+        smelter.canForge ? 1.8 : 1.3,
+      );
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#9a3412';
+      ctx.font = `900 11px ${FONT_FAMILY}`;
+      ctx.fillText(`🔥 ${core.t('smelterTitle')} · ${targetName}`, mx + 22, smeltY + 15, mw - 144);
+
+      const qBarX = mx + 22;
+      const qBarY = smeltY + 27;
+      const qBarW = mw - 148;
+      const qBarH = 16;
+      const qBarLabel = `🧩 ${smelter.shards} / ${smelter.required}${smelter.canForge ? ` · ${core.t('smelterReadyBadge')}` : ''}`;
+      this.drawSmelterProgressBar(
+        ctx,
+        qBarX,
+        qBarY,
+        qBarW,
+        qBarH,
+        smelter.progressRatio,
+        qBarLabel,
+        9.5,
+        timeMs,
+        p.reducedMotion,
+      );
+
+      const sbX = mx + mw - 116;
+      const sbY = smeltY + 11;
+      this.drawSmelterForgeButton(
+        ctx,
+        sbX,
+        sbY,
+        94,
+        32,
+        16,
+        smelter.canForge,
+        core.t(smelter.canForge ? 'smelterShortForge' : 'smelterOpenBtn'),
+        11,
+        timeMs,
+        p.reducedMotion,
+      );
+      core.addRegion({
+        id: 'ws-house-smelter',
+        x: sbX - 2,
+        y: sbY - 2,
+        w: 98,
+        h: 36,
+        clipY: bodyY,
+        clipH: bodyH,
+        onTap: () => {
+          if (smelter.canForge) {
+            core.forgeSmelter();
+          } else {
+            core.play('select');
+            core.workshopTab = 'gear';
+            core.workshopScrollY = 0;
+          }
+        },
+      });
+
       const icons: Record<string, string> = {
         post: '🧶', lamp: '💡', feeder: '🍚', cushion: '🛏', pinwheel: '🎡', shelf: '🐟',
       };
@@ -2903,7 +3897,7 @@ export class CanvasRenderer {
       const gapX = 11;
       const gapY = 9;
       const startX = mx + (mw - (cardW * 2 + gapX)) / 2;
-      const startY = sumY + 52;
+      const startY = sumY + 112;
       HOUSE_ITEMS.forEach((item, index) => {
         const col = index % 2;
         const row = Math.floor(index / 2);
@@ -2931,38 +3925,42 @@ export class CanvasRenderer {
         }
 
         ctx.textAlign = 'center';
-        ctx.font = `900 22px ${FONT_FAMILY}`;
+        ctx.font = `900 20px ${FONT_FAMILY}`;
         ctx.fillStyle = '#24435f';
-        ctx.fillText(icons[item.id] ?? '🪑', x + cardW / 2, y + 24);
+        ctx.fillText(icons[item.id] ?? '🪑', x + cardW / 2, y + 21);
 
         ctx.font = `800 11.5px ${FONT_FAMILY}`;
         ctx.fillStyle = '#22415c';
-        ctx.fillText(core.t(nameKeys[item.id]), x + cardW / 2, y + 45, cardW - 14);
+        ctx.fillText(core.t(nameKeys[item.id]), x + cardW / 2, y + 40, cardW - 14);
 
-        const yieldText = item.shardsPerMin > 0
-          ? `+${item.coinsPerMin}⚡ · +${item.shardsPerMin}🧩/分`
-          : `+${item.coinsPerMin}⚡/分`;
-        ctx.font = `700 9.5px ${FONT_FAMILY}`;
+        const yieldText = item.shardsPerHour > 0
+          ? `+${item.coinsPerHour}⚡/时 · +${item.shardsPerHour}🧩`
+          : `+${item.coinsPerHour}⚡/时`;
+        ctx.font = `700 9px ${FONT_FAMILY}`;
         ctx.fillStyle = '#5c7c99';
-        ctx.fillText(`${core.poseName(item.actionPose)} · ${yieldText}`, x + cardW / 2, y + 62, cardW - 12);
+        ctx.fillText(`${core.poseName(item.actionPose)} · ${yieldText}`, x + cardW / 2, y + 55, cardW - 12);
+
+        ctx.font = `700 8.8px ${FONT_FAMILY}`;
+        ctx.fillStyle = '#9a3412';
+        ctx.fillText(`日上限 +${item.dailyCoinsCap}⚡ · +${item.dailyShardsCap}🧩`, x + cardW / 2, y + 68, cardW - 12);
 
         if (owned) {
-          this.fillRoundRect(ctx, x + 14, y + 76, cardW - 28, 26, 13, '#fef08a', '#d97706', 1.2);
+          this.fillRoundRect(ctx, x + 14, y + 79, cardW - 28, 25, 12.5, '#fef08a', '#d97706', 1.2);
           ctx.font = `900 10.5px ${FONT_FAMILY}`;
           ctx.fillStyle = '#92400e';
-          ctx.fillText(`✓ ${core.t('houseOwned')} · 互动`, x + cardW / 2, y + 89.5);
+          ctx.fillText(`✓ ${core.t('houseOwned')} · 互动`, x + cardW / 2, y + 91.5);
           core.addRegion({ id: `house-buy-${item.id}`, x, y, w: cardW, h: cardH, clipY: bodyY, clipH: bodyH, onTap: () => core.buyHouseItem(item.id) });
         } else if (lockedOrder) {
-          this.fillRoundRect(ctx, x + 12, y + 76, cardW - 24, 26, 13, '#e2e8f0', '#cbd5e1', 1.1);
+          this.fillRoundRect(ctx, x + 12, y + 79, cardW - 24, 25, 12.5, '#e2e8f0', '#cbd5e1', 1.1);
           ctx.font = `800 10px ${FONT_FAMILY}`;
           ctx.fillStyle = '#64748b';
-          ctx.fillText(`先点亮 #${(item.coreOrder ?? 2) - 1} · ⚡${item.cost}`, x + cardW / 2, y + 89.5);
+          ctx.fillText(`先点亮 #${(item.coreOrder ?? 2) - 1} · ⚡${item.cost}`, x + cardW / 2, y + 91.5);
           core.addRegion({ id: `house-buy-${item.id}`, x, y, w: cardW, h: cardH, clipY: bodyY, clipH: bodyH, onTap: () => core.buyHouseItem(item.id) });
         } else {
-          this.fillRoundRect(ctx, x + 12, y + 76, cardW - 24, 26, 13, affordable ? '#f7b32b' : '#dbe6ef', affordable ? '#b26a06' : '#a9bed0', 1.2);
+          this.fillRoundRect(ctx, x + 12, y + 79, cardW - 24, 25, 12.5, affordable ? '#f7b32b' : '#dbe6ef', affordable ? '#b26a06' : '#a9bed0', 1.2);
           ctx.font = `900 11px ${FONT_FAMILY}`;
           ctx.fillStyle = affordable ? '#5c3200' : '#7e93a6';
-          ctx.fillText(`⚡ ${item.cost} · ${core.t('houseBuy')}`, x + cardW / 2, y + 89.5);
+          ctx.fillText(`⚡ ${item.cost} · ${core.t('houseBuy')}`, x + cardW / 2, y + 91.5);
           core.addRegion({ id: `house-buy-${item.id}`, x, y, w: cardW, h: cardH, clipY: bodyY, clipH: bodyH, onTap: () => core.buyHouseItem(item.id) });
         }
       });
@@ -2972,7 +3970,7 @@ export class CanvasRenderer {
       ctx.font = `800 11px ${FONT_FAMILY}`;
       ctx.fillStyle = '#3c6185';
       ctx.fillText(core.t('houseBonus', { count: core.session.housePowerBonus }), mx + mw / 2, bonusY);
-      totalH = 52 + Math.ceil(HOUSE_ITEMS.length / 2) * (cardH + gapY) + 28;
+      totalH = 112 + Math.ceil(HOUSE_ITEMS.length / 2) * (cardH + gapY) + 28;
     } else if (core.workshopTab === 'bulbs') {
       const cw = 152;
       const ch = 148;
@@ -2981,8 +3979,9 @@ export class CanvasRenderer {
         const row = Math.floor(idx / 2);
         const cx = mx + 16 + col * (cw + 11);
         const cy = bodyY + 4 + row * (ch + 10) - core.workshopScrollY;
-        const locked = meta.stars < skin.cost;
+        const unlocked = core.hasUnlockedSkin(skin.id);
         const selected = p.skin === skin.id;
+        const canBuy = unlocked || meta.coins >= skin.costCoins;
 
         this.fillRoundRect(ctx, cx, cy, cw, ch, 14, selected ? '#fff9e6' : '#ffffff', selected ? '#f59e0b' : '#cbd5e1', selected ? 2.6 : 1.6);
         this.fillRoundRect(ctx, cx + 16, cy + 12, cw - 32, 76, 12, '#132a42', selected ? '#f59e0b' : '#3b6488', 1.4);
@@ -2993,18 +3992,136 @@ export class CanvasRenderer {
         ctx.textAlign = 'center';
         ctx.fillText(`💡 ${core.skinName(skin.id)}`, cx + cw / 2, cy + 106);
 
-        ctx.fillStyle = locked ? '#94a3b8' : selected ? '#d97706' : '#2563eb';
-        ctx.font = `800 11.5px ${FONT_FAMILY}`;
-        ctx.fillText(locked ? `🔒 ${core.t('starPrice', { count: skin.cost })}` : selected ? `✓ ${core.t('selected')}` : core.t('equip'), cx + cw / 2, cy + 129);
-        if (!locked) {
-          core.addRegion({ id: `ws-skin-${skin.id}`, x: cx, y: cy, w: cw, h: ch, clipY: bodyY, clipH: bodyH, onTap: () => { core.play('select'); core.session.setSkin(skin.id); } });
+        ctx.fillStyle = selected ? '#d97706' : unlocked ? '#2563eb' : canBuy ? '#8c5c19' : '#94a3b8';
+        ctx.font = `800 11px ${FONT_FAMILY}`;
+        ctx.fillText(
+          unlocked
+            ? (selected ? `✓ ${core.t('selected')}` : core.t('equip'))
+            : `⚡ ${skin.costCoins} · ⭐${skin.cost}`,
+          cx + cw / 2, cy + 129, cw - 14,
+        );
+        if (canBuy) {
+          core.addRegion({ id: `ws-skin-${skin.id}`, x: cx, y: cy, w: cw, h: ch, clipY: bodyY, clipH: bodyH, onTap: () => { core.play('select'); core.session.buyOrEquipSkin(skin.id); } });
         }
       });
       totalH = 2 * (ch + 10);
     } else if (core.workshopTab === 'gear') {
       const cw = 152;
       const ch = 122;
-      let cursorY = bodyY + 6 - core.workshopScrollY;
+      let cursorY = bodyY + 4 - core.workshopScrollY;
+
+      // Section 0: Shard Smelter Module (碎片熔炼炉)
+      const smelter = core.getSmelterState();
+      const panelH = 148;
+      const panelFlash = core.smelterFlashTtl > 0;
+      this.fillRoundRect(
+        ctx, mx + 14, cursorY, mw - 28, panelH, 12,
+        panelFlash ? '#fef3c7' : smelter.canForge ? '#fffbeb' : '#fff7ed',
+        panelFlash || smelter.canForge ? '#ea580c' : '#f59e0b',
+        panelFlash || smelter.canForge ? 2.2 : 1.6,
+      );
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#9a3412';
+      ctx.font = `900 13px ${FONT_FAMILY}`;
+      ctx.fillText(`🔥 ${core.t('smelterTitle')}`, mx + 24, cursorY + 19);
+
+      if (smelter.totalLocked > 1) {
+        const prevX = mx + mw - 104;
+        const nextX = mx + mw - 44;
+        const navY = cursorY + 7;
+        this.fillRoundRect(ctx, prevX, navY, 24, 22, 6, '#ffedd5', '#f59e0b', 1.1);
+        this.fillRoundRect(ctx, nextX, navY, 24, 22, 6, '#ffedd5', '#f59e0b', 1.1);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#9a3412';
+        ctx.font = `900 10.5px ${FONT_FAMILY}`;
+        ctx.fillText('◀', prevX + 12, navY + 11.5);
+        ctx.fillText(`${smelter.recipeIndex + 1}/${smelter.totalLocked}`, prevX + 42, navY + 11.5);
+        ctx.fillText('▶', nextX + 12, navY + 11.5);
+        core.addRegion({ id: 'ws-smelter-prev', x: prevX - 2, y: navY - 2, w: 28, h: 26, clipY: bodyY, clipH: bodyH, onTap: () => core.cycleSmelterRecipe(-1) });
+        core.addRegion({ id: 'ws-smelter-next', x: nextX - 2, y: navY - 2, w: 28, h: 26, clipY: bodyY, clipH: bodyH, onTap: () => core.cycleSmelterRecipe(1) });
+      }
+
+      const prevBoxX = mx + 24;
+      const prevBoxY = cursorY + 35;
+      this.fillRoundRect(ctx, prevBoxX, prevBoxY, 64, 64, 10, '#132a42', '#f59e0b', 1.5);
+      if (smelter.activeRecipe) {
+        const previewAcc = smelter.activeRecipe.kind === 'accessory' ? smelter.activeRecipe.itemId : p.catAccessory;
+        const previewOutfit = smelter.activeRecipe.kind === 'outfit' ? smelter.activeRecipe.itemId : p.catOutfit;
+        this.drawCatSprite(ctx, 'celebrate', previewAcc, previewOutfit, prevBoxX, prevBoxY - 1, 64, timeMs);
+      } else {
+        ctx.textAlign = 'center';
+        ctx.font = `900 26px ${FONT_FAMILY}`;
+        ctx.fillStyle = '#fde047';
+        ctx.fillText('🎁', prevBoxX + 32, prevBoxY + 26);
+        ctx.font = `800 9.5px ${FONT_FAMILY}`;
+        ctx.fillStyle = '#fde68a';
+        ctx.fillText(`⚡+${ECONOMY_CONFIG.weights.coins.smelterFallbackCoins} · 🔧+1`, prevBoxX + 32, prevBoxY + 50);
+      }
+
+      const infoX = mx + 98;
+      const infoW = mw - 122;
+      const tagKey = smelter.activeRecipe
+        ? (smelter.activeRecipe.kind === 'outfit' ? 'smelterTagOutfit' : 'smelterTagAcc')
+        : 'smelterTagSupply';
+      const targetName = smelter.activeRecipe
+        ? (smelter.activeRecipe.kind === 'outfit' ? core.outfitName(smelter.activeRecipe.itemId) : core.accessoryName(smelter.activeRecipe.itemId))
+        : core.t('smelterSupplyName');
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#1e3a5f';
+      ctx.font = `900 12.5px ${FONT_FAMILY}`;
+      ctx.fillText(`[${core.t(tagKey)}] ${targetName}`, infoX, cursorY + 46, infoW);
+
+      ctx.fillStyle = '#7c2d12';
+      ctx.font = `800 10.5px ${FONT_FAMILY}`;
+      ctx.fillText(core.t('smelterProgressLabel', { have: smelter.shards, need: smelter.required }), infoX, cursorY + 64, infoW - 54);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = smelter.canForge ? '#15803d' : '#b45309';
+      ctx.font = `900 10px ${FONT_FAMILY}`;
+      ctx.fillText(
+        smelter.canForge ? `✓ ${core.t('smelterReadyBadge')}` : `${Math.floor(smelter.progressRatio * 100)}%`,
+        infoX + infoW, cursorY + 64,
+      );
+
+      const barY = cursorY + 75;
+      const barH = 20;
+      const barLabel = `🧩 ${smelter.shards} / ${smelter.required}`;
+      this.drawSmelterProgressBar(
+        ctx,
+        infoX,
+        barY,
+        infoW,
+        barH,
+        smelter.progressRatio,
+        barLabel,
+        10.5,
+        timeMs,
+        p.reducedMotion,
+      );
+
+      const forgeX = mx + 24;
+      const forgeY = cursorY + 108;
+      const forgeW = mw - 48;
+      const forgeLabel = smelter.canForge
+        ? `🔥 ${core.t(smelter.isSupplyMode ? 'smelterForgeSupplyBtn' : 'smelterForgeBtn')}`
+        : core.t('smelterHintNeed', { need: Math.max(1, smelter.required - smelter.shards) });
+      this.drawSmelterForgeButton(
+        ctx,
+        forgeX,
+        forgeY,
+        forgeW,
+        30,
+        15,
+        smelter.canForge,
+        forgeLabel,
+        11.5,
+        timeMs,
+        p.reducedMotion,
+      );
+      core.addRegion({ id: 'ws-smelter-forge', x: forgeX, y: forgeY, w: forgeW, h: 30, clipY: bodyY, clipH: bodyH, onTap: () => core.forgeSmelter() });
+
+      cursorY += panelH + 10;
 
       // Section 1: Cat Outfits (Swap Clothes)
       ctx.textAlign = 'left';
@@ -3018,18 +4135,29 @@ export class CanvasRenderer {
         const row = Math.floor(idx / 2);
         const cx = mx + 16 + col * (cw + 11);
         const cy = cursorY + row * (ch + 10);
-        const unlocked = core.hasUnlockedOutfit(outfit.id, outfit.costCoins);
+        const unlocked = core.hasUnlockedOutfit(outfit.id, outfit.costCoins, outfit.exclusive);
         const selected = p.catOutfit === outfit.id;
-        const canBuy = unlocked || meta.coins >= outfit.costCoins;
-        this.fillRoundRect(ctx, cx, cy, cw, ch, 10, selected ? '#fff3cf' : '#e8f4ff', selected ? '#e6ae39' : '#b2d2ec', 1.8);
+        const canBuy = unlocked || (!outfit.exclusive && meta.coins >= outfit.costCoins);
+        const shardCost = core.getRecipeShardCost(`outfit:${outfit.id}`);
+        this.fillRoundRect(
+          ctx, cx, cy, cw, ch, 10,
+          selected ? '#fff3cf' : outfit.exclusive && !unlocked ? '#eef2ff' : '#e8f4ff',
+          selected ? '#e6ae39' : outfit.exclusive ? '#6366f1' : '#b2d2ec',
+          1.8,
+        );
         this.drawCatSprite(ctx, 'idle', p.catAccessory, outfit.id, cx + cw / 2 - 34, cy + 6, 68, timeMs);
         ctx.fillStyle = '#20496c';
         ctx.font = `800 12px ${FONT_FAMILY}`;
         ctx.textAlign = 'center';
         ctx.fillText(core.outfitName(outfit.id), cx + cw / 2, cy + 86);
-        ctx.fillStyle = selected ? '#b7791f' : unlocked ? '#2563eb' : canBuy ? '#8c5c19' : '#859bb0';
-        ctx.font = `700 11px ${FONT_FAMILY}`;
-        ctx.fillText(unlocked ? (selected ? `✓ ${core.t('selected')}` : core.t('equip')) : `⚡ ${outfit.costCoins}`, cx + cw / 2, cy + 106);
+        ctx.fillStyle = selected ? '#b7791f' : unlocked ? '#2563eb' : outfit.exclusive ? '#4f46e5' : canBuy ? '#8c5c19' : '#859bb0';
+        ctx.font = `700 10.5px ${FONT_FAMILY}`;
+        const priceLabel = unlocked
+          ? (selected ? `✓ ${core.t('selected')}` : core.t('equip'))
+          : outfit.exclusive
+            ? `🏆 ${core.t('weeklyExclusiveBadge')}`
+            : (shardCost ? `⚡ ${outfit.costCoins} · 🧩 ${shardCost}` : `⚡ ${outfit.costCoins}`);
+        ctx.fillText(priceLabel, cx + cw / 2, cy + 106, cw - 12);
         if (canBuy) {
           core.addRegion({ id: `ws-outfit-${outfit.id}`, x: cx, y: cy, w: cw, h: ch, clipY: bodyY, clipH: bodyH, onTap: () => { core.play('select'); core.session.buyOrEquipOutfit(outfit.id); } });
         }
@@ -3053,6 +4181,7 @@ export class CanvasRenderer {
         const unlocked = core.hasUnlockedAccessory(acc.id, acc.costCoins);
         const selected = p.catAccessory === acc.id;
         const canBuy = unlocked || meta.coins >= acc.costCoins;
+        const shardCost = core.getRecipeShardCost(`acc:${acc.id}`);
         this.fillRoundRect(ctx, cx, cy, cw, ch, 10, selected ? '#fff3cf' : '#e8f4ff', selected ? '#e6ae39' : '#b2d2ec', 1.8);
         this.drawCatSprite(ctx, 'idle', acc.id, p.catOutfit, cx + cw / 2 - 34, cy + 6, 68, timeMs);
         ctx.fillStyle = '#20496c';
@@ -3060,15 +4189,18 @@ export class CanvasRenderer {
         ctx.textAlign = 'center';
         ctx.fillText(core.accessoryName(acc.id), cx + cw / 2, cy + 86);
         ctx.fillStyle = selected ? '#b7791f' : unlocked ? '#2563eb' : canBuy ? '#8c5c19' : '#859bb0';
-        ctx.font = `700 11px ${FONT_FAMILY}`;
-        ctx.fillText(unlocked ? (selected ? `✓ ${core.t('selected')}` : core.t('equip')) : `⚡ ${acc.costCoins}`, cx + cw / 2, cy + 106);
+        ctx.font = `700 10.5px ${FONT_FAMILY}`;
+        const priceLabel = unlocked
+          ? (selected ? `✓ ${core.t('selected')}` : core.t('equip'))
+          : (shardCost ? `⚡ ${acc.costCoins} · 🧩 ${shardCost}` : `⚡ ${acc.costCoins}`);
+        ctx.fillText(priceLabel, cx + cw / 2, cy + 106, cw - 12);
         if (canBuy) {
           core.addRegion({ id: `ws-acc-${acc.id}`, x: cx, y: cy, w: cw, h: ch, clipY: bodyY, clipH: bodyH, onTap: () => { core.play('select'); core.session.buyOrEquipAccessory(acc.id); } });
         }
       });
 
       const accHeight = Math.ceil(meta.accessories.length / 2) * (ch + 10);
-      totalH = 20 + outfitsHeight + 8 + 20 + accHeight;
+      totalH = panelH + 10 + 20 + outfitsHeight + 8 + 20 + accHeight;
     } else if (core.workshopTab === 'poses') {
       const cw = 152;
       const ch = 148;
@@ -3157,6 +4289,153 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
+  private drawSmelterProgressBar(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    progressRatio: number,
+    label: string,
+    fontSize: number,
+    timeMs: number,
+    reducedMotion: boolean,
+  ): void {
+    const ratio = Math.max(0, Math.min(1, progressRatio));
+    const full = ratio >= 1;
+    const radius = h / 2;
+
+    this.fillRoundRect(ctx, x, y, w, h, radius, '#fef3c7', full ? '#16a34a' : '#d97706', full ? 1.5 : 1.15);
+
+    if (ratio > 0) {
+      const fillW = Math.min(w, Math.max(Math.min(w, h * 0.75), Math.round(w * ratio)));
+      ctx.save();
+      this.roundRectPath(ctx, x + 1, y + 1, w - 2, h - 2, Math.max(2, radius - 1));
+      ctx.clip();
+
+      // Dynamic ratio-driven linear gradient: shifts from warm ember -> golden flame -> radiant emerald-gold at 100%
+      const barGrad = ctx.createLinearGradient(x, y, x + fillW, y);
+      if (full) {
+        barGrad.addColorStop(0, '#f59e0b');
+        barGrad.addColorStop(0.45, '#fbbf24');
+        barGrad.addColorStop(0.78, '#22c55e');
+        barGrad.addColorStop(1, '#4ade80');
+      } else {
+        const hueShift = Math.round(20 + ratio * 24);
+        const tipLight = Math.round(52 + ratio * 16);
+        barGrad.addColorStop(0, '#ea580c');
+        barGrad.addColorStop(Math.max(0.25, Math.min(0.78, ratio)), `hsl(${hueShift}, 92%, 52%)`);
+        barGrad.addColorStop(1, `hsl(${Math.min(48, hueShift + 14)}, 96%, ${tipLight}%)`);
+      }
+
+      this.fillRoundRect(ctx, x, y, fillW, h, radius, barGrad);
+
+      // Glossy top sheen across filled portion
+      this.fillRoundRect(ctx, x + 2, y + 1.5, Math.max(0, fillW - 4), Math.max(3, h * 0.34), radius, 'rgba(255, 255, 255, 0.32)');
+
+      // Traveling shimmer sweep proportional to charge
+      if (!reducedMotion && fillW > 14) {
+        const sweep = ((timeMs * (full ? 0.0014 : 0.0009)) % 1.4) - 0.2;
+        const sx = x + sweep * fillW;
+        const shimmer = ctx.createLinearGradient(sx - 18, y, sx + 18, y);
+        shimmer.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        shimmer.addColorStop(0.5, full ? 'rgba(255, 255, 255, 0.52)' : 'rgba(255, 251, 235, 0.34)');
+        shimmer.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = shimmer;
+        ctx.fillRect(x, y, fillW, h);
+      }
+
+      ctx.restore();
+    }
+
+    ctx.textAlign = 'center';
+    ctx.font = `900 ${fontSize}px ${FONT_FAMILY}`;
+    ctx.strokeStyle = 'rgba(69, 26, 3, 0.78)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeText(label, x + w / 2, y + h * 0.53, w - 10);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(label, x + w / 2, y + h * 0.53, w - 10);
+  }
+
+  private drawSmelterForgeButton(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radius: number,
+    ready: boolean,
+    label: string,
+    fontSize: number,
+    timeMs: number,
+    reducedMotion: boolean,
+  ): void {
+    if (ready) {
+      const breath = reducedMotion ? 0.75 : 0.5 + 0.5 * Math.sin(timeMs * 0.0055);
+      const outerSpread = 2.5 + 3.5 * breath;
+      const innerSpread = 1.1 + 1.5 * breath;
+
+      // Outer breathing aura rings
+      this.fillRoundRect(
+        ctx,
+        x - outerSpread,
+        y - outerSpread,
+        w + outerSpread * 2,
+        h + outerSpread * 2,
+        radius + outerSpread,
+        `rgba(251, 191, 36, ${(0.14 + 0.24 * breath).toFixed(3)})`,
+      );
+      this.fillRoundRect(
+        ctx,
+        x - innerSpread,
+        y - innerSpread,
+        w + innerSpread * 2,
+        h + innerSpread * 2,
+        radius + innerSpread,
+        `rgba(249, 115, 22, ${(0.18 + 0.28 * breath).toFixed(3)})`,
+      );
+
+      ctx.save();
+      ctx.shadowColor = `rgba(245, 158, 11, ${(0.45 + 0.42 * breath).toFixed(3)})`;
+      ctx.shadowBlur = 7 + 9 * breath;
+
+      const btnGrad = ctx.createLinearGradient(x, y, x, y + h);
+      const topMix = Math.round(188 + 42 * breath);
+      btnGrad.addColorStop(0, `rgb(253, ${topMix}, 60)`);
+      btnGrad.addColorStop(0.5, '#f59e0b');
+      btnGrad.addColorStop(1, '#ea580c');
+
+      this.fillRoundRect(ctx, x, y, w, h, radius, btnGrad, '#fef3c7', 1.6 + 0.9 * breath);
+      ctx.restore();
+
+      // Specular inner breathing highlight
+      this.fillRoundRect(
+        ctx,
+        x + 6,
+        y + 2.5,
+        w - 12,
+        Math.max(4, h * 0.34),
+        radius,
+        `rgba(255, 255, 255, ${(0.18 + 0.24 * breath).toFixed(3)})`,
+      );
+
+      ctx.textAlign = 'center';
+      ctx.font = `900 ${fontSize}px ${FONT_FAMILY}`;
+      ctx.strokeStyle = 'rgba(124, 45, 18, 0.72)';
+      ctx.lineWidth = 2.2;
+      ctx.strokeText(label, x + w / 2, y + h * 0.52, w - 14);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(label, x + w / 2, y + h * 0.52, w - 14);
+      return;
+    }
+
+    this.fillRoundRect(ctx, x, y, w, h, radius, '#ffedd5', '#fdba74', 1.5);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#9a3412';
+    ctx.font = `900 ${fontSize}px ${FONT_FAMILY}`;
+    ctx.fillText(label, x + w / 2, y + h * 0.52, w - 14);
+  }
+
   private drawResultModal(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number, isFail: boolean): void {
     const mx = 20;
     const my = 126;
@@ -3206,12 +4485,17 @@ export class CanvasRenderer {
 
     ctx.fillStyle = '#68849d';
     ctx.font = `700 11.5px ${FONT_FAMILY}`;
+    const modalWeather = core.getWeatherState();
     const sub = isFail
-      ? `${core.t(core.session.lostReason === 'time' ? 'lostTime' : 'lostSteps')} · ${core.t('streak')} ${core.session.run?.streak ?? 0}`
+      ? core.session.mode === 'daily'
+        ? `${core.weatherIcon(modalWeather)} ${core.weatherLabel(modalWeather)} · ${core.t(core.session.lostReason === 'time' ? 'lostTime' : 'lostSteps')}`
+        : `${core.t(core.session.lostReason === 'time' ? 'lostTime' : 'lostSteps')} · ${core.t('streak')} ${core.session.run?.streak ?? 0}`
       : core.session.running && core.session.run
-        ? `${core.t(core.session.run.kind)} · ${core.t('streak')} ${core.session.run.streak}`
+        ? core.session.run.kind === 'daily'
+          ? `${core.weatherIcon(modalWeather)} ${core.weatherLabel(modalWeather)} · ${core.weatherBackdropDesc(modalWeather)}`
+          : `${core.t(core.session.run.kind)} · ${core.t('streak')} ${core.session.run.streak}`
         : `${core.regionName(core.session.level.region)} · ${core.t('levelNumber', { level: String(core.session.level.id).padStart(2, '0') })}`;
-    ctx.fillText(sub, mx + mw / 2, my + 204);
+    ctx.fillText(sub, mx + mw / 2, my + 204, mw - 32);
 
     // 3-Column Stats
     const stats = isFail
@@ -3243,8 +4527,36 @@ export class CanvasRenderer {
       ctx.fillText(st.v, cx, my + 260);
     });
 
-    // Coins + Double bonus row or Speed Run bonus notice
-    if (!isFail && core.session.running && core.session.run?.kind === 'endless') {
+    // Coins + Double bonus row or Speed Run / Daily Weather & Box settlement copy
+    const isDoneDaily = !isFail && core.session.running && core.session.run?.kind === 'daily' && core.session.run.stage + 1 >= core.session.run.total;
+    if (!isFail && core.session.running && core.session.run?.kind === 'daily') {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#1e4e78';
+      ctx.font = `800 11.5px ${FONT_FAMILY}`;
+      if (isDoneDaily) {
+        ctx.fillText(core.weatherSettlementDesc(modalWeather), mx + mw / 2, my + 294, mw - 36);
+        if (core.dailyBoxClaimReward) {
+          ctx.fillStyle = '#047857';
+          ctx.font = `800 12px ${FONT_FAMILY}`;
+          ctx.fillText(`🎁 ${core.t('boxReward', { power: core.dailyBoxClaimReward.power, frag: core.dailyBoxClaimReward.fragments })}`, mx + mw / 2, my + 318, mw - 36);
+        } else if (core.session.canOpenDailyBox) {
+          ctx.fillStyle = '#b45309';
+          ctx.font = `800 12px ${FONT_FAMILY}`;
+          ctx.fillText(`🎁 ${core.t('dailyBoxReadyNotice')}`, mx + mw / 2, my + 318, mw - 36);
+        } else {
+          ctx.fillStyle = '#047857';
+          ctx.font = `800 12px ${FONT_FAMILY}`;
+          ctx.fillText(`✅ ${core.t('boxClaimed')}`, mx + mw / 2, my + 318, mw - 36);
+        }
+      } else {
+        ctx.fillText(core.weatherSettlementDesc(modalWeather), mx + mw / 2, my + 306, mw - 36);
+      }
+    } else if (isFail && core.session.mode === 'daily') {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#5a7891';
+      ctx.font = `700 11.5px ${FONT_FAMILY}`;
+      ctx.fillText(`${core.weatherIcon(modalWeather)} ${core.weatherBackdropDesc(modalWeather)}`, mx + mw / 2, my + 306, mw - 36);
+    } else if (!isFail && core.session.running && core.session.run?.kind === 'endless') {
       const earned = core.session.earned || core.getAttemptStars();
       const bonusSeconds = earned >= 3 ? 15 : earned === 2 ? 10 : 6;
       ctx.fillStyle = '#b45309';
@@ -3293,7 +4605,10 @@ export class CanvasRenderer {
       : { label: core.t('tryAgain'), onTap: () => { core.play('select'); core.session.restart(); } };
     const rightAction = isFail
       ? (() => {
-          const cost = core.runFreeReviveUsed ? 15 : 0;
+          if (core.session.lostReason === 'steps') {
+            return { label: core.t('reviveStepsBtn'), onTap: () => core.reviveSteps() };
+          }
+          const cost = core.runFreeReviveUsed ? ECONOMY_CONFIG.weights.coins.revivePowerCost : 0;
           const canRevive = cost === 0 || p.coins >= cost;
           return canRevive
             ? { label: cost === 0 ? core.t('reviveFree') : core.t('reviveCost', { count: cost }), onTap: () => core.reviveRun() }
@@ -3301,10 +4616,12 @@ export class CanvasRenderer {
         })()
       : core.session.running && core.session.run
         ? (() => {
-            const doneDaily = core.session.run.kind === 'daily' && core.session.run.stage + 1 >= core.session.run.total;
-            return doneDaily
-              ? { label: core.t('home'), onTap: () => core.openHome() }
-              : { label: core.t('nextStage'), onTap: () => core.advanceRunStage() };
+            if (isDoneDaily) {
+              return core.session.canOpenDailyBox
+                ? { label: `🎁 ${core.t('claimSupplyBox')}`, onTap: () => core.claimDailySupplyBox() }
+                : { label: `✓ ${core.t('supplyBoxClaimed')}`, onTap: () => core.showToast(core.t('boxClaimed')) };
+            }
+            return { label: core.t('nextStage'), onTap: () => core.advanceRunStage() };
           })()
         : core.session.level.id === LEVELS.length
           ? { label: core.t('backLevels'), onTap: () => core.openLevels() }
@@ -3316,21 +4633,28 @@ export class CanvasRenderer {
     ctx.fillText(leftAction.label, mx + 22 + bw / 2, btnY + bh / 2);
     core.addRegion({ id: 'res-left', x: mx + 22, y: btnY, w: bw, h: bh, onTap: leftAction.onTap });
 
-    this.fillRoundRect(ctx, mx + mw - 22 - bw, btnY, bw, bh, 11, '#ffd452', '#bd8619', 1.8);
-    ctx.fillStyle = '#6f460d';
+    const rightClaimed = isDoneDaily && !core.session.canOpenDailyBox;
+    this.fillRoundRect(
+      ctx, mx + mw - 22 - bw, btnY, bw, bh, 11,
+      rightClaimed ? '#10b981' : '#ffd452',
+      rightClaimed ? '#047857' : '#bd8619',
+      1.8,
+    );
+    ctx.fillStyle = rightClaimed ? '#ffffff' : '#6f460d';
     ctx.fillText(rightAction.label, mx + mw - 22 - bw / 2, btnY + bh / 2);
     core.addRegion({ id: 'res-right', x: mx + mw - 22 - bw, y: btnY, w: bw, h: bh, onTap: rightAction.onTap });
   }
 
-  private drawToast(ctx: CanvasRenderingContext2D, message: string): void {
+  private drawToast(ctx: CanvasRenderingContext2D, core: GameCore, message: string): void {
     ctx.save();
     ctx.font = `800 12px ${FONT_FAMILY}`;
     const tw = Math.min(340, Math.max(140, ctx.measureText(message).width + 28));
     const tx = (this.vw - tw) / 2;
-    this.fillRoundRect(ctx, tx, this.vh - 54, tw, 32, 16, 'rgba(20, 44, 68, 0.92)', '#90bce2', 1.4);
+    const ty = core.session.screen === 'game' ? this.vh - 146 : this.vh - 206;
+    this.fillRoundRect(ctx, tx, ty, tw, 32, 16, 'rgba(20, 44, 68, 0.95)', '#90bce2', 1.4);
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
-    ctx.fillText(message, this.vw / 2, this.vh - 38, tw - 16);
+    ctx.fillText(message, this.vw / 2, ty + 16.5, tw - 16);
     ctx.restore();
   }
 }

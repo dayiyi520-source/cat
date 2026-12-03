@@ -8,4 +8,5 @@ export type { Hint, HintFinder } from './hint';
 export * from './save';
 export * from './i18n';
 export * from './weather';
+export * from './economy';
 export { default as geometry } from './geometry';

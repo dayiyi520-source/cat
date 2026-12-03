@@ -2,6 +2,88 @@
 export type TimeOfDay = 'day' | 'night';
 export type WeatherKind = 'clear' | 'rain' | 'snow';
 export type WeatherPreset = 'auto' | 'day' | 'night' | 'rain' | 'snow';
+export type WeatherKey = 'day' | 'night' | 'rain' | 'snow';
+export type WeatherParticleMode = 'sunbeams' | 'stars' | 'rain' | 'snow';
+
+export interface WeatherBackdropSpec {
+  key: WeatherKey;
+  /** Preferred level district regions (0=street, 1=campus, 2=station, 3=square) matching this weather */
+  matchedRegions: readonly number[];
+  /** Visual particle & lightning mode */
+  particleMode: WeatherParticleMode;
+  lightning: boolean;
+  /** Atmospheric backdrop overlay tint color */
+  backdropTint: string;
+  /** Extra weather wash overlay */
+  weatherWash: string;
+  /** Weather badge / chip border & accent color */
+  accentColor: string;
+  /** Matching i18n keys for label, backdrop description, and settlement copy */
+  labelKey: 'weatherDay' | 'weatherNight' | 'weatherRain' | 'weatherSnow';
+  backdropDescKey: 'weatherBackdropDay' | 'weatherBackdropNight' | 'weatherBackdropRain' | 'weatherBackdropSnow';
+  settlementDescKey: 'weatherSettleDay' | 'weatherSettleNight' | 'weatherSettleRain' | 'weatherSettleSnow';
+}
+
+export const WEATHER_BACKDROP_MAP: Record<WeatherKey, WeatherBackdropSpec> = {
+  day: {
+    key: 'day',
+    matchedRegions: [1, 0],
+    particleMode: 'sunbeams',
+    lightning: false,
+    backdropTint: 'rgba(255, 214, 148, 0.12)',
+    weatherWash: 'rgba(255, 240, 190, 0.06)',
+    accentColor: '#fbbf24',
+    labelKey: 'weatherDay',
+    backdropDescKey: 'weatherBackdropDay',
+    settlementDescKey: 'weatherSettleDay',
+  },
+  night: {
+    key: 'night',
+    matchedRegions: [3, 2],
+    particleMode: 'stars',
+    lightning: false,
+    backdropTint: 'rgba(14, 24, 58, 0.36)',
+    weatherWash: 'rgba(15, 26, 56, 0.22)',
+    accentColor: '#a78bfa',
+    labelKey: 'weatherNight',
+    backdropDescKey: 'weatherBackdropNight',
+    settlementDescKey: 'weatherSettleNight',
+  },
+  rain: {
+    key: 'rain',
+    matchedRegions: [2, 3],
+    particleMode: 'rain',
+    lightning: true,
+    backdropTint: 'rgba(12, 26, 54, 0.40)',
+    weatherWash: 'rgba(14, 28, 56, 0.28)',
+    accentColor: '#38bdf8',
+    labelKey: 'weatherRain',
+    backdropDescKey: 'weatherBackdropRain',
+    settlementDescKey: 'weatherSettleRain',
+  },
+  snow: {
+    key: 'snow',
+    matchedRegions: [1, 2],
+    particleMode: 'snow',
+    lightning: false,
+    backdropTint: 'rgba(18, 40, 74, 0.32)',
+    weatherWash: 'rgba(22, 46, 86, 0.24)',
+    accentColor: '#bae6fd',
+    labelKey: 'weatherSnow',
+    backdropDescKey: 'weatherBackdropSnow',
+    settlementDescKey: 'weatherSettleSnow',
+  },
+};
+
+export function resolveWeatherKey(state: Pick<WeatherState, 'timeOfDay' | 'weather'>): WeatherKey {
+  if (state.weather === 'rain') return 'rain';
+  if (state.weather === 'snow') return 'snow';
+  return state.timeOfDay === 'night' ? 'night' : 'day';
+}
+
+export function getWeatherBackdrop(state: Pick<WeatherState, 'timeOfDay' | 'weather'>): WeatherBackdropSpec {
+  return WEATHER_BACKDROP_MAP[resolveWeatherKey(state)];
+}
 
 export const WEATHER_PRESETS: readonly WeatherPreset[] = ['auto', 'day', 'night', 'rain', 'snow'] as const;
 export const WEATHER_CYCLE_ORDER: readonly WeatherPreset[] = ['day', 'night', 'rain', 'snow', 'auto'] as const;

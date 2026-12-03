@@ -3,9 +3,14 @@ import assert from 'node:assert/strict';
 import { generateLevel } from '../packages/core/src/generate';
 import { evaluate, isRotatable, referenceRotations } from '../packages/core/src/rules';
 import { GameSession } from '../packages/core/src/session';
-import { defaultProgress, parseProgress } from '../packages/core/src/save';
-import { houseProductionRates, nextCoreAtticItem } from '../packages/core/src/house';
-import { computeWeatherEffects, cycleWeatherPreset, resolveWeather } from '../packages/core/src/weather';
+import {
+  buildExponentialCurve, calculateCampaignStageReward, calculateDailyStageReward, calculateEndlessStageReward,
+  ECONOMY_CONFIG, ECONOMY_COSTS, ECONOMY_WEIGHTS, exponentialCost,
+  WEEKLY_ATTENDANCE_TARGET, WEEKLY_MID_MILESTONE_DAY,
+} from '../packages/core/src/economy';
+import { CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, defaultProgress, parseProgress, SKINS } from '../packages/core/src/save';
+import { HOUSE_ITEMS, houseDailyCaps, houseProductionRates, nextCoreAtticItem } from '../packages/core/src/house';
+import { computeWeatherEffects, cycleWeatherPreset, getWeatherBackdrop, resolveWeather, WEATHER_BACKDROP_MAP } from '../packages/core/src/weather';
 
 const solve = (session: GameSession) => {
   const level = session.level;
@@ -70,7 +75,7 @@ test('daily progress resets by day and rewards once', () => {
   assert.equal(session.refreshDailyChallenge('2026-12-01'), true);
   assert.equal(session.markDailyClear(0), 0);
   assert.equal(progress.dailyCleared, 1);
-  assert.equal(session.markDailyClear(2), 20);
+  assert.equal(session.markDailyClear(2), ECONOMY_WEIGHTS.coins.dailyCompletionBase);
   assert.equal(progress.dailyCleared, 3);
   assert.equal(progress.dailyRewarded, true);
   assert.equal(session.markDailyClear(2), 0, 'bonus is paid once per day');
@@ -97,7 +102,7 @@ test('daily chest grants once per day and feeds hint shards', () => {
   assert.equal(session.canOpenDailyBox, true);
   const reward = session.openDailyBox();
   assert(reward);
-  assert(reward.power >= 30 && reward.power <= 50);
+  assert(reward.power >= ECONOMY_WEIGHTS.coins.dailyBoxMinPower && reward.power <= ECONOMY_WEIGHTS.coins.dailyBoxMaxPower);
   assert.equal(session.progress.coins, reward.power);
   assert.equal(session.progress.dailyBoxOpened, 1);
   assert.equal(session.openDailyBox(), null, 'only one free chest per day');
@@ -111,16 +116,20 @@ test('cat house items cost power, stack a daily bonus and reject duplicates', ()
   const session = new GameSession(defaultProgress(), () => {});
   session.addCoins(200);
   assert.equal(session.buyHouseItem('post'), true);
-  assert.equal(session.progress.coins, 140);
+  assert.equal(session.progress.coins, 200 - ECONOMY_COSTS.house.post);
   assert.deepEqual(session.progress.house, ['post']);
   assert.equal(session.housePowerBonus, 2);
   assert.equal(session.buyHouseItem('post'), false, 'already built');
-  assert.equal(session.buyHouseItem('shelf'), false, 'cannot afford 640');
+  assert.equal(session.buyHouseItem('shelf'), false, 'cannot afford shelf');
   session.addCoins(1000);
   assert.equal(session.buyHouseItem('shelf'), true);
   assert.equal(session.housePowerBonus, 12);
   session.refreshDailyChallenge('2026-12-05');
-  assert.equal(session.markDailyClear(2), 32, 'daily completion pays base 20 plus house bonus');
+  assert.equal(
+    session.markDailyClear(2),
+    ECONOMY_WEIGHTS.coins.dailyCompletionBase + 12,
+    'daily completion pays configured base plus house bonus',
+  );
 });
 
 test('addTool grants tactical supplies and rotation emits newlyPowered deltas', () => {
@@ -145,12 +154,28 @@ test('addTool grants tactical supplies and rotation emits newlyPowered deltas', 
   assert.equal(gotPowered, true);
 });
 
-test('attic power station tracks sequential order, continuous yields and forges tool shards', () => {
+test('attic power station tracks sequential order, hourly rates (~1 shard/hr), 1-6 daily cap scaling and tool forging', () => {
   const session = new GameSession(defaultProgress(), () => {});
   const t0 = 1_700_000_000_000;
   assert.equal(nextCoreAtticItem(session.progress.house)?.id, 'feeder');
 
-  session.addCoins(1000);
+  // Every decoration 1..6 strictly increases daily power and shard caps
+  let prevCoinsCap = 0;
+  let prevShardsCap = 0;
+  const built: string[] = [];
+  for (const item of HOUSE_ITEMS) {
+    built.push(item.id);
+    const caps = houseDailyCaps(built);
+    assert(caps.coinsCap > prevCoinsCap, `${item.id} raises daily coin cap`);
+    assert(caps.shardsCap > prevShardsCap, `${item.id} raises daily shard cap`);
+    prevCoinsCap = caps.coinsCap;
+    prevShardsCap = caps.shardsCap;
+  }
+  assert.equal(prevCoinsCap, 370);
+  assert.equal(prevShardsCap, 6);
+  assert.equal(houseProductionRates(built).shardsPerHour, 1);
+
+  session.addCoins(2500);
   assert.equal(session.buyHouseItem('feeder', t0), true);
   assert.equal(nextCoreAtticItem(session.progress.house)?.id, 'post');
   assert(session.progress.unlockedItems.includes('pose:wave'));
@@ -160,20 +185,36 @@ test('attic power station tracks sequential order, continuous yields and forges 
   assert(session.progress.unlockedItems.includes('pose:salute'));
 
   const rates = houseProductionRates(session.progress.house);
-  assert.equal(rates.coinsPerMin, 8);
-  assert.equal(rates.shardsPerMin, 1);
+  assert.equal(rates.coinsPerHour, 20);
+  assert.equal(rates.shardsPerHour, 0.35);
 
-  // Advance 3 minutes -> +24 coins, +3 shards -> forges 1 tactical tool
+  // Build remaining items to reach 1 shard/hr and daily cap 370 power / 6 shards
+  for (const id of ['lamp', 'pinwheel', 'cushion', 'shelf']) {
+    assert.equal(session.buyHouseItem(id, t0), true);
+  }
+  assert.equal(houseProductionRates(session.progress.house).coinsPerHour, 140);
+  assert.equal(houseProductionRates(session.progress.house).shardsPerHour, 1);
+
+  // Advance 3 hours on day 1 -> +370 coins (clamped to daily cap 370), +3 shards -> forges 1 tactical tool
   const toolsBefore = session.progress.tools.drill + session.progress.tools.patch + session.progress.tools.wrench;
-  assert.equal(session.syncHouseProduction(t0 + 180_000), true);
-  const collected = session.collectHouseOutput(t0 + 180_000);
+  assert.equal(session.syncHouseProduction(t0 + 3 * 3_600_000, 1, '2026-12-01'), true);
+  const collected = session.collectHouseOutput(t0 + 3 * 3_600_000, 1, '2026-12-01');
   assert(collected);
-  assert.equal(collected.coins, 24);
+  assert.equal(collected.coins, 370);
   assert.equal(collected.shards, 3);
   assert.notEqual(collected.forgedTool, null);
   const toolsAfter = session.progress.tools.drill + session.progress.tools.patch + session.progress.tools.wrench;
   assert.equal(toolsAfter, toolsBefore + 1);
   assert.equal(session.progress.toolFragments, 0);
+
+  // Same day advancing 1 more hour yields 0 additional coins (capped at 370), but up to 4 shards total
+  assert.equal(session.syncHouseProduction(t0 + 4 * 3_600_000, 1, '2026-12-01'), true);
+  assert.equal(session.progress.houseVaultCoins, 0);
+  assert.equal(session.progress.houseVaultShards, 1);
+
+  // New day resets daily caps and allows fresh coin output
+  assert.equal(session.syncHouseProduction(t0 + 5 * 3_600_000, 1, '2026-12-02'), true);
+  assert.equal(session.progress.houseDailyCoins, 140);
 });
 
 test('cat outfits purchase with power, swap cleanly and survive save serialization', () => {
@@ -181,9 +222,9 @@ test('cat outfits purchase with power, swap cleanly and survive save serializati
   assert.equal(session.progress.catOutfit, 'default');
   assert.equal(session.buyOrEquipOutfit('overalls'), false, 'insufficient power');
 
-  session.addCoins(50);
+  session.addCoins(60);
   assert.equal(session.buyOrEquipOutfit('overalls'), true);
-  assert.equal(session.progress.coins, 15);
+  assert.equal(session.progress.coins, 60 - ECONOMY_COSTS.outfits.overalls);
   assert.equal(session.progress.catOutfit, 'overalls');
   assert(session.progress.unlockedItems.includes('outfit:overalls'));
 
@@ -191,7 +232,7 @@ test('cat outfits purchase with power, swap cleanly and survive save serializati
   assert.equal(session.buyOrEquipOutfit('default'), true);
   assert.equal(session.progress.catOutfit, 'default');
   assert.equal(session.buyOrEquipOutfit('overalls'), true);
-  assert.equal(session.progress.coins, 15);
+  assert.equal(session.progress.coins, 60 - ECONOMY_COSTS.outfits.overalls);
 
   const restored = parseProgress(JSON.stringify(session.progress));
   assert.equal(restored.catOutfit, 'overalls');
@@ -232,16 +273,264 @@ test('dynamic weather resolves day/night/rain/snow, computes efficiency & terrai
   assert.equal(snowWarm.efficiencyMultiplier, 1.35);
   assert(snowWarm.timeTickScale < 1);
 
-  // Weather preset persists and scales attic production output
+  // Weather preset persists and scales attic production output within daily cap
   const session = new GameSession(defaultProgress(), () => {});
   const t0 = 1_700_000_000_000;
   session.addCoins(500);
-  assert.equal(session.buyHouseItem('feeder', t0), true); // 6 coins/min
+  assert.equal(session.buyHouseItem('feeder', t0), true); // 8 coins/hr, daily cap 20
   session.setWeatherPreset('snow');
   assert.equal(session.progress.weatherPreset, 'snow');
-  assert.equal(session.syncHouseProduction(t0 + 300_000, 1.35), true); // 5 min * 6 * 1.35 = 40.5 coins
-  assert.equal(session.progress.houseVaultCoins, 40.5);
+  assert.equal(session.syncHouseProduction(t0 + 3_600_000, 1.35, '2026-12-03'), true); // 1 hr * 8 * 1.35 = 10.8 coins
+  assert.equal(session.progress.houseVaultCoins, 10.8);
+  assert.equal(session.syncHouseProduction(t0 + 4 * 3_600_000, 1.35, '2026-12-03'), true); // clamped at daily cap 20
+  assert.equal(session.progress.houseVaultCoins, 20);
 
   const restored = parseProgress(JSON.stringify(session.progress));
   assert.equal(restored.weatherPreset, 'snow');
+
+  // Weather backdrop mapping contract
+  assert.equal(Object.keys(WEATHER_BACKDROP_MAP).length, 4);
+  const daySpec = getWeatherBackdrop({ timeOfDay: 'day', weather: 'clear' });
+  assert.equal(daySpec.particleMode, 'sunbeams');
+  assert.equal(daySpec.lightning, false);
+  assert.deepEqual(daySpec.matchedRegions, [1, 0]);
+  assert.equal(daySpec.settlementDescKey, 'weatherSettleDay');
+
+  const rainSpec = getWeatherBackdrop({ timeOfDay: 'night', weather: 'rain' });
+  assert.equal(rainSpec.particleMode, 'rain');
+  assert.equal(rainSpec.lightning, true);
+  assert.deepEqual(rainSpec.matchedRegions, [2, 3]);
+  assert.equal(rainSpec.settlementDescKey, 'weatherSettleRain');
+
+  const snowSpec = getWeatherBackdrop({ timeOfDay: 'night', weather: 'snow' });
+  assert.equal(snowSpec.particleMode, 'snow');
+  assert.equal(snowSpec.lightning, false);
+  assert.equal(snowSpec.settlementDescKey, 'weatherSettleSnow');
+
+  const nightSpec = getWeatherBackdrop({ timeOfDay: 'night', weather: 'clear' });
+  assert.equal(nightSpec.particleMode, 'stars');
+  assert.equal(nightSpec.lightning, false);
+  assert.equal(nightSpec.settlementDescKey, 'weatherSettleNight');
 });
+
+test('shard smelter forges outfits and accessories from collected gear shards and supports supply fallback', () => {
+  const session = new GameSession(defaultProgress(), () => {});
+  assert.equal(session.progress.gearShards, 0);
+  assert.equal(session.forgeFromSmelter(), null, 'cannot forge with 0 shards');
+
+  // Daily clear + daily box feed gearShards
+  session.refreshDailyChallenge('2026-12-03');
+  session.markDailyClear(2); // +1 gear shard
+  session.refreshDailyBox('2026-12-03');
+  session.openDailyBox(); // +2 gear shards
+  assert.equal(session.progress.gearShards, 3);
+
+  // Add 2 more shards -> 5 total; forge overalls (cost 5)
+  session.addGearShards(2);
+  assert.equal(session.progress.gearShards, 5);
+  const forgedOutfit = session.forgeFromSmelter('outfit:overalls');
+  assert(forgedOutfit);
+  assert.equal(forgedOutfit.kind, 'outfit');
+  assert.equal(forgedOutfit.itemId, 'overalls');
+  assert.equal(session.progress.catOutfit, 'overalls');
+  assert(session.progress.unlockedItems.includes('outfit:overalls'));
+  assert.equal(session.progress.gearShards, 0);
+
+  // Unlock all remaining cosmetics, then test supply pack fallback
+  for (const r of session.getLockedSmelterRecipes()) {
+    session.addGearShards(r.shardCost);
+    const crafted = session.forgeFromSmelter(r.key);
+    assert(crafted && crafted.key === r.key);
+  }
+  assert.equal(session.getLockedSmelterRecipes().length, 0);
+  session.addGearShards(ECONOMY_WEIGHTS.coins.smelterFallbackShardCost);
+  const toolsBefore = session.progress.tools.drill + session.progress.tools.patch + session.progress.tools.wrench;
+  const coinsBefore = session.progress.coins;
+  const supply = session.forgeFromSmelter();
+  assert(supply);
+  assert.equal(supply.kind, 'supply');
+  assert.equal(session.progress.coins, coinsBefore + ECONOMY_WEIGHTS.coins.smelterFallbackCoins);
+  assert.equal(session.progress.tools.drill + session.progress.tools.patch + session.progress.tools.wrench, toolsBefore + 1);
+  assert.equal(session.progress.gearShards, 0);
+
+  const restored = parseProgress(JSON.stringify({ ...session.progress, gearShards: 7 }));
+  assert.equal(restored.gearShards, 7);
+});
+
+test('bulbs, poses and tools can all be purchased with power and persist cleanly', () => {
+  const session = new GameSession(defaultProgress(), () => {});
+
+  // Cannot buy without power
+  assert.equal(session.buyOrEquipSkin('mint'), false);
+  assert.equal(session.buyOrEquipPose('victory', 'salute'), false);
+  assert.equal(session.buyTool('wrench'), false);
+
+  // Grant 1000 power: buy mint bulb, salute pose, wrench, drill
+  session.addCoins(1000);
+  assert.equal(session.buyOrEquipSkin('mint'), true);
+  assert.equal(session.progress.skin, 'mint');
+  let expectedCoins = 1000 - ECONOMY_COSTS.bulbs.mint.costCoins;
+  assert.equal(session.progress.coins, expectedCoins);
+  assert(session.progress.unlockedItems.includes('skin:mint'));
+  // Re-equipping is free
+  assert.equal(session.buyOrEquipSkin('sunlight'), true);
+  assert.equal(session.buyOrEquipSkin('mint'), true);
+  assert.equal(session.progress.coins, expectedCoins);
+
+  assert.equal(session.buyOrEquipPose('victory', 'salute'), true);
+  assert.equal(session.progress.catVictoryPose, 'salute');
+  expectedCoins -= ECONOMY_COSTS.poses.salute;
+  assert.equal(session.progress.coins, expectedCoins);
+  // Equipping already unlocked pose to fail slot is free
+  assert.equal(session.buyOrEquipPose('fail', 'salute'), true);
+  assert.equal(session.progress.catFailPose, 'salute');
+  assert.equal(session.progress.coins, expectedCoins);
+
+  const wrenchBefore = session.progress.tools.wrench;
+  assert.equal(session.buyTool('wrench'), true);
+  assert.equal(session.progress.tools.wrench, wrenchBefore + 1);
+  expectedCoins -= ECONOMY_COSTS.tools.wrench;
+  assert.equal(session.progress.coins, expectedCoins);
+
+  const drillBefore = session.progress.tools.drill;
+  assert.equal(session.buyTool('drill'), true);
+  assert.equal(session.progress.tools.drill, drillBefore + 1);
+  expectedCoins -= ECONOMY_COSTS.tools.drill;
+  assert.equal(session.progress.coins, expectedCoins);
+
+  const restored = parseProgress(JSON.stringify(session.progress));
+  assert.equal(restored.skin, 'mint');
+  assert.equal(restored.catVictoryPose, 'salute');
+  assert.equal(restored.catFailPose, 'salute');
+  assert(restored.unlockedItems.includes('skin:mint'));
+  assert(restored.unlockedItems.includes('pose:salute'));
+});
+
+test('economy config enforces smooth exponential upgrade curves and bounded power/coin acquisition weights', () => {
+  // Exponential curve monotonicity & accelerating marginal steps across all upgrade tracks
+  const tracks: { name: string; costs: number[] }[] = [
+    { name: 'house', costs: HOUSE_ITEMS.map((i) => i.cost) },
+    { name: 'accessories', costs: CAT_ACCESSORIES.filter((i) => i.costCoins > 0).map((i) => i.costCoins) },
+    { name: 'outfits', costs: CAT_OUTFITS.filter((i) => i.costCoins > 0).map((i) => i.costCoins) },
+    { name: 'poses', costs: CAT_POSES.filter((i) => i.costCoins > 0).map((i) => i.costCoins) },
+    { name: 'bulbs', costs: SKINS.filter((i) => i.costCoins > 0).map((i) => i.costCoins) },
+  ];
+
+  for (const track of tracks) {
+    assert(track.costs.length >= 2, `${track.name} has multiple paid tiers`);
+    let prevDelta = 0;
+    for (let i = 1; i < track.costs.length; i++) {
+      const ratio = track.costs[i] / track.costs[i - 1];
+      const delta = track.costs[i] - track.costs[i - 1];
+      assert(track.costs[i] > track.costs[i - 1], `${track.name} strictly increasing at tier ${i + 1}`);
+      assert(ratio >= 1.65 && ratio <= 2.05, `${track.name} smooth exponential ratio (${ratio.toFixed(2)})`);
+      assert(delta > prevDelta, `${track.name} marginal cost step accelerates smoothly`);
+      prevDelta = delta;
+    }
+  }
+
+  // Verify helper formula matches table values
+  assert.equal(exponentialCost(0, 1.8, 0), 0);
+  assert.deepEqual(
+    buildExponentialCurve(ECONOMY_CONFIG.curves.house, 6),
+    HOUSE_ITEMS.map((i) => i.cost),
+  );
+
+  // Explicit acquisition weights curb replay farming & balance passive vs active yields
+  const replay = calculateCampaignStageReward(3, false, 0);
+  const first3Star = calculateCampaignStageReward(3, true, 0);
+  const dailyStage0 = calculateDailyStageReward(0, 0);
+  const endlessStage0 = calculateEndlessStageReward(0, false, 0);
+  assert(replay < first3Star, 'campaign replay yields strictly less than first clear');
+  assert(dailyStage0 >= first3Star || ECONOMY_WEIGHTS.power.dailyStageWeight > ECONOMY_WEIGHTS.power.campaignFirstClearWeight);
+  assert(endlessStage0 >= replay);
+  assert(ECONOMY_WEIGHTS.coins.atticIdleWeight < ECONOMY_WEIGHTS.power.campaignFirstClearWeight);
+  assert.equal(calculateCampaignStageReward(3, true, 50), calculateCampaignStageReward(3, true, 25), 'weather bonus weight is capped');
+});
+
+test('weekly full-attendance bar tracks consecutive daily completions, rewards engineer outfit on day 7, and resets on missed day', () => {
+  const session = new GameSession(defaultProgress(), () => {});
+  // Exclusive weekly outfit cannot be bought with coins before unlocking
+  session.addCoins(500);
+  assert.equal(session.buyOrEquipOutfit('engineer'), false);
+
+  const coinsStart = session.progress.coins;
+  const shardsStart = session.progress.gearShards;
+  let expectedMilestonePower = 0;
+  let expectedMilestoneShards = 0;
+
+  // Complete 7 consecutive days: 2026-12-01 .. 2026-12-07
+  for (let d = 1; d <= WEEKLY_ATTENDANCE_TARGET; d++) {
+    const dayKey = `2026-12-0${d}`;
+    session.refreshDailyChallenge(dayKey);
+    const coinsBeforeDay = session.progress.coins;
+    const shardsBeforeDay = session.progress.gearShards;
+    const bonus = session.markDailyClear(2, dayKey);
+    expectedMilestonePower += bonus;
+    expectedMilestoneShards += ECONOMY_WEIGHTS.coins.dailyCompletionGearShards;
+
+    assert.equal(session.progress.dailyStreak, d);
+    assert.equal(session.progress.weeklyStreak, d);
+    assert.equal(session.progress.dailyLastCompletedDay, dayKey);
+
+    if (d === WEEKLY_MID_MILESTONE_DAY) {
+      assert.equal(session.progress.weeklyMidClaimed, true);
+      expectedMilestonePower += ECONOMY_WEIGHTS.coins.weeklyMidMilestonePower;
+      expectedMilestoneShards += ECONOMY_WEIGHTS.coins.weeklyMidMilestoneShards;
+    }
+    assert.equal(
+      session.progress.coins - coinsBeforeDay,
+      bonus + (d === WEEKLY_MID_MILESTONE_DAY ? ECONOMY_WEIGHTS.coins.weeklyMidMilestonePower : 0),
+    );
+    assert.equal(
+      session.progress.gearShards - shardsBeforeDay,
+      ECONOMY_WEIGHTS.coins.dailyCompletionGearShards + (d === WEEKLY_MID_MILESTONE_DAY ? ECONOMY_WEIGHTS.coins.weeklyMidMilestoneShards : 0),
+    );
+  }
+
+  assert.equal(session.progress.coins, coinsStart + expectedMilestonePower);
+  assert.equal(session.progress.gearShards, shardsStart + expectedMilestoneShards);
+  assert.equal(session.canClaimWeeklyReward, true);
+
+  // Claim Day 7 grand reward -> unlocks and equips rare 'engineer' outfit + power + gear shards
+  const grand = session.claimWeeklyReward();
+  assert(grand);
+  assert.equal(grand.unlockedOutfitId, 'engineer');
+  assert.equal(grand.power, ECONOMY_WEIGHTS.coins.weeklyGrandPower);
+  assert.equal(grand.shards, ECONOMY_WEIGHTS.coins.weeklyGrandShards);
+  assert.equal(session.progress.catOutfit, 'engineer');
+  assert(session.progress.unlockedItems.includes('outfit:engineer'));
+  assert.equal(session.progress.weeklyRewardClaimed, true);
+  assert.equal(session.canClaimWeeklyReward, false);
+  assert.equal(session.claimWeeklyReward(), null, 'weekly grand reward claims only once per 7-day cycle');
+
+  // Re-equipping after unlocking works freely
+  assert.equal(session.buyOrEquipOutfit('default'), true);
+  assert.equal(session.buyOrEquipOutfit('engineer'), true);
+  assert.equal(session.progress.catOutfit, 'engineer');
+
+  // Save serialization preserves weekly attendance fields and exclusive outfit
+  const restored = parseProgress(JSON.stringify(session.progress));
+  assert.equal(restored.dailyStreak, 7);
+  assert.equal(restored.weeklyStreak, 7);
+  assert.equal(restored.weeklyMidClaimed, true);
+  assert.equal(restored.weeklyRewardClaimed, true);
+  assert.equal(restored.dailyLastCompletedDay, '2026-12-07');
+  assert(restored.unlockedItems.includes('outfit:engineer'));
+
+  // Day 8 consecutive clear starts a fresh 7-day weekly cycle while preserving dailyStreak
+  session.refreshDailyChallenge('2026-12-08');
+  assert.equal(session.progress.weeklyStreak, 7, 'opening day 8 keeps prior 7/7 status until today completes');
+  assert.equal(session.progress.weeklyRewardClaimed, true);
+  session.markDailyClear(2, '2026-12-08');
+  assert.equal(session.progress.dailyStreak, 8);
+  assert.equal(session.progress.weeklyStreak, 1);
+  assert.equal(session.progress.weeklyRewardClaimed, false);
+
+  // Skipping a day resets broken streaks back to 0 on refresh
+  assert.equal(session.refreshDailyChallenge('2026-12-11'), true);
+  assert.equal(session.progress.dailyStreak, 0);
+  assert.equal(session.progress.weeklyStreak, 0);
+  assert.equal(session.progress.weeklyMidClaimed, false);
+});
+

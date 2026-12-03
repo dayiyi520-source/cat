@@ -5,6 +5,7 @@ import { buildCatRenderPipeline } from '../apps/web/src/CatVectorRenderer';
 import type { CatToolId } from '../apps/web/src/CatVectorRenderer';
 import { GameCore } from '../apps/web/src/GameCore';
 import type { PlatformAdapter, SoundName } from '../apps/web/src/PlatformAdapter';
+import { ECONOMY_WEIGHTS } from '../packages/core/src/economy';
 import type { CatPoseId } from '../packages/core/src/save';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -57,8 +58,12 @@ test('CanvasRenderer renders all core screens, portrait controls, layered vector
   assert(renderer.includes('drawHelpModal'));
   assert(renderer.includes('drawGameScreen'));
   assert(renderer.includes('drawLevelsScreen'));
+  assert(renderer.includes('drawHomeVectorIcon('));
+  assert(renderer.includes('buyOrEquipSkin('));
+  assert(renderer.includes('buyOrEquipPose('));
+  assert(renderer.includes('buyTool('));
   assert(renderer.includes('drawVectorCat('));
-  for (const outfit of ['overalls', 'hoodie', 'tuxedo', 'astronaut']) {
+  for (const outfit of ['overalls', 'hoodie', 'tuxedo', 'astronaut', 'engineer']) {
     assert(catVector.includes(`'${outfit}'`), `CatVectorRenderer supports ${outfit} outfit`);
   }
   for (const acc of ['cape', 'scarf', 'goggles', 'crown']) {
@@ -71,7 +76,7 @@ test('CanvasRenderer renders all core screens, portrait controls, layered vector
 
 test('CatVectorRenderer separates body/clothing/accessory/prop layers with pose-driven dynamic Z-index', () => {
   const poses: CatPoseId[] = ['idle', 'wave', 'salute', 'celebrate'];
-  const outfits = ['default', 'overalls', 'hoodie', 'tuxedo', 'astronaut'];
+  const outfits = ['default', 'overalls', 'hoodie', 'tuxedo', 'astronaut', 'engineer'];
   const accessories = ['none', 'cape', 'scarf', 'goggles', 'crown'];
 
   for (const pose of poses) {
@@ -360,3 +365,249 @@ test('Dynamic weather equips raincoat, activates lamp warming mood, scales tool 
   const elapsed = beforeTime - game.session.timeLeft!;
   assert(Math.abs(elapsed - 0.85) < 0.01, `snow scales 1s tick down to ${elapsed}`);
 });
+
+test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap, and daily work order consistency', () => {
+  // 1. Structural UI & weather consistency invariants
+  assert(!renderer.includes("id: 'home-chest'"), 'top home daily chest icon removed in favor of bottom dock entry');
+  assert(!renderer.includes("id: 'home-house-collect'"), 'cluttered daily cap/rate bar removed from Home');
+  assert(renderer.includes('drawHomePickupOrb('), 'Home renders interactive aura orbs at cat house');
+  assert(renderer.includes("id: 'home-collect-power'") && renderer.includes("id: 'home-collect-shards'"), 'Home registers separate power and shard pickup orbs');
+  const dailyIdx = renderer.indexOf("id: 'home-daily'");
+  const helpIdx = renderer.indexOf("id: 'home-help'");
+  const workshopIdx = renderer.indexOf("id: 'home-workshop'");
+  assert(dailyIdx > 0 && helpIdx > 0 && workshopIdx > 0 && renderer.includes("id: 'home-daily', x: left1X") && renderer.includes("id: 'home-help', x: right1X"), 'Daily sits top-left, Guide sits top-right-1, and Workshop sits in the bottom dock');
+  assert(!renderer.includes("if (core.session.run?.kind === 'daily') return;"), 'top-home remains visible in daily mode');
+  assert(renderer.includes('drawSupplyChestIcon('), 'daily header renders supply chest icon (closed/open)');
+  assert(renderer.includes("core.t('dailyOrderHeader'"), 'daily header renders work order progress');
+  assert(renderer.includes("core.t('claimSupplyBox')"), 'daily completion modal and dock show claim supply box');
+  assert(renderer.includes('// Completed state: button removed, directly represented by a clean checkmark'), 'daily supply box completed state renders checkmark without button');
+  assert(renderer.includes('drawDailyOrderModal('), 'renders dedicated daily work order task list modal');
+  assert(renderer.includes("id: 'overlay-backdrop'"), 'overlay blocks clicks from leaking through to Home buttons underneath');
+  assert(renderer.includes("id: `daily-week-day-${day}`"), 'weekly day checkpoints register explicit non-launching hit regions');
+  assert(renderer.includes("id: 'daily-start-or-claim'") && renderer.includes("id: 'daily-claim-weekly'"), 'daily modal exposes task action and weekly attendance claim hit regions');
+  assert(renderer.includes("core.t('weeklyTitle')"), 'daily modal renders weekly full-attendance progress bar section');
+  assert(renderer.includes('weekly.displayRatio') && renderer.includes('core.weeklyParticles'), 'daily modal renders animated bar growth and golden 7-day unlock particles');
+  assert(renderer.includes('const gameMode = core.session.mode;'), 'HUD checks GameMode state');
+  assert(renderer.includes("const toolsAllowed = gameMode === 'campaign' || gameMode === 'endless';"), 'tactical tools & hint HUD enabled for Campaign and Endless modes');
+  assert(renderer.includes('if (toolsAllowed) {'), 'HUD renders tools container for Campaign & Endless and hides in Daily mode');
+  assert(!renderer.includes("if (weatherKind === 'rain' || theme === 'station'"), 'station no longer forces rain/lightning during sunny weather');
+  assert(!renderer.includes('frameY + 6, 319, 32'), 'cat speech bubble no longer overlaps top of puzzle board');
+  assert(renderer.includes('const bubbleY = this.vh - 146;'), 'cat speech bubble sits between board and bottom buttons');
+  assert(renderer.includes("const ty = core.session.screen === 'game' ? this.vh - 146 : this.vh - 206;"), 'toast sits cleanly below board in game view');
+
+  // 2. Behavioral verification in GameCore
+  const store = new Map<string, string>();
+  let clock = new Date(2026, 11, 3, 12, 0, 0).getTime();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => clock,
+    getDayKey: () => '2026-12-03',
+    setTitle: () => {},
+    setCursor: () => {},
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+
+  // Home selective pickup orbs (power orb vs shard orb)
+  game.session.addCoins(500);
+  assert.equal(game.session.buyHouseItem('feeder', clock), true);
+  assert.equal(game.session.buyHouseItem('post', clock), true);
+  clock += 3 * 3_600_000;
+  assert.equal(game.session.syncHouseProduction(clock, 1, '2026-12-03'), true);
+  const summaryBefore = game.getAtticSummary();
+  assert(summaryBefore.vaultCoins > 0 && summaryBefore.vaultShards > 0, 'attic produces both power and shards');
+  const expectedPower = summaryBefore.vaultCoins;
+  const expectedShards = summaryBefore.vaultShards;
+
+  // Tap power orb -> collects only power and displays gained amount, leaves shards intact
+  game.collectHouseOutput('coins');
+  assert.equal(game.toastText, game.t('atticCollect', { coins: expectedPower }));
+  assert.equal(game.getAtticSummary().vaultCoins, 0);
+  assert.equal(game.getAtticSummary().vaultShards, expectedShards);
+
+  // Tap shard orb -> collects only shards and displays gained shard amount
+  game.collectHouseOutput('shards');
+  assert.equal(game.toastText, game.t('atticCollectShards', { shards: expectedShards }));
+  assert.equal(game.getAtticSummary().vaultShards, 0);
+
+  // Campaign allows tools & hint and enforces 2-use per-level cap
+  game.session.progress.unlocked = 120;
+  const rockCellIdx = (tiles: typeof game.session.level.tiles) =>
+    tiles.map((t, i) => (t.locked || (t.linkGroup ?? 0) > 0 ? { tool: 'wrench' as const, i } : t.kind === 'rock' ? { tool: 'drill' as const, i } : t.kind === 'pit' ? { tool: 'patch' as const, i } : null))
+      .filter((x): x is { tool: 'wrench' | 'drill' | 'patch'; i: number } => x !== null);
+  let targetLevelIdx = -1;
+  for (let i = 0; i < 120; i++) {
+    game.loadLevel(i);
+    if (rockCellIdx(game.session.level.tiles).length >= 2) {
+      targetLevelIdx = i;
+      break;
+    }
+  }
+  assert(targetLevelIdx >= 0, 'campaign has a level with at least 2 tool targets');
+  assert.equal(game.session.mode, 'campaign');
+  assert.equal(game.session.toolsRemainingThisLevel, 2);
+  game.requestHint();
+  assert.equal(game.session.usedHint, true);
+
+  // Use 2 tools on campaign level -> remaining drops 2 -> 1 -> 0, 3rd blocked with stage limit toast
+  game.session.progress.tools.drill += 5;
+  game.session.progress.tools.wrench += 5;
+  game.session.progress.tools.patch += 5;
+  const targets = rockCellIdx(game.session.level.tiles);
+  game.toggleTool(targets[0].tool);
+  assert.equal(game.armedTool, targets[0].tool);
+  game.tapTile(targets[0].i);
+  game.update(1.0);
+  assert.equal(game.session.toolsRemainingThisLevel, 1);
+
+  game.toggleTool(targets[1].tool);
+  assert.equal(game.armedTool, targets[1].tool);
+  game.tapTile(targets[1].i);
+  game.update(1.0);
+  assert.equal(game.session.toolsRemainingThisLevel, 0);
+
+  game.toggleTool('patch');
+  assert.equal(game.armedTool, null);
+  assert.equal(game.toastText, game.t('toolStageLimitReached', { max: 2 }));
+
+  // Restarting resets per-level tool cap back to 2
+  game.session.restart();
+  assert.equal(game.session.toolsRemainingThisLevel, 2);
+
+  // Daily mode still rejects tools and hint, randomizes stage weather, clears subtitle, and claims supply box once
+  game.startRun('daily');
+  assert.equal(game.session.mode, 'daily');
+  assert.equal(game.getLevelSubtitle(), '');
+  assert(game.dailyStageWeather !== null, 'daily stage assigns randomized weather');
+  const stage1Weather = game.dailyStageWeather;
+  game.toggleTool('wrench');
+  assert.equal(game.armedTool, null);
+  assert.equal(game.toastText, game.t('toolOnlyEndless'));
+  game.requestHint();
+  assert.equal(game.session.usedHint, false);
+  assert.equal(game.toastText, game.t('toolOnlyEndless'));
+
+  assert(renderer.includes('core.getWeatherBackdrop('), 'CanvasRenderer drives backdrop visuals from WeatherBackdropSpec');
+  assert(renderer.includes('core.weatherBackdropDesc('), 'CanvasRenderer renders weather-matched backdrop description');
+  assert(renderer.includes('core.weatherSettlementDesc('), 'CanvasRenderer renders weather-matched settlement copy');
+
+  // Daily stage matches region and copy to resolved stage weather
+  const stage1Spec = game.getWeatherBackdrop();
+  assert(stage1Spec.matchedRegions.includes(game.session.level.region), 'daily stage 1 background region matches stage weather');
+  assert(game.weatherBackdropDesc().length > 0 && game.weatherSettlementDesc().length > 0);
+
+  game.advanceRunStage();
+  assert.notEqual(game.dailyStageWeather, stage1Weather, 'daily stage weather varies across stages');
+  const stage2Spec = game.getWeatherBackdrop();
+  assert(stage2Spec.matchedRegions.includes(game.session.level.region), 'daily stage 2 background region matches stage weather');
+  assert.notEqual(game.weatherBackdropDesc(), game.t(stage1Spec.backdropDescKey), 'backdrop description updates to match new stage weather');
+
+  // Claim supply box on completion
+  game.session.markDailyClear(2);
+  assert.equal(game.getDailyClearedCount(), 3);
+  assert.equal(game.session.canOpenDailyBox, true);
+  game.claimDailySupplyBox();
+  assert(game.dailyBoxClaimReward !== null && game.dailyBoxClaimReward.power >= ECONOMY_WEIGHTS.coins.dailyBoxMinPower);
+  assert.equal(game.session.canOpenDailyBox, false);
+  assert(renderer.includes('ECONOMY_CONFIG'), 'CanvasRenderer reads pricing and weights from ECONOMY_CONFIG');
+
+  // Tapping home daily entry opens the daily work order task list modal (with weekly bar); starting again or tapping any day node never enters a level
+  game.openHome();
+  assert.equal(game.dailyStageWeather, null);
+  game.openDailyFeature();
+  assert.equal(game.session.screen, 'home');
+  assert.equal(game.session.overlay, 'daily');
+  // Smooth fill animation runs on opening daily modal after completing day 1 (0 -> 1/7)
+  const animMid = game.getWeeklyAttendanceState();
+  assert.equal(animMid.weeklyStreak, 1);
+  assert.equal(animMid.isAnimating, true);
+  assert(animMid.displayRatio < animMid.progressRatio);
+  game.update(1.0);
+  const animEnd = game.getWeeklyAttendanceState();
+  assert.equal(animEnd.isAnimating, false);
+  assert.equal(animEnd.displayRatio, animEnd.progressRatio);
+  assert.equal(animEnd.canClaim, false);
+
+  // Tapping completed Day 1 or future Days 2..7 must never start a level
+  game.inspectWeeklyDay(1);
+  assert.equal(game.session.screen, 'home');
+  assert.equal(game.session.running, false);
+  assert.equal(game.toastText, game.t('weeklyDayDoneToast', { day: 1, done: 1, max: 7 }));
+  game.inspectWeeklyDay(4);
+  assert.equal(game.session.screen, 'home');
+  assert.equal(game.session.running, false);
+  assert.equal(game.toastText, game.t('weeklyDayLockedToast', { day: 4, done: 1, max: 7 }));
+
+  // Completed daily order cannot enter a level via startDailyPatrol() or startRun('daily')
+  game.startDailyPatrol();
+  assert.equal(game.session.screen, 'home');
+  assert.equal(game.toastText, game.t('dailyCompletedToast'));
+  game.startRun('daily');
+  assert.equal(game.session.screen, 'home');
+  assert.equal(game.session.running, false);
+
+  // Workshop Shard Smelter UI regions & GameCore crafting flow
+  for (const id of ['ws-smelter-forge', 'ws-smelter-prev', 'ws-smelter-next', 'ws-house-smelter']) {
+    assert(renderer.includes(id), `CanvasRenderer includes smelter hit-region ${id}`);
+  }
+  assert(renderer.includes("core.t('smelterProgressLabel'"), 'CanvasRenderer renders shard progress bar label');
+  assert(renderer.includes('drawSmelterProgressBar('), 'CanvasRenderer uses ratio-driven gradient progress bar');
+  assert(renderer.includes('drawSmelterForgeButton('), 'CanvasRenderer uses 100% breathing light forge button');
+
+  game.openWorkshop('gear');
+  const initialSmelter = game.getSmelterState();
+  assert(initialSmelter.activeRecipe !== null);
+  assert.equal(initialSmelter.activeRecipe.itemId, 'goggles');
+  assert.equal(initialSmelter.required, 4);
+  // Earned expectedShards (1) from house orb + 1 from markDailyClear(2) + 2 from claimDailySupplyBox() = 4
+  assert.equal(initialSmelter.shards, expectedShards + 3);
+  assert.equal(initialSmelter.canForge, true);
+  assert.equal(initialSmelter.progressRatio, 1);
+
+  // Cycle to next recipe (overalls, cost 5 -> 4/5 cannot forge yet) and back to goggles
+  game.cycleSmelterRecipe(1);
+  assert.equal(game.getSmelterState().activeRecipe?.itemId, 'overalls');
+  assert.equal(game.getSmelterState().canForge, false);
+  assert.equal(game.getSmelterState().progressRatio, 0.8);
+  assert.equal(game.forgeSmelter(), false, 'cannot forge before progress bar reaches 100%');
+
+  game.cycleSmelterRecipe(-1);
+  assert.equal(game.getSmelterState().activeRecipe?.itemId, 'goggles');
+  assert.equal(game.forgeSmelter(), true);
+  assert.equal(game.session.progress.catAccessory, 'goggles');
+  assert.equal(game.getSmelterState().shards, 0);
+  assert.equal(game.getSmelterState().activeRecipe?.itemId, 'overalls');
+
+  // Simulate completing Day 7 -> smooth growth to 7/7 triggers golden unlock FX & particles
+  game.openDailyFeature();
+  game.session.progress.weeklyStreak = 6;
+  game.weeklyPendingGrowthFrom = 6;
+  game.session.progress.weeklyStreak = 7;
+  game.triggerWeeklyProgressAnimation();
+  assert.equal(game.getWeeklyAttendanceState().isAnimating, true);
+  game.update(0.45);
+  const mid7 = game.getWeeklyAttendanceState();
+  assert(mid7.displayRatio > 6 / 7 && mid7.displayRatio < 1, `smooth growth interpolates (${mid7.displayRatio})`);
+  game.update(0.6);
+  const done7 = game.getWeeklyAttendanceState();
+  assert.equal(done7.isAnimating, false);
+  assert.equal(done7.displayRatio, 1);
+  assert(done7.goldenBurstRatio > 0, 'reaching 7-day full attendance triggers golden burst FX');
+  assert(game.weeklyParticles.length > 0, 'reaching 7-day full attendance spawns golden particles');
+  assert.equal(game.claimWeeklyAttendance(), true);
+  assert.equal(game.session.progress.catOutfit, 'engineer');
+});
+

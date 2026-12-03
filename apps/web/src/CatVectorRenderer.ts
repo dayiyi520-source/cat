@@ -1371,6 +1371,98 @@ function drawOutfitTorso(ctx: CanvasRenderingContext2D, outfit: string, timeMs: 
     return;
   }
 
+  if (outfit === 'engineer') {
+    // Master Electrician Tech Coveralls (猫咪专属传奇电工服)
+    traceTorso();
+    const engGrad = ctx.createLinearGradient(52, 84, 52, 158);
+    engGrad.addColorStop(0, '#0f3a60');
+    engGrad.addColorStop(0.55, '#0a2540');
+    engGrad.addColorStop(1, '#071a2e');
+    ctx.fillStyle = engGrad;
+    ctx.strokeStyle = '#030f1c';
+    ctx.lineWidth = 2.6;
+    ctx.fill();
+    ctx.stroke();
+
+    // High-visibility cyan & amber collar trim
+    ctx.fillStyle = '#fde047';
+    ctx.strokeStyle = '#92400e';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(76, 86);
+    ctx.lineTo(100, 103);
+    ctx.lineTo(124, 86);
+    ctx.lineTo(118, 97);
+    ctx.lineTo(100, 109);
+    ctx.lineTo(82, 97);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Reflective safety shoulder & chest straps
+    for (const side of [-1, 1] as const) {
+      const sx = 100 + side * 24;
+      roundRect(ctx, sx - 5, 88, 10, 44, 3);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fill();
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      roundRect(ctx, sx - 2.5, 92, 5, 36, 2);
+      ctx.fillStyle = '#fef08a';
+      ctx.fill();
+    }
+
+    // Center glowing master electrician crest
+    const crestPulse = 0.78 + 0.22 * Math.sin(timeMs / 240);
+    const crestGlow = ctx.createRadialGradient(100, 116, 2, 100, 116, 15);
+    crestGlow.addColorStop(0, `rgba(253, 224, 71, ${0.65 * crestPulse})`);
+    crestGlow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = crestGlow;
+    ctx.beginPath();
+    ctx.arc(100, 116, 15, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#0284c7';
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(100, 116, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    drawLightningBolt(ctx, 100, 116, 0.74, '#fef08a', '#78350f');
+
+    // Heavy-duty leather utility tool belt + pouches
+    roundRect(ctx, 54, 134, 92, 11, 4);
+    ctx.fillStyle = '#92400e';
+    ctx.fill();
+    ctx.strokeStyle = '#451a03';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Left & right utility belt pouches
+    roundRect(ctx, 60, 132, 18, 15, 3.5);
+    ctx.fillStyle = '#d97706';
+    ctx.fill();
+    ctx.stroke();
+    roundRect(ctx, 122, 132, 18, 15, 3.5);
+    ctx.fillStyle = '#d97706';
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing gold-cyan belt buckle
+    roundRect(ctx, 90, 132, 20, 14, 3);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fill();
+    ctx.strokeStyle = '#78350f';
+    ctx.stroke();
+    roundRect(ctx, 95, 136, 10, 6, 1.5);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fill();
+    return;
+  }
+
   // Default: Classic Blue Denim Electrician Vest
   traceTorso();
   ctx.fillStyle = '#fff8ec';
@@ -1432,7 +1524,7 @@ function drawOutfitTorso(ctx: CanvasRenderingContext2D, outfit: string, timeMs: 
 const ARM_LEN = 36;
 
 function hasSingleArmSleeve(outfit: string): boolean {
-  return outfit === 'hoodie' || outfit === 'tuxedo' || outfit === 'overalls' || outfit === 'astronaut';
+  return outfit === 'hoodie' || outfit === 'tuxedo' || outfit === 'overalls' || outfit === 'astronaut' || outfit === 'engineer';
 }
 
 function hasUpperArmSleeve(outfit: string): boolean {
@@ -1440,7 +1532,7 @@ function hasUpperArmSleeve(outfit: string): boolean {
 }
 
 function hasForearmSleeve(outfit: string): boolean {
-  return outfit === 'hoodie' || outfit === 'tuxedo' || outfit === 'astronaut';
+  return outfit === 'hoodie' || outfit === 'tuxedo' || outfit === 'astronaut' || outfit === 'engineer';
 }
 
 function drawArmFurSegment(
@@ -1525,6 +1617,19 @@ function drawArmSleeveSegment(
     roundRect(ctx, -10, 20, 20, 5.5, 2.5);
     ctx.fillStyle = '#38bdf8';
     ctx.fill();
+    ctx.stroke();
+  } else if (outfit === 'engineer') {
+    ctx.fillStyle = '#0f3a60';
+    ctx.strokeStyle = '#030f1c';
+    ctx.lineWidth = 2.4;
+    roundRect(ctx, -11, -7, 22, 31, 9);
+    ctx.fill();
+    ctx.stroke();
+    roundRect(ctx, -10.5, 19, 21, 5.5, 2.5);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fill();
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
   }
   ctx.restore();
@@ -2044,6 +2149,16 @@ function drawSaluteUpperArmSleeve(ctx: CanvasRenderingContext2D, outfit: string)
     ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 16.5;
     ctx.stroke();
+  } else if (outfit === 'engineer') {
+    ctx.strokeStyle = '#030f1c';
+    ctx.lineWidth = 20.5;
+    ctx.beginPath();
+    ctx.moveTo(63, 97);
+    ctx.quadraticCurveTo(46, 98, 34, 90);
+    ctx.stroke();
+    ctx.strokeStyle = '#0f3a60';
+    ctx.lineWidth = 16.5;
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -2146,6 +2261,25 @@ function drawSaluteForearmSleeve(ctx: CanvasRenderingContext2D, outfit: string):
     ctx.stroke();
     ctx.strokeStyle = '#e0f2fe';
     ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - 5, cy - 3.4); ctx.lineTo(cx + 5, cy + 3.4);
+    ctx.stroke();
+  } else if (outfit === 'engineer') {
+    ctx.strokeStyle = '#030f1c';
+    ctx.lineWidth = 20.5;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy); ctx.quadraticCurveTo(ex - 2, ey + 4, cx, cy);
+    ctx.stroke();
+    ctx.strokeStyle = '#0f3a60';
+    ctx.lineWidth = 16.5;
+    ctx.stroke();
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 5, cy - 3.4); ctx.lineTo(cx + 5, cy + 3.4);
+    ctx.stroke();
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 3.8;
     ctx.beginPath();
     ctx.moveTo(cx - 5, cy - 3.4); ctx.lineTo(cx + 5, cy + 3.4);
     ctx.stroke();

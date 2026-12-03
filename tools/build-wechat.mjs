@@ -37,10 +37,18 @@ function capFor(raw) {
 
 async function convert(source, target, cap) {
   await mkdir(path.dirname(target), { recursive: true });
-  if (cap.jpeg) {
-    await run('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', String(cap.quality ?? 82), '-Z', String(cap.size), source, '--out', target]);
-  } else {
-    await run('sips', ['-s', 'format', 'png', '-Z', String(cap.size), source, '--out', target]);
+  try {
+    if (cap.jpeg) {
+      await run('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', String(cap.quality ?? 82), '-Z', String(cap.size), source, '--out', target]);
+    } else {
+      await run('sips', ['-s', 'format', 'png', '-Z', String(cap.size), source, '--out', target]);
+    }
+  } catch {
+    if (cap.jpeg) {
+      await run('convert', [source, '-quality', String(cap.quality ?? 82), '-resize', `${cap.size}x${cap.size}>`, target]);
+    } else {
+      await run('convert', [source, '-resize', `${cap.size}x${cap.size}>`, target]);
+    }
   }
 }
 

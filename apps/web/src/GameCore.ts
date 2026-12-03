@@ -8,14 +8,19 @@ import { REGIONS } from '@circuit/core/levels';
 import { canRotateTile, evaluate, score } from '@circuit/core/rules';
 import type { Level, ToolKind } from '@circuit/core/rules';
 import {
-  CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, isItemUnlocked, loadProgress, SAVE_KEY, saveProgress, SKINS, TOOLS, totalStars,
+  CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, isItemUnlocked, isSkinUnlocked, loadProgress, SAVE_KEY, saveProgress, SKINS,
+  SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, totalStars,
 } from '@circuit/core/save';
-import type { CatPoseId, Progress, ProgressStore } from '@circuit/core/save';
+import type { CatPoseId, Progress, ProgressStore, SmelterRecipe } from '@circuit/core/save';
 import { GameSession } from '@circuit/core/session';
-import { CORE_ATTIC_IDS, HOUSE_ITEMS, houseProductionRates, nextCoreAtticItem } from '@circuit/core/house';
+import { CORE_ATTIC_IDS, HOUSE_ITEMS, houseDailyCaps, houseProductionRates, nextCoreAtticItem } from '@circuit/core/house';
 import type { Change, RunKind } from '@circuit/core/session';
-import { computeWeatherEffects, cycleWeatherPreset, resolveWeather } from '@circuit/core/weather';
-import type { WeatherEffects, WeatherState } from '@circuit/core/weather';
+import { computeWeatherEffects, cycleWeatherPreset, getWeatherBackdrop, resolveWeather } from '@circuit/core/weather';
+import type { WeatherBackdropSpec, WeatherEffects, WeatherPreset, WeatherState } from '@circuit/core/weather';
+import {
+  calculateCampaignStageReward, calculateDailyStageReward, calculateEndlessStageReward, ECONOMY_WEIGHTS,
+  WEEKLY_ATTENDANCE_TARGET, WEEKLY_MID_MILESTONE_DAY,
+} from '@circuit/core/economy';
 import { findHint } from '@circuit/core/solver';
 import type { PlatformAdapter, SoundName, TouchPoint } from './PlatformAdapter';
 import type { CatToolActionState, CatToolId, CatWeatherMood } from './CatVectorRenderer';
@@ -42,6 +47,7 @@ export interface HitRegion {
   h: number;
   clipY?: number;
   clipH?: number;
+  cursor?: 'pointer' | 'default';
   onTap: () => void;
 }
 
@@ -65,6 +71,20 @@ export interface SparkParticle {
   kind: 'spark' | 'ring' | 'shard' | 'star';
   rot?: number;
   vrot?: number;
+}
+
+export interface WeeklyGoldParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  ttl: number;
+  maxTtl: number;
+  rot: number;
+  vrot: number;
+  kind: 'star' | 'coin' | 'spark';
 }
 
 const CAT_POSE_ORDER: CatPoseId[] = ['idle', 'wave', 'salute', 'celebrate'];
@@ -106,6 +126,8 @@ export class GameCore {
   shakeTtl = 0;
   boxFlashTtl = 0;
   houseCollectFlashTtl = 0;
+  smelterIndex = 0;
+  smelterFlashTtl = 0;
   atticInteractId: string | null = null;
   atticInteractTtl = 0;
   catBubbleText = '';
@@ -114,6 +136,15 @@ export class GameCore {
   pulseToolHintTtl = 0;
   toolSequence: ToolSequenceState | null = null;
   armedGrabElapsed = 0;
+  weeklyAnimFromRatio = 0;
+  weeklyAnimToRatio = 0;
+  weeklyAnimElapsed = 0;
+  weeklyAnimDuration = 0;
+  weeklyPendingGrowthFrom: number | null = null;
+  weeklyPendingGoldenOnComplete = false;
+  weeklyGoldBurstTtl = 0;
+  weeklyGoldBurstDuration = 1.9;
+  weeklyParticles: WeeklyGoldParticle[] = [];
   private houseSyncAccum = 0;
   private lastRegionSeen = -1;
   private lastTickSecond = -1;
@@ -132,6 +163,8 @@ export class GameCore {
   runToolEarned: ToolKind | null = null;
   runNewRecord = false;
   doubleClaimed = false;
+  dailyStageWeather: WeatherPreset | null = null;
+  dailyBoxClaimReward: { power: number; fragments: number } | null = null;
   private firstClearBeforeWin = true;
   private pendingOverlay: 'result' | 'fail' | null = null;
   private pendingOverlayTtl = 0;
@@ -164,7 +197,7 @@ export class GameCore {
     this.session.refreshDailyHints(today);
     this.session.refreshDailyChallenge(today);
     this.session.refreshDailyBox(today);
-    this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier);
+    this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier, today);
     this.session.openHome();
     this.adapter.setMuted(this.session.progress.muted);
     this.syncTitle();
@@ -174,7 +207,20 @@ export class GameCore {
   }
 
   getWeatherState(): WeatherState {
+    if (this.dailyStageWeather) {
+      return resolveWeather(this.dailyStageWeather, this.adapter.now());
+    }
     return resolveWeather(this.session.progress.weatherPreset, this.adapter.now());
+  }
+
+  private pickDailyStageWeather(stage: number, seed: number): WeatherPreset {
+    const pool: WeatherPreset[] = ['day', 'night', 'rain', 'snow'];
+    const idx = Math.abs(seed + stage * 3 + Math.floor(Math.random() * pool.length)) % pool.length;
+    let picked = pool[idx];
+    if (picked === this.dailyStageWeather) {
+      picked = pool[(idx + 1) % pool.length];
+    }
+    return picked;
   }
 
   hasWarmLamp(): boolean {
@@ -183,6 +229,19 @@ export class GameCore {
 
   getWeatherEffects(): WeatherEffects {
     return computeWeatherEffects(this.getWeatherState(), this.hasWarmLamp());
+  }
+
+  getWeatherBackdrop(w: WeatherState = this.getWeatherState()): WeatherBackdropSpec {
+    return getWeatherBackdrop(w);
+  }
+
+  weatherBackdropDesc(w: WeatherState = this.getWeatherState()): string {
+    return this.t(this.getWeatherBackdrop(w).backdropDescKey);
+  }
+
+  weatherSettlementDesc(w: WeatherState = this.getWeatherState()): string {
+    const pct = computeWeatherEffects(w, this.hasWarmLamp()).powerBonusPct;
+    return this.t(this.getWeatherBackdrop(w).settlementDescKey, { pct });
   }
 
   isCatWarmingByLamp(): boolean {
@@ -207,9 +266,7 @@ export class GameCore {
   }
 
   weatherLabel(w: WeatherState = this.getWeatherState()): string {
-    if (w.weather === 'rain') return this.t('weatherRain');
-    if (w.weather === 'snow') return this.t('weatherSnow');
-    return this.t(w.timeOfDay === 'night' ? 'weatherNight' : 'weatherDay');
+    return this.t(this.getWeatherBackdrop(w).labelKey);
   }
 
   weatherIcon(w: WeatherState = this.getWeatherState()): string {
@@ -414,7 +471,9 @@ export class GameCore {
       this.syncAnglesFromSession(true);
       this.selectedCell = Math.max(0, this.session.level.tiles.findIndex((t) => canRotateTile(t)));
       if (this.session.screen === 'game') {
-        if (this.session.running && this.session.run?.kind === 'endless' && this.runModifier === 'tactical') {
+        if (this.session.mode === 'daily') {
+          this.showCatSpeech(`${this.weatherIcon()} ${this.weatherLabel()} · ${this.weatherBackdropDesc()}`, 'salute', 3.6);
+        } else if (this.session.running && this.session.run?.kind === 'endless' && this.runModifier === 'tactical') {
           this.showCatSpeech(this.t('helpRule3'), 'salute', 3.4);
         } else if (this.session.level.region !== this.lastRegionSeen) {
           this.lastRegionSeen = this.session.level.region;
@@ -487,7 +546,10 @@ export class GameCore {
         this.catPoseTtl = 1.4;
       }
       if (this.session.screen === 'game' && change.type !== 'win') {
-        this.showCatSpeech(this.pickSceneLine(this.session.level.region), 'wave', 2.4);
+        const line = this.session.mode === 'daily'
+          ? this.weatherSpeechText(this.getWeatherState())
+          : this.pickSceneLine(this.session.level.region);
+        this.showCatSpeech(line, 'wave', 2.4);
       }
     }
 
@@ -504,9 +566,9 @@ export class GameCore {
       this.catPose = this.session.progress.catVictoryPose;
       const weatherBonusPct = this.getWeatherEffects().powerBonusPct;
       if (this.session.running && this.session.run) {
-        const modBonus = this.runModifier === 'tactical' || this.runModifier === 'timed' ? 6 : 0;
-        this.runCoinsEarned = 12 + this.session.run.stage * 3 + modBonus;
+        const isHardMod = this.runModifier === 'tactical' || this.runModifier === 'timed';
         if (this.session.run.kind === 'endless') {
+          this.runCoinsEarned = calculateEndlessStageReward(this.session.run.stage, isHardMod, weatherBonusPct);
           if (this.session.run.streak > this.session.progress.bestEndless) {
             this.runNewRecord = true;
           }
@@ -517,18 +579,26 @@ export class GameCore {
             this.session.addTool(drop, 1);
             this.runToolEarned = drop;
           }
-        }
-        if (this.session.run.kind === 'daily') this.runCoinsEarned += this.session.markDailyClear(this.session.run.stage);
-        if (weatherBonusPct > 0) {
-          this.runCoinsEarned = Math.round(this.runCoinsEarned * (1 + weatherBonusPct / 100));
+          if (this.session.run.streak % 3 === 0) {
+            this.session.addGearShards(1);
+          }
+        } else {
+          const prevWeekly = this.session.progress.weeklyStreak;
+          const stagePower = calculateDailyStageReward(this.session.run.stage, weatherBonusPct);
+          const completionBonus = this.session.markDailyClear(this.session.run.stage, this.adapter.getDayKey());
+          this.runCoinsEarned = stagePower + completionBonus;
+          const nextWeekly = this.session.progress.weeklyStreak;
+          if (nextWeekly !== prevWeekly) {
+            this.weeklyPendingGrowthFrom = nextWeekly < prevWeekly ? 0 : prevWeekly;
+          }
         }
         this.session.addCoins(this.runCoinsEarned);
       } else {
-        this.runCoinsEarned = this.firstClearBeforeWin ? 10 + this.session.earned * 3 : 4;
-        if (weatherBonusPct > 0) {
-          this.runCoinsEarned = Math.round(this.runCoinsEarned * (1 + weatherBonusPct / 100));
-        }
+        this.runCoinsEarned = calculateCampaignStageReward(this.session.earned, this.firstClearBeforeWin, weatherBonusPct);
         this.session.addCoins(this.runCoinsEarned);
+        if (this.firstClearBeforeWin && this.session.earned === 3 && (this.session.levelIndex + 1) % 3 === 0) {
+          this.session.addGearShards(1);
+        }
       }
       this.pendingOverlay = 'result';
       this.pendingOverlayTtl = this.session.progress.reducedMotion ? 0.08 : 0.55;
@@ -555,14 +625,113 @@ export class GameCore {
       this.showToast(this.t('boxClaimed'));
       return;
     }
+    this.dailyBoxClaimReward = reward;
     this.play('complete');
     this.boxFlashTtl = 1.1;
     this.showToast(this.t('boxReward', { power: reward.power, frag: reward.fragments }));
     this.catPose = 'celebrate';
     this.catPoseTtl = 2.2;
+    if (this.weeklyPendingGrowthFrom === null && this.session.progress.weeklyStreak > 0) {
+      this.weeklyPendingGrowthFrom = Math.max(0, this.session.progress.weeklyStreak - 1);
+    }
+    if (this.session.overlay === 'daily' && this.weeklyPendingGrowthFrom !== null) {
+      this.triggerWeeklyProgressAnimation();
+    }
+  }
+
+  claimDailySupplyBox(): void {
+    this.openDailyBox();
   }
 
   openDailyFeature(): void {
+    this.play('select');
+    const today = this.adapter.getDayKey();
+    this.session.refreshDailyChallenge(today);
+    this.session.refreshDailyBox(today);
+    this.session.setOverlay('daily');
+    if (this.weeklyPendingGrowthFrom !== null) {
+      this.triggerWeeklyProgressAnimation();
+    } else if (
+      this.session.progress.weeklyStreak >= WEEKLY_ATTENDANCE_TARGET
+      && !this.session.progress.weeklyRewardClaimed
+      && this.weeklyGoldBurstTtl <= 0
+    ) {
+      this.triggerWeeklyGoldenUnlockFx(false);
+    }
+  }
+
+  triggerWeeklyProgressAnimation(): void {
+    const currentStreak = Math.max(0, Math.min(WEEKLY_ATTENDANCE_TARGET, this.session.progress.weeklyStreak));
+    const fromStreak = this.weeklyPendingGrowthFrom ?? Math.max(0, currentStreak - 1);
+    this.weeklyPendingGrowthFrom = null;
+    const fromRatio = Math.max(0, Math.min(1, fromStreak / WEEKLY_ATTENDANCE_TARGET));
+    const toRatio = Math.max(0, Math.min(1, currentStreak / WEEKLY_ATTENDANCE_TARGET));
+    if (this.session.progress.reducedMotion || Math.abs(toRatio - fromRatio) < 0.001) {
+      this.weeklyAnimFromRatio = toRatio;
+      this.weeklyAnimToRatio = toRatio;
+      this.weeklyAnimElapsed = 0;
+      this.weeklyAnimDuration = 0;
+      this.weeklyPendingGoldenOnComplete = false;
+      if (currentStreak >= WEEKLY_ATTENDANCE_TARGET) {
+        this.triggerWeeklyGoldenUnlockFx(false);
+      }
+      return;
+    }
+    this.weeklyAnimFromRatio = fromRatio;
+    this.weeklyAnimToRatio = toRatio;
+    this.weeklyAnimElapsed = 0;
+    this.weeklyAnimDuration = 0.85;
+    this.weeklyPendingGoldenOnComplete = currentStreak >= WEEKLY_ATTENDANCE_TARGET;
+  }
+
+  triggerWeeklyGoldenUnlockFx(playSound = true): void {
+    if (playSound) this.play('complete');
+    this.weeklyGoldBurstTtl = this.session.progress.reducedMotion ? 0.55 : this.weeklyGoldBurstDuration;
+    this.boxFlashTtl = Math.max(this.boxFlashTtl, 1.3);
+    if (this.session.progress.reducedMotion) return;
+
+    const palette = ['#fef08a', '#fbbf24', '#f59e0b', '#fde047', '#ffffff'];
+    const origins = [
+      { x: 188, y: 483 },
+      { x: 304, y: 483 },
+      { x: 74, y: 420 },
+    ];
+    for (let i = 0; i < 28; i++) {
+      const origin = origins[i % origins.length];
+      const angle = (Math.PI * 2 * i) / 28 + (Math.random() - 0.5) * 0.25;
+      const speed = 55 + Math.random() * 145;
+      const ttl = 0.75 + Math.random() * 0.85;
+      this.weeklyParticles.push({
+        x: origin.x + (Math.random() - 0.5) * 20,
+        y: origin.y + (Math.random() - 0.5) * 10,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 48,
+        size: 3.5 + Math.random() * 4.5,
+        color: palette[i % palette.length],
+        ttl,
+        maxTtl: ttl,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 8,
+        kind: i % 3 === 0 ? 'star' : i % 3 === 1 ? 'coin' : 'spark',
+      });
+    }
+  }
+
+  inspectWeeklyDay(day: number): void {
+    const w = this.getWeeklyAttendanceState();
+    if (day === w.target && w.canClaim) {
+      this.claimWeeklyAttendance();
+      return;
+    }
+    this.play('select');
+    if (day <= w.weeklyStreak) {
+      this.showToast(this.t('weeklyDayDoneToast', { day, done: w.weeklyStreak, max: w.target }));
+    } else {
+      this.showToast(this.t('weeklyDayLockedToast', { day, done: w.weeklyStreak, max: w.target }));
+    }
+  }
+
+  startDailyPatrol(): void {
     const cleared = this.getDailyClearedCount();
     const canOpen = this.session.canOpenDailyBox;
     if (cleared < 3) {
@@ -570,8 +739,79 @@ export class GameCore {
     } else if (canOpen) {
       this.openDailyBox();
     } else {
-      this.showToast(this.t('boxClaimed'));
+      this.showToast(this.t('dailyCompletedToast'));
     }
+  }
+
+  claimWeeklyAttendance(): boolean {
+    const res = this.session.claimWeeklyReward();
+    if (!res) {
+      this.play('locked');
+      this.showToast(this.t('weeklyStartHint'));
+      return false;
+    }
+    this.play('complete');
+    this.triggerWeeklyGoldenUnlockFx(false);
+    this.catPose = 'celebrate';
+    this.catPoseTtl = 2.6;
+    if (res.unlockedOutfitId) {
+      this.showToast(this.t('weeklyClaimToastOutfit', {
+        item: this.outfitName(res.unlockedOutfitId),
+        power: res.power,
+        shards: res.shards,
+      }));
+    } else {
+      const toolKey = res.bonusTool === 'drill' ? 'toolDrill' : res.bonusTool === 'patch' ? 'toolPatch' : 'toolWrench';
+      this.showToast(this.t('weeklyClaimToastRepeat', {
+        power: res.power,
+        shards: res.shards,
+        tool: this.t(toolKey),
+      }));
+    }
+    return true;
+  }
+
+  getWeeklyAttendanceState(): {
+    dailyStreak: number;
+    weeklyStreak: number;
+    target: number;
+    midTarget: number;
+    midClaimed: boolean;
+    rewardClaimed: boolean;
+    canClaim: boolean;
+    progressRatio: number;
+    displayRatio: number;
+    isAnimating: boolean;
+    goldenBurstRatio: number;
+    outfitUnlocked: boolean;
+  } {
+    const p = this.session.progress;
+    const weeklyStreak = Math.max(0, Math.min(WEEKLY_ATTENDANCE_TARGET, p.weeklyStreak));
+    const progressRatio = Math.max(0, Math.min(1, weeklyStreak / WEEKLY_ATTENDANCE_TARGET));
+    const isAnimating = this.weeklyAnimDuration > 0 && this.weeklyAnimElapsed < this.weeklyAnimDuration;
+    let displayRatio = progressRatio;
+    if (isAnimating) {
+      const t = Math.max(0, Math.min(1, this.weeklyAnimElapsed / this.weeklyAnimDuration));
+      const eased = 1 - Math.pow(1 - t, 3);
+      displayRatio = this.weeklyAnimFromRatio + (this.weeklyAnimToRatio - this.weeklyAnimFromRatio) * eased;
+    }
+    const goldenBurstRatio = this.weeklyGoldBurstTtl > 0
+      ? Math.max(0, Math.min(1, this.weeklyGoldBurstTtl / this.weeklyGoldBurstDuration))
+      : 0;
+    return {
+      dailyStreak: p.dailyStreak,
+      weeklyStreak,
+      target: WEEKLY_ATTENDANCE_TARGET,
+      midTarget: WEEKLY_MID_MILESTONE_DAY,
+      midClaimed: p.weeklyMidClaimed,
+      rewardClaimed: p.weeklyRewardClaimed,
+      canClaim: this.session.canClaimWeeklyReward,
+      progressRatio,
+      displayRatio,
+      isAnimating,
+      goldenBurstRatio,
+      outfitUnlocked: p.unlockedItems.includes('outfit:engineer'),
+    };
   }
 
   currentTheme(): string {
@@ -674,12 +914,13 @@ export class GameCore {
     this.catBubbleTtl = 4.4;
   }
 
-  collectHouseOutput(): void {
-    const res = this.session.collectHouseOutput(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier);
+  collectHouseOutput(target: 'all' | 'coins' | 'shards' = 'all'): void {
+    const dayKey = this.adapter.getDayKey();
+    const res = this.session.collectHouseOutput(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier, dayKey, target);
     if (!res) {
       const rates = houseProductionRates(this.session.progress.house);
       this.play('select');
-      this.showToast(this.t('atticRate', { coins: rates.coinsPerMin, shards: rates.shardsPerMin }));
+      this.showToast(this.t('atticRate', { coins: rates.coinsPerHour, shards: rates.shardsPerHour }));
       return;
     }
     this.play('complete');
@@ -688,9 +929,12 @@ export class GameCore {
     this.catPoseTtl = 2.2;
     if (res.forgedTool) {
       const toolLabel = this.t(res.forgedTool === 'drill' ? 'toolDrill' : res.forgedTool === 'patch' ? 'toolPatch' : 'toolWrench');
-      this.showToast(this.t('atticForged', { tool: toolLabel }));
-    } else if (res.shards > 0) {
+      const shardNotice = res.shards > 0 ? `${this.t('atticCollectShards', { shards: res.shards })} · ` : '';
+      this.showToast(`${shardNotice}${this.t('atticForged', { tool: toolLabel })}`);
+    } else if (res.coins > 0 && res.shards > 0) {
       this.showToast(this.t('atticCollectBoth', { coins: res.coins, shards: res.shards }));
+    } else if (res.shards > 0) {
+      this.showToast(this.t('atticCollectShards', { shards: res.shards }));
     } else {
       this.showToast(this.t('atticCollect', { coins: res.coins }));
     }
@@ -699,7 +943,11 @@ export class GameCore {
   getAtticSummary(): {
     litCount: number;
     nextItem: ReturnType<typeof nextCoreAtticItem>;
-    rates: { coinsPerMin: number; shardsPerMin: number };
+    rates: ReturnType<typeof houseProductionRates>;
+    coinsCap: number;
+    shardsCap: number;
+    dailyCoins: number;
+    dailyShards: number;
     vaultCoins: number;
     vaultShards: number;
     toolFragments: number;
@@ -707,10 +955,16 @@ export class GameCore {
   } {
     const owned = this.session.progress.house;
     const litCount = CORE_ATTIC_IDS.filter((id) => owned.includes(id)).length;
+    const caps = houseDailyCaps(owned);
+    const sameDay = this.session.progress.houseCapDay === this.adapter.getDayKey();
     return {
       litCount,
       nextItem: nextCoreAtticItem(owned),
       rates: houseProductionRates(owned),
+      coinsCap: caps.coinsCap,
+      shardsCap: caps.shardsCap,
+      dailyCoins: sameDay ? Math.floor(this.session.progress.houseDailyCoins) : 0,
+      dailyShards: sameDay ? Math.floor(this.session.progress.houseDailyShards) : 0,
       vaultCoins: Math.floor(this.session.progress.houseVaultCoins),
       vaultShards: Math.floor(this.session.progress.houseVaultShards),
       toolFragments: this.session.progress.toolFragments,
@@ -775,7 +1029,10 @@ export class GameCore {
   petGameCat(): void {
     this.play('meow');
     const pose = CAT_POSE_ORDER[1 + Math.floor(Math.random() * 3)];
-    this.showCatSpeech(this.pickSceneLine(this.session.level.region), pose, 3.8);
+    const line = this.session.mode === 'daily'
+      ? this.weatherSpeechText(this.getWeatherState())
+      : this.pickSceneLine(this.session.level.region);
+    this.showCatSpeech(line, pose, 3.8);
   }
 
   currentHomePose(): CatPoseId {
@@ -814,6 +1071,36 @@ export class GameCore {
     if (this.shakeTtl > 0) this.shakeTtl = Math.max(0, this.shakeTtl - dt);
     if (this.boxFlashTtl > 0) this.boxFlashTtl = Math.max(0, this.boxFlashTtl - dt);
     if (this.houseCollectFlashTtl > 0) this.houseCollectFlashTtl = Math.max(0, this.houseCollectFlashTtl - dt);
+    if (this.smelterFlashTtl > 0) this.smelterFlashTtl = Math.max(0, this.smelterFlashTtl - dt);
+    if (this.weeklyGoldBurstTtl > 0) this.weeklyGoldBurstTtl = Math.max(0, this.weeklyGoldBurstTtl - dt);
+    if (this.weeklyAnimDuration > 0 && this.weeklyAnimElapsed < this.weeklyAnimDuration) {
+      this.weeklyAnimElapsed = Math.min(this.weeklyAnimDuration, this.weeklyAnimElapsed + dt);
+      if (this.weeklyAnimElapsed >= this.weeklyAnimDuration) {
+        this.weeklyAnimDuration = 0;
+        if (this.weeklyPendingGoldenOnComplete) {
+          this.weeklyPendingGoldenOnComplete = false;
+          this.triggerWeeklyGoldenUnlockFx();
+        }
+      }
+    }
+    if (this.weeklyParticles.length) {
+      const nextWeeklyParticles: WeeklyGoldParticle[] = [];
+      for (const wp of this.weeklyParticles) {
+        const ttl = wp.ttl - dt;
+        if (ttl <= 0) continue;
+        const drag = Math.pow(0.32, dt);
+        nextWeeklyParticles.push({
+          ...wp,
+          x: wp.x + wp.vx * dt,
+          y: wp.y + wp.vy * dt,
+          vx: wp.vx * drag,
+          vy: wp.vy * drag + 165 * dt,
+          rot: wp.rot + wp.vrot * dt,
+          ttl,
+        });
+      }
+      this.weeklyParticles = nextWeeklyParticles;
+    }
     if (this.atticInteractTtl > 0) {
       this.atticInteractTtl = Math.max(0, this.atticInteractTtl - dt);
       if (this.atticInteractTtl === 0) this.atticInteractId = null;
@@ -822,7 +1109,7 @@ export class GameCore {
     if (this.houseSyncAccum >= 4) {
       this.houseSyncAccum = 0;
       if (this.session.progress.house.length > 0) {
-        this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier);
+        this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier, this.adapter.getDayKey());
       }
     }
 
@@ -972,7 +1259,7 @@ export class GameCore {
   handleTouchMove(pt: TouchPoint): void {
     const hit = this.hitTest(pt);
     this.hoveredRegionId = hit?.id ?? null;
-    this.adapter.setCursor(hit ? 'pointer' : 'default');
+    this.adapter.setCursor(hit && hit.cursor !== 'default' ? 'pointer' : 'default');
 
     if (!this.touchDownPt || !this.touchLastPt) return;
     const totalDy = Math.abs(pt.y - this.touchDownPt.y);
@@ -1020,15 +1307,23 @@ export class GameCore {
         return;
       }
       if (this.session.overlay === 'result' || this.session.overlay === 'fail') {
-        if (this.session.running) this.session.endRun(true);
-        else this.session.openLevels();
+        if (this.session.running) {
+          this.dailyStageWeather = null;
+          this.session.endRun(true);
+        } else {
+          this.session.openLevels();
+        }
       } else if (this.session.overlay) {
         this.session.setOverlay(null);
       } else if (this.session.screen === 'levels') {
         this.session.goBack();
       } else if (this.session.screen === 'game') {
-        if (this.session.running) this.session.endRun(true);
-        else this.session.openHome();
+        if (this.session.running) {
+          this.dailyStageWeather = null;
+          this.session.endRun(true);
+        } else {
+          this.session.openHome();
+        }
       }
     }
   }
@@ -1038,6 +1333,8 @@ export class GameCore {
     this.play('select');
     this.armedTool = null;
     this.toolSequence = null;
+    this.dailyStageWeather = null;
+    this.dailyBoxClaimReward = null;
     if (this.session.running) this.session.endRun(true);
     else this.session.openHome();
   }
@@ -1046,6 +1343,7 @@ export class GameCore {
     this.play('select');
     this.armedTool = null;
     this.toolSequence = null;
+    this.dailyStageWeather = null;
     this.levelScrollY = Math.max(0, this.session.level.region * 195);
     this.session.openLevels();
   }
@@ -1057,7 +1355,7 @@ export class GameCore {
 
   openWorkshop(tab?: 'house' | 'gear' | 'poses' | 'bulbs' | 'tools'): void {
     this.play('select');
-    this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier);
+    this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier, this.adapter.getDayKey());
     if (tab) this.workshopTab = tab;
     this.workshopScrollY = 0;
     this.session.setOverlay('skins');
@@ -1081,12 +1379,14 @@ export class GameCore {
   playCampaign(): void {
     this.play('select');
     this.armedTool = null;
+    this.dailyStageWeather = null;
     this.session.load(this.session.progress.lastLevel);
   }
 
   loadLevel(index: number): void {
     this.play('select');
     this.armedTool = null;
+    this.dailyStageWeather = null;
     this.session.load(index);
   }
 
@@ -1094,14 +1394,27 @@ export class GameCore {
     this.play('select');
     this.armedTool = null;
     this.runFreeReviveUsed = false;
+    this.dailyBoxClaimReward = null;
     const today = this.adapter.getDayKey();
     if (kind === 'daily') {
       this.session.refreshDailyChallenge(today);
-      this.runSeed = hashStr(today);
-      const plan = this.stagePlan('daily', 0);
+      const cleared = this.getDailyClearedCount();
+      if (cleared >= 3) {
+        if (this.session.canOpenDailyBox) {
+          this.openDailyBox();
+        } else {
+          this.showToast(this.t('dailyCompletedToast'));
+        }
+        return;
+      }
+      const resumeStage = Math.min(2, cleared);
+      this.runSeed = hashStr(`${today}-${this.adapter.now()}`);
+      this.dailyStageWeather = this.pickDailyStageWeather(resumeStage, this.runSeed);
+      const plan = this.stagePlan('daily', resumeStage);
       this.runModifier = plan.modifier;
-      this.session.startRun('daily', plan.level, { steps: plan.steps, time: plan.time }, 3);
+      this.session.startRun('daily', plan.level, { steps: plan.steps, time: plan.time }, 3, resumeStage);
     } else {
+      this.dailyStageWeather = null;
       this.runSeed = hashStr(`${today}-${this.adapter.now()}`);
       const plan = this.stagePlan('endless', 0);
       this.runModifier = plan.modifier;
@@ -1118,12 +1431,17 @@ export class GameCore {
     if (!this.session.run) return;
     this.play('select');
     if (this.session.run.kind === 'daily' && this.session.run.stage + 1 >= this.session.run.total) {
+      this.dailyStageWeather = null;
       this.session.endRun(true);
       return;
     }
+    const nextStage = this.session.run.stage + 1;
+    if (this.session.run.kind === 'daily') {
+      this.dailyStageWeather = this.pickDailyStageWeather(nextStage, this.runSeed + nextStage * 97);
+    }
     const earnedStars = this.getAttemptStars();
     const bonusTime = this.session.run.kind === 'endless' ? (earnedStars >= 3 ? 15 : earnedStars === 2 ? 10 : 6) : 0;
-    const plan = this.stagePlan(this.session.run.kind, this.session.run.stage + 1);
+    const plan = this.stagePlan(this.session.run.kind, nextStage);
     this.runModifier = plan.modifier;
     const nextTime = plan.time !== null ? Math.min(99, plan.time + bonusTime) : null;
     this.session.nextRunStage(plan.level, { steps: plan.steps, time: nextTime });
@@ -1143,15 +1461,15 @@ export class GameCore {
 
     if (kind === 'daily') {
       const stage = Math.min(index, 2);
-      size = [5, 6, 7][stage];
-      bulbs = [2, 3, 4][stage];
-      obstacles = [1, 1, 2][stage];
-      locked = stage >= 1 ? 1 : 0;
-      bridges = stage >= 2 ? 1 : 0;
+      seed = this.runSeed + index * 1337 + Math.floor(Math.random() * 999);
+      size = 5 + (seed % 3);
+      bulbs = 2 + ((seed >> 2) % 3);
+      obstacles = 1 + ((seed >> 4) % 2);
+      locked = (seed % 2 === 0 || stage >= 1) ? 1 : 0;
+      bridges = stage >= 1 ? 1 : 0;
       links = stage >= 2 ? 1 : 0;
       rocks = stage >= 1 ? 1 : 0;
       pits = stage >= 2 ? 1 : 0;
-      seed = this.runSeed + index * 1013;
       const pool = ['none', 'tight', 'crowded'];
       modifier = pool[seed % pool.length] ?? 'none';
     } else {
@@ -1186,7 +1504,10 @@ export class GameCore {
     locked = Math.max(0, Math.min(4, locked + eff.lockedDelta));
 
     const name = kind === 'daily' ? `${this.t('daily')} ${index + 1}` : `${this.t('endless')} ${index + 1}`;
-    const region = Math.min(3, Math.max(0, size - 4));
+    const backdrop = this.getWeatherBackdrop();
+    const region = kind === 'daily'
+      ? (backdrop.matchedRegions[(seed + index) % backdrop.matchedRegions.length] ?? 0)
+      : Math.min(3, Math.max(0, size - 4));
     const level = generateLevel(seed, { size, bulbs, obstacles, rocks, pits, bridges, locked, links, name, region });
     const steps = modifier === 'tight'
       ? Math.max(level.reference + 3, Math.ceil(level.reference * 1.45))
@@ -1236,21 +1557,23 @@ export class GameCore {
 
     if (!this.session.rotate(index) && tile.kind !== 'empty') {
       this.play('locked');
+      const canUseToolsHere = (this.session.mode === 'campaign' || this.session.mode === 'endless')
+        && this.session.toolsRemainingThisLevel > 0;
       if (tile.locked || (tile.linkGroup ?? 0) > 0) {
         this.showCatSpeech(this.t('ruleCampus'), 'salute', 2.8);
-        if (this.session.running) {
+        if (canUseToolsHere) {
           this.pulseToolHint = 'wrench';
           this.pulseToolHintTtl = 1.8;
         }
       } else if (tile.kind === 'rock') {
         this.showCatSpeech(this.t('toolDrillTip'), 'salute', 2.8);
-        if (this.session.running) {
+        if (canUseToolsHere) {
           this.pulseToolHint = 'drill';
           this.pulseToolHintTtl = 1.8;
         }
       } else if (tile.kind === 'pit') {
         this.showCatSpeech(this.t('toolPatchTip'), 'salute', 2.8);
-        if (this.session.running) {
+        if (canUseToolsHere) {
           this.pulseToolHint = 'patch';
           this.pulseToolHintTtl = 1.8;
         }
@@ -1260,9 +1583,15 @@ export class GameCore {
 
   toggleTool(tool: ToolKind): void {
     this.play('select');
-    if (!this.session.running) {
+    if (this.session.mode !== 'campaign' && this.session.mode !== 'endless') {
       this.armedTool = null;
       this.showToast(this.t('toolOnlyEndless'));
+      return;
+    }
+    if (this.session.toolsRemainingThisLevel <= 0) {
+      this.armedTool = null;
+      this.play('locked');
+      this.showToast(this.t('toolStageLimitReached', { max: this.session.maxToolsPerLevel }));
       return;
     }
     const label = this.t(tool === 'drill' ? 'toolDrill' : tool === 'patch' ? 'toolPatch' : 'toolWrench');
@@ -1291,6 +1620,10 @@ export class GameCore {
 
   requestHint(): void {
     if (!this.session.active || this.session.hintBusy) return;
+    if (this.session.mode !== 'campaign' && this.session.mode !== 'endless') {
+      this.showToast(this.t('toolOnlyEndless'));
+      return;
+    }
     this.armedTool = null;
     this.session.hintBusy = true;
     const rev = this.session.revision;
@@ -1314,7 +1647,7 @@ export class GameCore {
   }
 
   reviveRun(): void {
-    const cost = this.runFreeReviveUsed ? 15 : 0;
+    const cost = this.runFreeReviveUsed ? ECONOMY_WEIGHTS.coins.revivePowerCost : 0;
     if (cost > 0 && this.session.progress.coins < cost) return;
     if (cost > 0) this.session.addCoins(-cost);
     this.runFreeReviveUsed = true;
@@ -1322,12 +1655,20 @@ export class GameCore {
     this.session.extendRun({ steps: 8, time: this.session.run?.time ? 25 : undefined });
   }
 
+  reviveSteps(): void {
+    this.play('revive');
+    this.runFreeReviveUsed = true;
+    this.session.extendRun({ steps: 5 });
+    this.showToast(this.t('reviveFree'));
+  }
+
   claimDoubleCoins(): void {
     if (this.doubleClaimed || this.runCoinsEarned <= 0) return;
     this.play('select');
     this.doubleClaimed = true;
-    this.session.addCoins(this.runCoinsEarned);
-    this.runCoinsEarned *= 2;
+    const bonus = Math.round(this.runCoinsEarned * (ECONOMY_WEIGHTS.power.doubleClaimMultiplier - 1));
+    this.session.addCoins(bonus);
+    this.runCoinsEarned += bonus;
   }
 
   getAttemptStars(): number {
@@ -1337,6 +1678,9 @@ export class GameCore {
   getLevelSubtitle(): string {
     const level = this.session.level;
     if (this.session.running && this.session.run) {
+      if (this.session.run.kind === 'daily') {
+        return '';
+      }
       const modKey: TextKey | null = this.runModifier === 'tight'
         ? 'modTight'
         : this.runModifier === 'timed'
@@ -1365,13 +1709,14 @@ export class GameCore {
       : 0;
   }
 
-  getMetaSummary(): { stars: number; maxStars: number; cleared: number; total: number; coins: number; tools: Progress['tools']; regions: typeof REGIONS; skins: typeof SKINS; accessories: typeof CAT_ACCESSORIES; outfits: typeof CAT_OUTFITS; poses: typeof CAT_POSES; toolsCatalog: typeof TOOLS } {
+  getMetaSummary(): { stars: number; maxStars: number; cleared: number; total: number; coins: number; gearShards: number; tools: Progress['tools']; regions: typeof REGIONS; skins: typeof SKINS; accessories: typeof CAT_ACCESSORIES; outfits: typeof CAT_OUTFITS; poses: typeof CAT_POSES; toolsCatalog: typeof TOOLS } {
     return {
       stars: totalStars(this.session.progress),
       maxStars: LEVELS.length * 3,
       cleared: this.session.progress.stars.filter((s) => s > 0).length,
       total: LEVELS.length,
       coins: this.session.progress.coins,
+      gearShards: this.session.progress.gearShards,
       tools: this.session.progress.tools,
       regions: REGIONS,
       skins: SKINS,
@@ -1382,6 +1727,73 @@ export class GameCore {
     };
   }
 
+  getSmelterState(): {
+    shards: number;
+    lockedRecipes: SmelterRecipe[];
+    activeRecipe: SmelterRecipe | null;
+    recipeIndex: number;
+    totalLocked: number;
+    required: number;
+    progressRatio: number;
+    canForge: boolean;
+    isSupplyMode: boolean;
+  } {
+    const shards = this.session.progress.gearShards;
+    const lockedRecipes = this.session.getLockedSmelterRecipes();
+    const totalLocked = lockedRecipes.length;
+    const recipeIndex = totalLocked > 0 ? ((this.smelterIndex % totalLocked) + totalLocked) % totalLocked : 0;
+    const activeRecipe = totalLocked > 0 ? lockedRecipes[recipeIndex] : null;
+    const required = activeRecipe ? activeRecipe.shardCost : SMELTER_FALLBACK_SHARD_COST;
+    const progressRatio = Math.max(0, Math.min(1, shards / required));
+    return {
+      shards,
+      lockedRecipes,
+      activeRecipe,
+      recipeIndex,
+      totalLocked,
+      required,
+      progressRatio,
+      canForge: shards >= required,
+      isSupplyMode: activeRecipe === null,
+    };
+  }
+
+  getRecipeShardCost(key: string): number | null {
+    return SMELTER_RECIPES.find((r) => r.key === key)?.shardCost ?? null;
+  }
+
+  cycleSmelterRecipe(delta: number): void {
+    const state = this.getSmelterState();
+    if (state.totalLocked <= 1) return;
+    this.play('select');
+    this.smelterIndex = ((this.smelterIndex + delta) % state.totalLocked + state.totalLocked) % state.totalLocked;
+  }
+
+  forgeSmelter(): boolean {
+    const state = this.getSmelterState();
+    if (!state.canForge) {
+      this.play('locked');
+      this.showToast(this.t('smelterNeedMore', { need: Math.max(1, state.required - state.shards) }));
+      return false;
+    }
+    const res = this.session.forgeFromSmelter(state.activeRecipe?.key ?? 'supply');
+    if (!res) return false;
+    this.play('complete');
+    this.smelterFlashTtl = 1.4;
+    this.boxFlashTtl = 1.0;
+    this.catPose = 'celebrate';
+    this.catPoseTtl = 2.6;
+    this.smelterIndex = 0;
+    if (res.kind === 'supply') {
+      const toolKey = res.bonusTool === 'drill' ? 'toolDrill' : res.bonusTool === 'patch' ? 'toolPatch' : 'toolWrench';
+      this.showToast(this.t('smelterForgedSupply', { coins: res.bonusCoins, tool: this.t(toolKey) }));
+    } else {
+      const itemName = res.kind === 'outfit' ? this.outfitName(res.itemId) : this.accessoryName(res.itemId);
+      this.showToast(this.t('smelterForgedGear', { item: itemName }));
+    }
+    return true;
+  }
+
   evaluateSolvedSnapshot(): boolean {
     return evaluate(this.session.level, this.session.rotations).solved;
   }
@@ -1390,11 +1802,16 @@ export class GameCore {
     return isItemUnlocked(this.session.progress, `acc:${id}`, cost);
   }
 
-  hasUnlockedOutfit(id: string, cost: number): boolean {
-    return isItemUnlocked(this.session.progress, `outfit:${id}`, cost);
+  hasUnlockedOutfit(id: string, cost: number, exclusive?: string): boolean {
+    return isItemUnlocked(this.session.progress, `outfit:${id}`, cost, exclusive);
   }
 
   hasUnlockedPose(id: string, cost: number): boolean {
     return isItemUnlocked(this.session.progress, `pose:${id}`, cost);
+  }
+
+  hasUnlockedSkin(id: string): boolean {
+    const skin = SKINS.find((entry) => entry.id === id);
+    return skin ? isSkinUnlocked(this.session.progress, skin) : false;
   }
 }

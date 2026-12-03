@@ -3,14 +3,21 @@ import type { Language } from './i18n';
 import { LEVELS } from './campaign';
 import { canRotateTile, evaluate, linkedCells, score, tileMask } from './rules';
 import type { Circuit, Level, ToolKind } from './rules';
-import { CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, isItemUnlocked, refreshDaily, refreshDailyChallenge, SKINS, TOOLS, totalStars } from './save';
-import type { CatPoseId, HistoryEntry, Progress } from './save';
+import {
+  calendarDayDiff, CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, isItemUnlocked, isSkinUnlocked, refreshDaily,
+  refreshDailyChallenge, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, totalStars,
+} from './save';
+import type { CatPoseId, HistoryEntry, Progress, SmelterRecipe } from './save';
 import type { Hint } from './hint';
-import { HOUSE_ITEMS, housePowerBonus, houseProductionRates } from './house';
+import { HOUSE_ITEMS, houseDailyCaps, housePowerBonus, houseProductionRates } from './house';
+import {
+  calculateDailyBoxPower, calculateDailyCompletionBonus, ECONOMY_WEIGHTS, MAX_TOOLS_PER_LEVEL,
+  WEEKLY_ATTENDANCE_TARGET, WEEKLY_MID_MILESTONE_DAY,
+} from './economy';
 import { isWeatherPreset } from './weather';
 import type { WeatherPreset } from './weather';
 
-export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | null;
+export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | 'daily' | null;
 export type RunKind = 'daily' | 'endless';
 
 export interface RunLimits {
@@ -40,6 +47,8 @@ export class GameSession {
   rotations: number[] = [];
   moves = 0;
   usedHint = false;
+  toolsUsedThisLevel = 0;
+  readonly maxToolsPerLevel = MAX_TOOLS_PER_LEVEL;
   history: HistoryEntry[] = [];
   phase: 'playing' | 'won' | 'lost' = 'playing';
   screen: 'home' | 'game' | 'levels' = 'game';
@@ -62,6 +71,7 @@ export class GameSession {
       if (!evaluate(this.level, this.rotations).solved) {
         this.moves = resume.moves;
         this.usedHint = resume.usedHint;
+        this.toolsUsedThisLevel = Math.min(this.maxToolsPerLevel, Math.max(0, resume.toolsUsed ?? 0));
         this.history = resume.history.filter((entry) => canRotateTile(this.level.tiles[entry.cell]));
       } else this.rotations = this.level.tiles.map((tile) => tile.initial);
       this.circuit = evaluate(this.level, this.rotations);
@@ -91,6 +101,8 @@ export class GameSession {
   get limitReached(): boolean { return this.run?.steps !== null && this.run?.steps !== undefined && this.moves >= this.run.steps; }
   get active(): boolean { return this.screen === 'game' && this.overlay === null && this.phase === 'playing'; }
 
+  get toolsRemainingThisLevel(): number { return Math.max(0, this.maxToolsPerLevel - this.toolsUsedThisLevel); }
+
   subscribe(listener: (change: Change) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -105,7 +117,7 @@ export class GameSession {
     if (this.run) { this.progress.resume = null; this.persist(this.progress); return; }
     this.progress.resume = this.phase === 'playing' ? {
       level: this.levelIndex, rotations: [...this.rotations], moves: this.moves,
-      usedHint: this.usedHint, history: this.history.slice(-1000),
+      usedHint: this.usedHint, toolsUsed: this.toolsUsedThisLevel, history: this.history.slice(-1000),
     } : null;
     this.persist(this.progress);
   }
@@ -121,6 +133,7 @@ export class GameSession {
     this.rotations = this.level.tiles.map((tile) => tile.initial);
     this.moves = 0;
     this.usedHint = false;
+    this.toolsUsedThisLevel = 0;
     this.history = [];
     this.phase = 'playing';
     this.screen = 'game';
@@ -139,9 +152,9 @@ export class GameSession {
     return true;
   }
 
-  startRun(kind: RunKind, level: Level, limits: Partial<RunLimits> = {}, total = 0): void {
+  startRun(kind: RunKind, level: Level, limits: Partial<RunLimits> = {}, total = 0, startStage = 0): void {
     this.run = {
-      kind, stage: 0, streak: 0, best: 0, total,
+      kind, stage: Math.max(0, startStage), streak: 0, best: 0, total,
       steps: limits.steps ?? null, time: limits.time ?? null,
     };
     this.staged = level;
@@ -183,6 +196,7 @@ export class GameSession {
     this.rotations = level.tiles.map((tile) => tile.initial);
     this.moves = 0;
     this.usedHint = false;
+    this.toolsUsedThisLevel = 0;
     this.history = [];
     this.phase = 'playing';
     this.screen = 'game';
@@ -394,8 +408,13 @@ export class GameSession {
     return true;
   }
 
-  syncHouseProduction(nowMs: number, efficiencyMultiplier = 1): boolean {
+  syncHouseProduction(nowMs: number, efficiencyMultiplier = 1, dayKey?: string): boolean {
     const safeNow = Math.max(0, Math.round(nowMs));
+    if (dayKey && this.progress.houseCapDay !== dayKey) {
+      this.progress.houseCapDay = dayKey;
+      this.progress.houseDailyCoins = 0;
+      this.progress.houseDailyShards = 0;
+    }
     if (this.progress.house.length === 0) {
       this.progress.houseLastCollectAt = safeNow;
       return false;
@@ -407,30 +426,50 @@ export class GameSession {
     }
     const elapsedMs = safeNow - this.progress.houseLastCollectAt;
     if (elapsedMs < 2000) return false;
-    const elapsedMins = Math.min(480, elapsedMs / 60_000);
+    const elapsedHours = Math.min(ECONOMY_WEIGHTS.coins.atticMaxOfflineHours, elapsedMs / 3_600_000);
     const mult = Math.max(0.5, Math.min(3, efficiencyMultiplier));
     const rates = houseProductionRates(this.progress.house);
-    const nextCoins = Math.min(999, Math.round((this.progress.houseVaultCoins + rates.coinsPerMin * mult * elapsedMins) * 100) / 100);
-    const nextShards = Math.min(99, Math.round((this.progress.houseVaultShards + rates.shardsPerMin * mult * elapsedMins) * 100) / 100);
+    const caps = houseDailyCaps(this.progress.house);
+
+    const remainingCoinsCap = Math.max(0, caps.coinsCap - this.progress.houseDailyCoins);
+    const remainingShardsCap = Math.max(0, caps.shardsCap - this.progress.houseDailyShards);
+    const gainedCoins = Math.min(remainingCoinsCap, rates.coinsPerHour * mult * elapsedHours);
+    const gainedShards = Math.min(remainingShardsCap, rates.shardsPerHour * mult * elapsedHours);
+
+    const nextCoins = Math.min(caps.coinsCap, Math.round((this.progress.houseVaultCoins + gainedCoins) * 1000) / 1000);
+    const nextShards = Math.min(caps.shardsCap, Math.round((this.progress.houseVaultShards + gainedShards) * 1000) / 1000);
     const changed = Math.floor(nextCoins) !== Math.floor(this.progress.houseVaultCoins)
       || Math.floor(nextShards) !== Math.floor(this.progress.houseVaultShards);
+
     this.progress.houseVaultCoins = nextCoins;
     this.progress.houseVaultShards = nextShards;
+    this.progress.houseDailyCoins = Math.min(caps.coinsCap, Math.round((this.progress.houseDailyCoins + gainedCoins) * 1000) / 1000);
+    this.progress.houseDailyShards = Math.min(caps.shardsCap, Math.round((this.progress.houseDailyShards + gainedShards) * 1000) / 1000);
     this.progress.houseLastCollectAt = safeNow;
     this.store();
     if (changed) this.emit({ type: 'house' });
     return changed;
   }
 
-  collectHouseOutput(nowMs: number, efficiencyMultiplier = 1): { coins: number; shards: number; forgedTool: ToolKind | null } | null {
-    this.syncHouseProduction(nowMs, efficiencyMultiplier);
-    const coins = Math.floor(this.progress.houseVaultCoins);
-    const shards = Math.floor(this.progress.houseVaultShards);
+  collectHouseOutput(
+    nowMs: number,
+    efficiencyMultiplier = 1,
+    dayKey?: string,
+    target: 'all' | 'coins' | 'shards' = 'all',
+  ): { coins: number; shards: number; forgedTool: ToolKind | null } | null {
+    this.syncHouseProduction(nowMs, efficiencyMultiplier, dayKey);
+    const coins = target === 'shards' ? 0 : Math.floor(this.progress.houseVaultCoins);
+    const shards = target === 'coins' ? 0 : Math.floor(this.progress.houseVaultShards);
     if (coins <= 0 && shards <= 0) return null;
-    this.progress.houseVaultCoins = Math.round((this.progress.houseVaultCoins - coins) * 100) / 100;
-    this.progress.houseVaultShards = Math.round((this.progress.houseVaultShards - shards) * 100) / 100;
-    this.progress.coins = Math.min(10_000_000, this.progress.coins + coins);
-    this.progress.toolFragments = Math.min(99, this.progress.toolFragments + shards);
+    if (coins > 0) {
+      this.progress.houseVaultCoins = Math.round((this.progress.houseVaultCoins - coins) * 1000) / 1000;
+      this.progress.coins = Math.min(10_000_000, this.progress.coins + coins);
+    }
+    if (shards > 0) {
+      this.progress.houseVaultShards = Math.round((this.progress.houseVaultShards - shards) * 1000) / 1000;
+      this.progress.toolFragments = Math.min(99, this.progress.toolFragments + shards);
+      this.progress.gearShards = Math.min(999, this.progress.gearShards + shards);
+    }
     let forgedTool: ToolKind | null = null;
     const pool: ToolKind[] = ['drill', 'patch', 'wrench'];
     while (this.progress.toolFragments >= 3) {
@@ -460,9 +499,10 @@ export class GameSession {
 
   openDailyBox(): { power: number; fragments: number } | null {
     if (!this.canOpenDailyBox) return null;
-    const power = 30 + Math.floor(Math.random() * 21);
+    const power = calculateDailyBoxPower();
     this.progress.dailyBoxOpened = 1;
     this.progress.coins += power;
+    this.progress.gearShards = Math.min(999, this.progress.gearShards + ECONOMY_WEIGHTS.coins.dailyBoxGearShards);
     this.progress.hintFragments = Math.min(9, this.progress.hintFragments + 1);
     if (this.progress.hintFragments >= 3) {
       this.progress.hintFragments -= 3;
@@ -470,7 +510,7 @@ export class GameSession {
     }
     this.store();
     this.emit({ type: 'box' });
-    return { power, fragments: this.progress.hintFragments };
+    return { power, fragments: this.progress.gearShards };
   }
 
   refreshDailyChallenge(day: string): boolean {
@@ -479,16 +519,89 @@ export class GameSession {
     return changed;
   }
 
-  markDailyClear(stage: number): number {
+  markDailyClear(stage: number, dayKey?: string): number {
     const cleared = Math.max(this.progress.dailyCleared, Math.min(3, stage + 1));
     this.progress.dailyCleared = cleared;
     let bonus = 0;
     if (cleared >= 3 && !this.progress.dailyRewarded) {
       this.progress.dailyRewarded = true;
-      bonus = 20 + this.housePowerBonus;
+      bonus = calculateDailyCompletionBonus(this.housePowerBonus);
+      this.progress.coins += bonus;
+      this.progress.gearShards = Math.min(999, this.progress.gearShards + ECONOMY_WEIGHTS.coins.dailyCompletionGearShards);
+      this.progress.hintFragments = Math.min(9, this.progress.hintFragments + 1);
+      if (this.progress.hintFragments >= 3) {
+        this.progress.hintFragments -= 3;
+        this.progress.hintCredits += 1;
+      }
+
+      const activeDay = dayKey ?? this.progress.dailyDay;
+      if (activeDay && this.progress.dailyLastCompletedDay !== activeDay) {
+        const gap = this.progress.dailyLastCompletedDay
+          ? calendarDayDiff(this.progress.dailyLastCompletedDay, activeDay)
+          : null;
+        if (gap === 1) {
+          this.progress.dailyStreak = Math.min(3650, this.progress.dailyStreak + 1);
+          if (this.progress.weeklyRewardClaimed) {
+            this.progress.weeklyStreak = 1;
+            this.progress.weeklyRewardClaimed = false;
+            this.progress.weeklyMidClaimed = false;
+          } else {
+            this.progress.weeklyStreak = Math.min(WEEKLY_ATTENDANCE_TARGET, this.progress.weeklyStreak + 1);
+          }
+        } else {
+          this.progress.dailyStreak = 1;
+          this.progress.weeklyStreak = 1;
+          this.progress.weeklyRewardClaimed = false;
+          this.progress.weeklyMidClaimed = false;
+        }
+        this.progress.dailyLastCompletedDay = activeDay;
+        if (this.progress.weeklyStreak >= WEEKLY_MID_MILESTONE_DAY && !this.progress.weeklyMidClaimed) {
+          this.progress.weeklyMidClaimed = true;
+          this.progress.coins = Math.min(10_000_000, this.progress.coins + ECONOMY_WEIGHTS.coins.weeklyMidMilestonePower);
+          this.progress.gearShards = Math.min(999, this.progress.gearShards + ECONOMY_WEIGHTS.coins.weeklyMidMilestoneShards);
+        }
+      }
     }
     this.store();
     return bonus;
+  }
+
+  get canClaimWeeklyReward(): boolean {
+    return this.progress.weeklyStreak >= WEEKLY_ATTENDANCE_TARGET && !this.progress.weeklyRewardClaimed;
+  }
+
+  claimWeeklyReward(): {
+    power: number;
+    shards: number;
+    unlockedOutfitId: string | null;
+    bonusTool: ToolKind | null;
+  } | null {
+    if (!this.canClaimWeeklyReward) return null;
+    this.progress.weeklyRewardClaimed = true;
+    const outfitKey = 'outfit:engineer';
+    const firstUnlock = !this.progress.unlockedItems.includes(outfitKey);
+    const power = firstUnlock ? ECONOMY_WEIGHTS.coins.weeklyGrandPower : ECONOMY_WEIGHTS.coins.weeklyRepeatBonusPower;
+    const shards = firstUnlock ? ECONOMY_WEIGHTS.coins.weeklyGrandShards : ECONOMY_WEIGHTS.coins.weeklyRepeatBonusShards;
+    this.progress.coins = Math.min(10_000_000, this.progress.coins + power);
+    this.progress.gearShards = Math.min(999, this.progress.gearShards + shards);
+
+    let unlockedOutfitId: string | null = null;
+    let bonusTool: ToolKind | null = null;
+    if (firstUnlock) {
+      this.progress.unlockedItems.push(outfitKey);
+      this.progress.catOutfit = 'engineer';
+      unlockedOutfitId = 'engineer';
+    } else {
+      const pool: ToolKind[] = ['drill', 'patch', 'wrench'];
+      const picked = pool.reduce((best, cur) =>
+        this.progress.tools[cur] < this.progress.tools[best] ? cur : best, pool[0]);
+      this.progress.tools[picked] = Math.min(999, this.progress.tools[picked] + 1);
+      bonusTool = picked;
+    }
+    this.store();
+    this.emit({ type: 'box' });
+    this.emit({ type: 'settings' });
+    return { power, shards, unlockedOutfitId, bonusTool };
   }
 
   recordEndless(streak: number): void {
@@ -548,8 +661,22 @@ export class GameSession {
 
   setSkin(id: string): boolean {
     const skin = SKINS.find((skin) => skin.id === id);
-    if (!skin || totalStars(this.progress) < skin.cost) return false;
+    if (!skin || !isSkinUnlocked(this.progress, skin)) return false;
     this.progress.skin = id;
+    this.store();
+    this.emit({ type: 'settings' });
+    return true;
+  }
+
+  buyOrEquipSkin(id: string): boolean {
+    const skin = SKINS.find((entry) => entry.id === id);
+    if (!skin) return false;
+    if (!isSkinUnlocked(this.progress, skin)) {
+      if (this.progress.coins < skin.costCoins) return false;
+      this.progress.coins -= skin.costCoins;
+      this.progress.unlockedItems.push(`skin:${skin.id}`);
+    }
+    this.progress.skin = skin.id;
     this.store();
     this.emit({ type: 'settings' });
     return true;
@@ -581,8 +708,8 @@ export class GameSession {
     const item = CAT_OUTFITS.find((o) => o.id === id);
     if (!item) return false;
     const key = `outfit:${item.id}`;
-    if (!isItemUnlocked(this.progress, key, item.costCoins)) {
-      if (this.progress.coins < item.costCoins) return false;
+    if (!isItemUnlocked(this.progress, key, item.costCoins, item.exclusive)) {
+      if (item.exclusive || this.progress.coins < item.costCoins) return false;
       this.progress.coins -= item.costCoins;
       this.progress.unlockedItems.push(key);
     }
@@ -590,6 +717,75 @@ export class GameSession {
     this.store();
     this.emit({ type: 'settings' });
     return true;
+  }
+
+  addGearShards(count: number): void {
+    const amount = Math.max(0, Math.round(count));
+    if (!amount) return;
+    this.progress.gearShards = Math.min(999, this.progress.gearShards + amount);
+    this.store();
+    this.emit({ type: 'settings' });
+  }
+
+  getLockedSmelterRecipes(): SmelterRecipe[] {
+    return SMELTER_RECIPES.filter((r) => !this.progress.unlockedItems.includes(r.key));
+  }
+
+  forgeFromSmelter(recipeKey?: string): {
+    kind: 'accessory' | 'outfit' | 'supply';
+    itemId: string;
+    key: string;
+    shardCost: number;
+    bonusCoins: number;
+    bonusTool: ToolKind | null;
+  } | null {
+    const locked = this.getLockedSmelterRecipes();
+    if (locked.length > 0 && recipeKey !== 'supply') {
+      const target = recipeKey
+        ? locked.find((r) => r.key === recipeKey)
+        : locked[0];
+      if (!target || this.progress.gearShards < target.shardCost) return null;
+      this.progress.gearShards -= target.shardCost;
+      this.progress.unlockedItems.push(target.key);
+      if (target.kind === 'outfit') {
+        this.progress.catOutfit = target.itemId;
+      } else {
+        this.progress.catAccessory = target.itemId;
+      }
+      this.store();
+      this.emit({ type: 'settings' });
+      return {
+        kind: target.kind,
+        itemId: target.itemId,
+        key: target.key,
+        shardCost: target.shardCost,
+        bonusCoins: 0,
+        bonusTool: null,
+      };
+    }
+
+    if (locked.length === 0) {
+      if (this.progress.gearShards < SMELTER_FALLBACK_SHARD_COST) return null;
+      this.progress.gearShards -= SMELTER_FALLBACK_SHARD_COST;
+      const bonusCoins = ECONOMY_WEIGHTS.coins.smelterFallbackCoins;
+      this.progress.coins = Math.min(10_000_000, this.progress.coins + bonusCoins);
+      const pool: ToolKind[] = ['drill', 'patch', 'wrench'];
+      const picked = pool.reduce((best, cur) =>
+        this.progress.tools[cur] < this.progress.tools[best] ? cur : best, pool[0]);
+      this.progress.tools[picked] = Math.min(999, this.progress.tools[picked] + 1);
+      this.store();
+      this.emit({ type: 'settings' });
+      return {
+        kind: 'supply',
+        itemId: 'supply',
+        key: 'supply',
+        shardCost: SMELTER_FALLBACK_SHARD_COST,
+        bonusCoins,
+        bonusTool: picked,
+      };
+    }
+
+    return null;
   }
 
   buyOrEquipPose(target: 'victory' | 'fail', id: CatPoseId): boolean {
@@ -609,7 +805,7 @@ export class GameSession {
   }
 
   canUseTool(tool: ToolKind, cell: number): boolean {
-    if (!this.active) return false;
+    if (!this.active || this.toolsUsedThisLevel >= this.maxToolsPerLevel) return false;
     const tile = this.level.tiles[cell];
     if (!tile || this.progress.tools[tool] <= 0) return false;
     if (tool === 'drill') return tile.kind === 'rock' || tile.kind === 'obstacle';
@@ -622,6 +818,7 @@ export class GameSession {
     if (!this.canUseTool(tool, cell)) return false;
     const tile = this.level.tiles[cell];
     this.progress.tools[tool] -= 1;
+    this.toolsUsedThisLevel += 1;
     if (tool === 'drill' || tool === 'patch') {
       this.level.tiles[cell] = { kind: 'cross', initial: 0, solution: 0, required: false };
       this.rotations[cell] = 0;

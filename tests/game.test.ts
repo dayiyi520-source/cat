@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { LEVELS } from '../packages/core/src/campaign';
 import { BASE_MASK, canRotateTile, evaluate, isRotatable, referenceRotations, rotateMask, score, turnsToMask } from '../packages/core/src/rules';
 import { GameSession } from '../packages/core/src/session';
+import { ECONOMY_COSTS } from '../packages/core/src/economy';
 import { CAT_ACCESSORIES, CAT_POSES, defaultProgress, parseProgress, loadProgress, saveProgress, SKINS } from '../packages/core/src/save';
 import type { ProgressStore } from '../packages/core/src/save';
 import { findHint, solveCircuit } from '../packages/core/src/solver';
@@ -342,7 +343,70 @@ test('goBack returns to origin screen (home vs game) and tactical tools modify w
 
   // Buying tools requires coins
   assert.equal(session.buyTool('drill'), false);
-  session.addCoins(20);
+  session.addCoins(ECONOMY_COSTS.tools.drill);
   assert.equal(session.buyTool('drill'), true);
-  assert.equal(session.progress.coins, 5);
+  assert.equal(session.progress.coins, 0);
+});
+
+test('tactical tools cap at 2 uses per level attempt, persist across resume, and reset on restart or load', () => {
+  const session = new GameSession(unlocked());
+  session.addTool('wrench', 5);
+  session.addTool('drill', 5);
+  session.addTool('patch', 5);
+
+  const findTargets = (lvl: typeof LEVELS[number]) =>
+    lvl.tiles
+      .map((t, i) => (t.locked || (t.linkGroup ?? 0) > 0 ? { tool: 'wrench' as const, i } : t.kind === 'rock' ? { tool: 'drill' as const, i } : t.kind === 'pit' ? { tool: 'patch' as const, i } : null))
+      .filter((x): x is { tool: 'wrench' | 'drill' | 'patch'; i: number } => x !== null);
+
+  const twoTargetIdx = LEVELS.findIndex((lvl) => findTargets(lvl).length >= 2);
+  assert(twoTargetIdx >= 0, 'campaign has a level with at least 2 tool targets');
+  session.load(twoTargetIdx);
+  const targets = findTargets(session.level);
+  assert.equal(session.maxToolsPerLevel, 2);
+  assert.equal(session.toolsRemainingThisLevel, 2);
+
+  assert.equal(session.useTool(targets[0].tool, targets[0].i), true);
+  assert.equal(session.toolsUsedThisLevel, 1);
+  assert.equal(session.toolsRemainingThisLevel, 1);
+
+  // Resume serialization preserves toolsUsed
+  const saved = parseProgress(JSON.stringify(session.progress));
+  assert.equal(saved.resume?.toolsUsed, 1);
+  const resumed = new GameSession(saved);
+  assert.equal(resumed.toolsUsedThisLevel, 1);
+  assert.equal(resumed.toolsRemainingThisLevel, 1);
+
+  assert.equal(session.useTool(targets[1].tool, targets[1].i), true);
+  assert.equal(session.toolsUsedThisLevel, 2);
+  assert.equal(session.toolsRemainingThisLevel, 0);
+
+  // Restart resets tool counter
+  session.restart();
+  assert.equal(session.toolsUsedThisLevel, 0);
+  assert.equal(session.toolsRemainingThisLevel, 2);
+
+  // 3rd tool usage on a 3-target board is strictly blocked by cap = 2
+  session.startRun('endless', {
+    id: 999,
+    name: 'Cap Check',
+    region: 2,
+    size: 4,
+    source: 0,
+    goals: [15],
+    reference: 3,
+    tiles: [
+      { kind: 'power', initial: 0, solution: 0, required: true },
+      { kind: 'rock', initial: 0, solution: 0, required: false },
+      { kind: 'pit', initial: 0, solution: 0, required: false },
+      { kind: 'rock', initial: 0, solution: 0, required: false },
+      ...Array.from({ length: 11 }, () => ({ kind: 'empty' as const, initial: 0, solution: 0, required: false })),
+      { kind: 'bulb', initial: 0, solution: 0, required: true },
+    ],
+  }, { steps: 10, time: 30 }, 0);
+  assert.equal(session.useTool('drill', 1), true);
+  assert.equal(session.useTool('patch', 2), true);
+  assert.equal(session.toolsRemainingThisLevel, 0);
+  assert.equal(session.canUseTool('drill', 3), false);
+  assert.equal(session.useTool('drill', 3), false);
 });
