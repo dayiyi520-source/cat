@@ -16,6 +16,12 @@ export const ANALYTICS_EVENTS = [
   'coin_spend',
   'daily_clear',
   'endless_end',
+  'share',
+  'upgrade_pick',
+  'quest_claim',
+  'achievement_claim',
+  'event_start',
+  'event_clear',
   'revive',
   'settings_change',
 ] as const;

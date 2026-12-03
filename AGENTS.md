@@ -52,12 +52,14 @@ when available and report skips otherwise.
 | Ports, connectivity and star scoring | `packages/core/src/rules.ts` |
 | Rotations, undo, hints and screen state | `packages/core/src/session.ts` |
 | Progress schema and save validation | `packages/core/src/save.ts` |
+| First-week quests, achievements and collection | `packages/core/src/goals.ts` |
+| Seasonal event rotation | `packages/core/src/events.ts` |
 | SAT-based hint search (used by tests) | `packages/core/src/solver.ts` |
 | Canvas renderer (all screens, juice, themes) | `apps/web/src/CanvasRenderer.ts` |
 | Screen state, input routing, meta loop | `apps/web/src/GameCore.ts` |
 | Platform adapters (web / WeChat) | `apps/web/src/PlatformAdapter.ts`, `apps/web/src/platform/WeChatAdapter.ts` |
 | Asset preload and runtime paths | `apps/web/src/ResourceManager.ts`, `apps/web/src/assets.ts` |
-| English and Chinese text | `packages/core/src/i18n.ts` |
+| Chinese UI text | `packages/core/src/i18n.ts` |
 | Synthesized sound effects | `apps/web/src/PlatformAdapter.ts` (web), `WeChatAdapter.ts` (wx) |
 | WeChat package build | `tools/build-wechat.mjs`, `apps/web/vite.wechat.config.ts` |
 | Tile geometry contract | `packages/core/src/circuit-art-geometry.json` |
@@ -81,15 +83,15 @@ when available and report skips otherwise.
 
 ## Browser checks
 
-Check rotations, undo, restart, hints, victory, level selection, language and
-settings at desktop and mobile sizes. In development,
+Check rotations, undo, restart, hints, victory, level selection and settings at
+desktop and mobile sizes. In development,
 `?playtest=1&level=11` loads a transient attempt without persisting changes;
 `window.__OHMYGAME_PLAYTEST__.snapshot()` exposes state and layout, and
 `reset()` restarts the current level. These hooks are excluded from production.
 
 Tests cover all 120 reference solutions, generated levels, run modes (step and
 time limits, streak), the daily chest, cat-house purchases, analytics, hints,
-scoring, save validation, translations, asset hashes and geometry.
+scoring, save validation, Chinese copy, asset hashes and geometry.
 
 ## WeChat mini-game checks
 

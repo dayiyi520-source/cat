@@ -1,8 +1,7 @@
-import { isLanguage } from './i18n';
 import { LEVELS } from './campaign';
 import { ECONOMY_COSTS, ECONOMY_WEIGHTS } from './economy';
 import { HOUSE_IDS } from './house';
-import type { Language } from './i18n';
+import { ACHIEVEMENTS, FIRST_WEEK_QUESTS } from './goals';
 import type { ToolKind } from './rules';
 import { isWeatherPreset } from './weather';
 import type { WeatherPreset } from './weather';
@@ -106,7 +105,6 @@ export interface Progress {
   tools: { drill: number; patch: number; wrench: number };
   muted: boolean;
   reducedMotion: boolean;
-  language: Language;
   resume: Resume | null;
   coins: number;
   hintCredits: number;
@@ -123,8 +121,13 @@ export interface Progress {
   weeklyStreak: number;
   weeklyMidClaimed: boolean;
   weeklyRewardClaimed: boolean;
+  weeklyWeekKey: string;
+  weeklyStampDay: string;
+  weeklyMakeupUsed: boolean;
   hintFragments: number;
   house: string[];
+  houseExpansionLevel: number;
+  prestigeLevel: number;
   houseLastCollectAt: number;
   houseVaultCoins: number;
   houseVaultShards: number;
@@ -134,9 +137,45 @@ export interface Progress {
   toolFragments: number;
   gearShards: number;
   weatherPreset: WeatherPreset;
+  adDay: string;
+  adRewarded: number;
+  adRewardedAt: number;
+  adInterstitialAt: number;
+  tutorialFlags: number;
+  installDay: string;
+  onboarded: boolean;
+  totalDailyStages: number;
+  totalToolsUsed: number;
+  questClaimed: string[];
+  achievementClaimed: string[];
+  eventDay: string;
+  eventCleared: number;
+  eventRewardsDay: string;
+  eventBadges: string[];
+  statOpens: number;
+  statLevelStarts: number;
+  statLevelWins: number;
+  statLevelLoses: number;
+  statLevelQuits: number;
+  statAdRequests: number;
+  statAdResults: number;
+  statAdSuccess: number;
+  statHintUses: number;
+  statUpgradePicks: number;
+  activeDays: string[];
 }
 
 export const DAILY_HINTS = 3;
+
+/** Bitset of one-time tutorials the player has already seen. */
+export const TUTORIAL_FLAGS = {
+  rotate: 1,
+  rock: 2,
+  pit: 4,
+  lock: 8,
+  link: 16,
+} as const;
+export type TutorialFlag = (typeof TUTORIAL_FLAGS)[keyof typeof TUTORIAL_FLAGS];
 
 export function isItemUnlocked(progress: Progress, key: string, costCoins: number, exclusive?: string): boolean {
   if (exclusive) return progress.unlockedItems.includes(key);
@@ -156,6 +195,18 @@ export function calendarDayDiff(fromDay: string, toDay: string): number {
   return Math.round((t2 - t1) / 86_400_000);
 }
 
+/** ISO Monday key (`YYYY-MM-DD`) for a local calendar day. */
+export function weekStartKey(day: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return '';
+  const utc = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const weekday = new Date(utc).getUTCDay(); // 0 = Sunday
+  const mondayOffset = (weekday + 6) % 7;
+  const monday = new Date(utc - mondayOffset * 86_400_000);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${monday.getUTCFullYear()}-${pad(monday.getUTCMonth() + 1)}-${pad(monday.getUTCDate())}`;
+}
+
 // Daily allowance is stored with the calendar day it belongs to, so the reset
 // works without a server and survives timezone changes on the next launch.
 export function refreshDaily(progress: Progress, day: string): boolean {
@@ -167,13 +218,27 @@ export function refreshDaily(progress: Progress, day: string): boolean {
 
 export function refreshDailyChallenge(progress: Progress, day: string): boolean {
   let changed = false;
+  // Weekly attendance is cumulative inside a Monday-Sunday week. A missed day
+  // no longer wipes the whole bar; only the week boundary resets it.
+  const week = weekStartKey(day);
+  if (week && !progress.weeklyWeekKey) {
+    // Migration from the old consecutive-streak save: attach the current week
+    // without wiping an in-progress bar.
+    progress.weeklyWeekKey = week;
+    changed = true;
+  } else if (week && progress.weeklyWeekKey !== week) {
+    progress.weeklyWeekKey = week;
+    progress.weeklyStreak = 0;
+    progress.weeklyMidClaimed = false;
+    progress.weeklyRewardClaimed = false;
+    progress.weeklyMakeupUsed = false;
+    progress.weeklyStampDay = '';
+    changed = true;
+  }
   if (progress.dailyLastCompletedDay) {
     const gap = calendarDayDiff(progress.dailyLastCompletedDay, day);
-    if (gap > 1 && (progress.dailyStreak > 0 || progress.weeklyStreak > 0 || progress.weeklyRewardClaimed)) {
+    if (gap > 1 && progress.dailyStreak > 0) {
       progress.dailyStreak = 0;
-      progress.weeklyStreak = 0;
-      progress.weeklyMidClaimed = false;
-      progress.weeklyRewardClaimed = false;
       changed = true;
     }
   }
@@ -193,16 +258,42 @@ export function defaultProgress(): Progress {
     version: 1, unlocked: 1, stars: new Array(LEVELS.length).fill(0), bestMoves: new Array(LEVELS.length).fill(null),
     lastLevel: 0, skin: 'sunlight', catAccessory: 'none', catOutfit: 'default', catVictoryPose: 'celebrate', catFailPose: 'idle', unlockedItems: [],
     tools: { drill: 3, patch: 3, wrench: 3 },
-    muted: false, reducedMotion: false, language: 'zh', resume: null,
+    muted: false, reducedMotion: false, resume: null,
     coins: 0, hintCredits: 0, dailyHints: 3, hintDay: '',
     dailyDay: '', dailyCleared: 0, dailyRewarded: false, bestEndless: 0,
     dailyBoxDay: '', dailyBoxOpened: 0,
     dailyStreak: 0, dailyLastCompletedDay: '', weeklyStreak: 0, weeklyMidClaimed: false, weeklyRewardClaimed: false,
+    weeklyWeekKey: '', weeklyStampDay: '', weeklyMakeupUsed: false,
     hintFragments: 0, house: [],
+    houseExpansionLevel: 0,
+    prestigeLevel: 0,
     houseLastCollectAt: 0, houseVaultCoins: 0, houseVaultShards: 0,
     houseCapDay: '', houseDailyCoins: 0, houseDailyShards: 0,
     toolFragments: 0, gearShards: 0,
     weatherPreset: 'auto',
+    adDay: '', adRewarded: 0, adRewardedAt: 0, adInterstitialAt: 0,
+    tutorialFlags: 0,
+    installDay: '',
+    onboarded: false,
+    totalDailyStages: 0,
+    totalToolsUsed: 0,
+    questClaimed: [],
+    achievementClaimed: [],
+    eventDay: '',
+    eventCleared: 0,
+    eventRewardsDay: '',
+    eventBadges: [],
+    statOpens: 0,
+    statLevelStarts: 0,
+    statLevelWins: 0,
+    statLevelLoses: 0,
+    statLevelQuits: 0,
+    statAdRequests: 0,
+    statAdResults: 0,
+    statAdSuccess: 0,
+    statHintUses: 0,
+    statUpgradePicks: 0,
+    activeDays: [],
   };
 }
 
@@ -224,7 +315,6 @@ export function parseProgress(raw: string | null): Progress {
     if (integer(data.lastLevel, 0, base.unlocked - 1)) base.lastLevel = data.lastLevel;
     base.muted = data.muted === true;
     base.reducedMotion = data.reducedMotion === true;
-    if (isLanguage(data.language)) base.language = data.language;
     if (integer(data.coins, 0, 10_000_000)) base.coins = data.coins;
     if (integer(data.hintCredits, 0, 999)) base.hintCredits = data.hintCredits;
     if (integer(data.dailyHints, 0, 99)) base.dailyHints = data.dailyHints;
@@ -240,8 +330,13 @@ export function parseProgress(raw: string | null): Progress {
     if (integer(data.weeklyStreak, 0, 7)) base.weeklyStreak = data.weeklyStreak;
     base.weeklyMidClaimed = data.weeklyMidClaimed === true;
     base.weeklyRewardClaimed = data.weeklyRewardClaimed === true;
+    if (typeof data.weeklyWeekKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.weeklyWeekKey)) base.weeklyWeekKey = data.weeklyWeekKey;
+    if (typeof data.weeklyStampDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.weeklyStampDay)) base.weeklyStampDay = data.weeklyStampDay;
+    base.weeklyMakeupUsed = data.weeklyMakeupUsed === true;
     if (integer(data.hintFragments, 0, 9)) base.hintFragments = data.hintFragments;
     if (Array.isArray(data.house)) base.house = (data.house as unknown[]).filter((id): id is string => typeof id === 'string' && HOUSE_IDS.includes(id));
+    if (integer(data.houseExpansionLevel, 0, 6)) base.houseExpansionLevel = data.houseExpansionLevel;
+    if (integer(data.prestigeLevel, 0, 20)) base.prestigeLevel = data.prestigeLevel;
     if (integer(data.houseLastCollectAt, 0, 10_000_000_000_000)) base.houseLastCollectAt = data.houseLastCollectAt;
     if (nonNegFloat(data.houseVaultCoins, 9999)) base.houseVaultCoins = Math.round(data.houseVaultCoins * 1000) / 1000;
     if (nonNegFloat(data.houseVaultShards, 99)) base.houseVaultShards = Math.round(data.houseVaultShards * 1000) / 1000;
@@ -251,6 +346,33 @@ export function parseProgress(raw: string | null): Progress {
     if (integer(data.toolFragments, 0, 99)) base.toolFragments = data.toolFragments;
     if (integer(data.gearShards, 0, 999)) base.gearShards = data.gearShards;
     if (isWeatherPreset(data.weatherPreset)) base.weatherPreset = data.weatherPreset;
+    if (typeof data.adDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.adDay)) base.adDay = data.adDay;
+    if (integer(data.adRewarded, 0, 999)) base.adRewarded = data.adRewarded;
+    if (integer(data.adRewardedAt, 0, 10_000_000_000_000)) base.adRewardedAt = data.adRewardedAt;
+    if (integer(data.adInterstitialAt, 0, 10_000_000_000_000)) base.adInterstitialAt = data.adInterstitialAt;
+    if (integer(data.tutorialFlags, 0, 1023)) base.tutorialFlags = data.tutorialFlags;
+    if (typeof data.installDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.installDay)) base.installDay = data.installDay;
+    base.onboarded = data.onboarded === true;
+    if (integer(data.totalDailyStages, 0, 1_000_000)) base.totalDailyStages = data.totalDailyStages;
+    if (integer(data.totalToolsUsed, 0, 1_000_000)) base.totalToolsUsed = data.totalToolsUsed;
+    if (Array.isArray(data.questClaimed)) {
+      const valid = new Set(FIRST_WEEK_QUESTS.map((def) => def.id));
+      base.questClaimed = Array.from(new Set((data.questClaimed as unknown[]).filter((id): id is string => typeof id === 'string' && valid.has(id))));
+    }
+    if (typeof data.eventDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.eventDay)) base.eventDay = data.eventDay;
+    if (integer(data.eventCleared, 0, 3)) base.eventCleared = data.eventCleared;
+    if (typeof data.eventRewardsDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.eventRewardsDay)) base.eventRewardsDay = data.eventRewardsDay;
+    if (Array.isArray(data.eventBadges)) base.eventBadges = Array.from(new Set((data.eventBadges as unknown[]).filter((id): id is string => typeof id === 'string' && id.startsWith('badge:'))));
+    for (const key of ['statOpens', 'statLevelStarts', 'statLevelWins', 'statLevelLoses', 'statLevelQuits', 'statAdRequests', 'statAdResults', 'statAdSuccess', 'statHintUses', 'statUpgradePicks'] as const) {
+      if (integer(data[key], 0, 1_000_000_000)) base[key] = data[key];
+    }
+    if (Array.isArray(data.activeDays)) {
+      base.activeDays = Array.from(new Set((data.activeDays as unknown[]).filter((day): day is string => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)))).slice(-90);
+    }
+    if (Array.isArray(data.achievementClaimed)) {
+      const valid = new Set(ACHIEVEMENTS.map((def) => def.id));
+      base.achievementClaimed = Array.from(new Set((data.achievementClaimed as unknown[]).filter((id): id is string => typeof id === 'string' && valid.has(id))));
+    }
     if (data.tools && typeof data.tools === 'object') {
       if (integer(data.tools.drill, 0, 999)) base.tools.drill = data.tools.drill;
       if (integer(data.tools.patch, 0, 999)) base.tools.patch = data.tools.patch;

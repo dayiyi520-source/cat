@@ -1,7 +1,7 @@
 import type { ToolKind } from './rules';
 
 export const MAX_TOOLS_PER_LEVEL = 2;
-export const WEEKLY_ATTENDANCE_TARGET = 7;
+export const WEEKLY_ATTENDANCE_TARGET = 5;
 export const WEEKLY_MID_MILESTONE_DAY = 3;
 
 export interface ExponentialCurveSpec {
@@ -28,7 +28,7 @@ export function buildExponentialCurve(spec: ExponentialCurveSpec, maxTier: numbe
 }
 
 export const ECONOMY_CURVES = {
-  house: { base: 50, growthRate: 1.75, step: 5 },
+  house: { base: 60, growthRate: 1.8, step: 5 },
   accessories: { base: 55, growthRate: 1.80, step: 5 },
   outfits: { base: 45, growthRate: 1.85, step: 5 },
   poses: { base: 70, growthRate: 1.90, step: 5 },
@@ -102,6 +102,25 @@ export const HOUSE_ECONOMY_TABLE: readonly HouseEconomyEntry[] = [
   { id: 'shelf', tier: 6, cost: exponentialCost(ECONOMY_CURVES.house.base, ECONOMY_CURVES.house.growthRate, 6, ECONOMY_CURVES.house.step), powerBonus: 10, coinsPerHour: 42, shardsPerHour: 0.35, dailyCoinsCap: 120, dailyShardsCap: 1 },
 ] as const;
 
+export const PRESTIGE = {
+  baseCost: 400,
+  growth: 1.35,
+  maxLevel: 20,
+  powerPctPerLevel: 2,
+  housePctPerLevel: 2,
+} as const;
+
+export function prestigeCost(level: number): number {
+  if (level >= PRESTIGE.maxLevel) return 0;
+  return Math.max(10, Math.round((PRESTIGE.baseCost * Math.pow(PRESTIGE.growth, level)) / 10) * 10);
+}
+
+export const HOUSE_EXPANSION = {
+  costs: [300, 600, 1000, 1500, 2500, 4000] as const,
+  maxLevel: 6,
+  bonusPerLevel: 0.1,
+} as const;
+
 export const ECONOMY_COSTS = {
   house: {
     feeder: HOUSE_ECONOMY_TABLE[0].cost,
@@ -138,9 +157,9 @@ export const ECONOMY_COSTS = {
     rose: { costCoins: exponentialCost(ECONOMY_CURVES.bulbs.base, ECONOMY_CURVES.bulbs.growthRate, 3, ECONOMY_CURVES.bulbs.step), starThreshold: 72 },
   },
   tools: {
-    drill: 200,
-    patch: 200,
-    wrench: 250,
+    drill: 80,
+    patch: 80,
+    wrench: 100,
   } satisfies Record<ToolKind, number>,
 } as const;
 

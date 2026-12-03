@@ -16,7 +16,12 @@
     "./solver": "./src/solver.ts",
     "./geometry": "./src/geometry.ts",
     "./weather": "./src/weather.ts",
-    "./economy": "./src/economy.ts"
+    "./economy": "./src/economy.ts",
+    "./ads": "./src/ads.ts",
+    "./analytics": "./src/analytics.ts",
+    "./upgrades": "./src/upgrades.ts",
+    "./goals": "./src/goals.ts",
+    "./events": "./src/events.ts"
   },
   "dependencies": {
     "logic-solver": "2.0.1"

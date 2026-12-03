@@ -1,7 +1,7 @@
 # 埋点事件与广告频控看板
 
 > 目标：每一个广告触点、每一次通关/流失都能被量化，用来决定"哪个位加频控、哪个关要改难度"。
-> 实现：`packages/core/src/analytics.ts`（平台无关）+ `apps/minigame/assets/scripts/platform/AnalyticsWx.ts`（`wx.reportEvent`）。
+> 实现：`packages/core/src/analytics.ts`（平台无关 Tracker）+ `apps/web/src/platform/WeChatAdapter.ts` 的 `track()`（`wx.reportEvent`，devtools 下 console 输出）+ `apps/web/src/PlatformAdapter.ts` 的 Web 实现（仅 DEV console）。
 
 ## 1. 事件表
 
@@ -22,7 +22,11 @@
 | `coin_gain` / `coin_spend` | `amount`, `source`(clear/run/double/shuffle/…) | 金币变动 |
 | `daily_clear` | `stages`, `streak` | 每日三关全清（含 +30 奖励） |
 | `endless_end` | `streak`, `stage`, `best` | 结束无尽一轮 |
-| `settings_change` | `key`(muted/motion/language/skin), `value` | 设置变更 |
+| `share` | `mode`, `stage`, `stars` | 点击分享成绩卡 |
+| `upgrade_pick` | `upgrade`, `stage` | 无尽模式三选一强化 |
+| `quest_claim` | `id` | 领取首周任务奖励 |
+| `achievement_claim` | `id` | 领取成就奖励 |
+| `settings_change` | `key`(muted/motion/skin), `value` | 设置变更 |
 
 ## 2. 微信后台接入
 

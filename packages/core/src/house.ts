@@ -87,6 +87,39 @@ export function nextHouseItem(house: readonly string[]): HouseItem | null {
   return HOUSE_ITEMS.find((item) => !house.includes(item.id)) ?? null;
 }
 
+export interface HouseBuffs {
+  /** Extra moves added to every daily/endless stage. */
+  extraSteps: number;
+  /** Extra tactical tool uses per level. */
+  extraTools: number;
+  /** Percentage bonus applied to stage Power rewards. */
+  powerPct: number;
+  /** Extra shard on a first 3-star campaign clear. */
+  shardOn3Star: boolean;
+  /** Obstacles removed from generated run stages. */
+  obstacleReduction: number;
+}
+
+/**
+ * Attic furniture must change how the next level plays, not only how many
+ * coins the idle vault produces. Keep the buffs small and readable.
+ */
+export function houseBuffs(house: readonly string[]): HouseBuffs {
+  const owned = new Set(house);
+  return {
+    extraSteps: owned.has('feeder') ? 1 : 0,
+    extraTools: owned.has('post') ? 1 : 0,
+    powerPct: owned.has('shelf') ? 10 : 0,
+    shardOn3Star: owned.has('pinwheel'),
+    obstacleReduction: owned.has('cushion') ? 1 : 0,
+  };
+}
+
+export function applyHousePowerBonus(base: number, house: readonly string[]): number {
+  const pct = houseBuffs(house).powerPct;
+  return Math.max(1, Math.round(base * (1 + pct / 100)));
+}
+
 export function nextCoreAtticItem(house: readonly string[]): HouseItem | null {
   for (const id of CORE_ATTIC_IDS) {
     if (!house.includes(id)) return HOUSE_ITEMS.find((item) => item.id === id) ?? null;

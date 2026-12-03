@@ -48,8 +48,23 @@ export interface PlatformAdapter {
   createOffscreenCanvas(width: number, height: number): OffscreenSurface | null;
   now(): number;
   getDayKey(): string;
-  setTitle(title: string, lang: 'zh' | 'en'): void;
+  setTitle(title: string): void;
   setCursor(cursor: 'default' | 'pointer'): void;
+  /** Platform-neutral analytics sink (wx.reportEvent / console / test memory). */
+  track(event: string, data?: Record<string, string | number | boolean>): void;
+  /** Whether a rewarded video can be requested at all on this platform. */
+  rewardedAvailable(): boolean;
+  /** Resolves true only when the rewarded video was watched to the end. */
+  showRewardedAd(): Promise<boolean>;
+  /** Fire-and-forget interstitial; platforms without ads simply do nothing. */
+  showInterstitial(): void;
+  /** Notify when the app returns to the foreground (WeChat onShow / tab focus). */
+  onShow(handler: () => void): () => void;
+  /**
+   * Render a score card into an offscreen canvas and hand it to the platform
+   * share sheet. Resolves false when the platform cannot share.
+   */
+  shareScoreCard(title: string, draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void): Promise<boolean>;
 }
 
 export const LOGICAL_WIDTH = 375;
@@ -510,12 +525,64 @@ export class WebPlatformAdapter implements PlatformAdapter {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
 
-  setTitle(title: string, lang: 'zh' | 'en'): void {
+  setTitle(title: string): void {
     document.title = title;
-    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    document.documentElement.lang = 'zh-CN';
   }
 
   setCursor(cursor: 'default' | 'pointer'): void {
     this.canvas.style.cursor = cursor;
+  }
+
+  track(event: string, data: Record<string, string | number | boolean> = {}): void {
+    if (import.meta.env.DEV) {
+      console.debug('[analytics]', event, data);
+    }
+  }
+
+  rewardedAvailable(): boolean {
+    return false;
+  }
+
+  async showRewardedAd(): Promise<boolean> {
+    return false;
+  }
+
+  showInterstitial(): void {
+    // The web build has no ad inventory.
+  }
+
+  onShow(handler: () => void): () => void {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') handler();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }
+
+  async shareScoreCard(
+    title: string,
+    draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void,
+  ): Promise<boolean> {
+    const width = 640;
+    const height = 512;
+    const surface = this.createOffscreenCanvas(width, height);
+    if (!surface) return false;
+    draw(surface.ctx, width, height);
+    const canvas = surface.canvas as HTMLCanvasElement;
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) return false;
+    const file = new File([blob], 'cat-circuit-score.png', { type: 'image/png' });
+    const nav = navigator as Navigator & {
+      canShare?: (data: { files?: File[] }) => boolean;
+      share?: (data: { title?: string; files?: File[] }) => Promise<void>;
+    };
+    if (!nav.share || !nav.canShare?.({ files: [file] })) return false;
+    try {
+      await nav.share({ title, files: [file] });
+      return true;
+    } catch {
+      return false;
+    }
   }
 }

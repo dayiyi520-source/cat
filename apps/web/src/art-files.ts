@@ -1,6 +1,5 @@
 export const ART_FILES = {
   'logo-small': 'branding/logo-small.webp',
-  'logo-small-en': 'branding/logo-small-en.webp',
   'apprentice-idle': 'characters/apprentice-idle.webp',
   'apprentice-happy': 'characters/apprentice-happy.webp',
   'apprentice-thinking': 'characters/apprentice-thinking.webp',

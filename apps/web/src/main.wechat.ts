@@ -9,6 +9,7 @@ const resources = new ResourceManager(adapter);
 const core = new GameCore(adapter);
 const renderer = new CanvasRenderer();
 
+adapter.onShow(() => core.handleAppShow());
 adapter.onTouchStart((pt) => core.handleTouchStart(pt));
 adapter.onTouchMove((pt) => core.handleTouchMove(pt));
 adapter.onTouchEnd((pt) => core.handleTouchEnd(pt));

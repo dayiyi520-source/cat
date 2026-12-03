@@ -9,7 +9,9 @@ import {
   WEEKLY_ATTENDANCE_TARGET, WEEKLY_MID_MILESTONE_DAY,
 } from '../packages/core/src/economy';
 import { CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, defaultProgress, parseProgress, SKINS } from '../packages/core/src/save';
-import { HOUSE_ITEMS, houseDailyCaps, houseProductionRates, nextCoreAtticItem } from '../packages/core/src/house';
+import {
+  HOUSE_ITEMS, applyHousePowerBonus, houseBuffs, houseDailyCaps, houseProductionRates, nextCoreAtticItem,
+} from '../packages/core/src/house';
 import { computeWeatherEffects, cycleWeatherPreset, getWeatherBackdrop, resolveWeather, WEATHER_BACKDROP_MAP } from '../packages/core/src/weather';
 
 const solve = (session: GameSession) => {
@@ -99,6 +101,8 @@ test('shuffle never solves the board and keeps the move count', () => {
 test('daily chest grants once per day and feeds hint shards', () => {
   const session = new GameSession(defaultProgress(), () => {});
   assert.equal(session.refreshDailyBox('2026-12-02'), true);
+  assert.equal(session.canOpenDailyBox, false, 'the crate needs at least one cleared stage');
+  session.markDailyClear(0, '2026-12-02');
   assert.equal(session.canOpenDailyBox, true);
   const reward = session.openDailyBox();
   assert(reward);
@@ -108,8 +112,11 @@ test('daily chest grants once per day and feeds hint shards', () => {
   assert.equal(session.openDailyBox(), null, 'only one free chest per day');
   session.refreshDailyBox('2026-12-02');
   assert.equal(session.canOpenDailyBox, false, 'same day stays claimed');
+  session.refreshDailyChallenge('2026-12-03');
   session.refreshDailyBox('2026-12-03');
-  assert.equal(session.canOpenDailyBox, true, 'new day resets');
+  assert.equal(session.canOpenDailyBox, false, 'new day needs a fresh cleared stage');
+  session.markDailyClear(0, '2026-12-03');
+  assert.equal(session.canOpenDailyBox, true, 'new day resets after a stage');
 });
 
 test('cat house items cost power, stack a daily bonus and reject duplicates', () => {
@@ -121,7 +128,7 @@ test('cat house items cost power, stack a daily bonus and reject duplicates', ()
   assert.equal(session.housePowerBonus, 2);
   assert.equal(session.buyHouseItem('post'), false, 'already built');
   assert.equal(session.buyHouseItem('shelf'), false, 'cannot afford shelf');
-  session.addCoins(1000);
+  session.addCoins(1200);
   assert.equal(session.buyHouseItem('shelf'), true);
   assert.equal(session.housePowerBonus, 12);
   session.refreshDailyChallenge('2026-12-05');
@@ -237,6 +244,77 @@ test('cat outfits purchase with power, swap cleanly and survive save serializati
   const restored = parseProgress(JSON.stringify(session.progress));
   assert.equal(restored.catOutfit, 'overalls');
   assert(restored.unlockedItems.includes('outfit:overalls'));
+});
+
+test('attic furniture grants readable in-level buffs and a third tool slot', () => {
+  const none = houseBuffs([]);
+  assert.deepEqual(none, {
+    extraSteps: 0,
+    extraTools: 0,
+    powerPct: 0,
+    shardOn3Star: false,
+    obstacleReduction: 0,
+  });
+
+  const feeder = houseBuffs(['feeder']);
+  assert.equal(feeder.extraSteps, 1);
+  assert.equal(houseBuffs(['post']).extraTools, 1);
+  assert.equal(houseBuffs(['shelf']).powerPct, 10);
+  assert.equal(houseBuffs(['pinwheel']).shardOn3Star, true);
+  assert.equal(houseBuffs(['cushion']).obstacleReduction, 1);
+  assert.equal(applyHousePowerBonus(10, ['shelf']), 11);
+  assert.equal(applyHousePowerBonus(10, []), 10);
+
+  const plain = new GameSession(defaultProgress(), () => {});
+  assert.equal(plain.maxToolsPerLevel, 2);
+  const furnished = new GameSession(defaultProgress(), () => {});
+  furnished.addCoins(500);
+  assert.equal(furnished.buyHouseItem('post'), true);
+  assert.equal(furnished.maxToolsPerLevel, 3);
+});
+
+test('cat house expansion is a high-value repeated power sink that boosts production', () => {
+  const session = new GameSession(defaultProgress(), () => {});
+  const t0 = 1_700_000_000_000;
+  const costs = [300, 600, 1000, 1500, 2500, 4000];
+  session.addCoins(costs.reduce((sum, cost) => sum + cost, 0));
+  for (const [index, cost] of costs.entries()) {
+    assert.equal(session.houseExpansionCost, cost);
+    assert.equal(session.buyHouseExpansion(t0), true);
+    assert.equal(session.houseExpansionLevel, index + 1);
+  }
+  assert.equal(session.houseExpansionCost, null);
+  assert.equal(session.buyHouseExpansion(t0), false);
+
+  const production = new GameSession(defaultProgress(), () => {});
+  production.addCoins(60 + 300);
+  assert.equal(production.buyHouseItem('feeder', t0), true);
+  assert.equal(production.buyHouseExpansion(t0), true);
+  assert.equal(production.syncHouseProduction(t0 + 3_600_000, 1, '2026-12-03'), true);
+  assert.equal(production.progress.houseVaultCoins, 8.8, '8 coins/hr * 1.10 expansion');
+
+  const restored = parseProgress(JSON.stringify(production.progress));
+  assert.equal(restored.houseExpansionLevel, 1);
+});
+
+test('cat-house prestige is a repeatable power sink that boosts rewards and production', () => {
+  const session = new GameSession(defaultProgress(), () => {});
+  const t0 = 1_700_000_000_000;
+  assert.equal(session.prestigeCost, 400);
+  session.addCoins(400 + 540);
+  assert.equal(session.buyPrestige(), true);
+  assert.equal(session.prestigeLevel, 1);
+  assert.equal(session.prestigeCost, 540);
+  assert.equal(session.buyPrestige(), true);
+  assert.equal(session.prestigeLevel, 2);
+  assert.equal(session.buyPrestige(), false, 'not enough coins for level 3');
+
+  const production = new GameSession(defaultProgress(), () => {});
+  production.addCoins(60 + 400);
+  assert.equal(production.buyHouseItem('feeder', t0), true);
+  assert.equal(production.buyPrestige(), true);
+  assert.equal(production.syncHouseProduction(t0 + 3_600_000, 1, '2026-12-03'), true);
+  assert.equal(production.progress.houseVaultCoins, 8.16, '8 coins/hr * 1.02 prestige');
 });
 
 test('dynamic weather resolves day/night/rain/snow, computes efficiency & terrain effects, and persists preset', () => {
@@ -448,51 +526,40 @@ test('economy config enforces smooth exponential upgrade curves and bounded powe
   assert.equal(calculateCampaignStageReward(3, true, 50), calculateCampaignStageReward(3, true, 25), 'weather bonus weight is capped');
 });
 
-test('weekly full-attendance bar tracks consecutive daily completions, rewards engineer outfit on day 7, and resets on missed day', () => {
+test('weekly attendance stamps once per day, rewards at five days, supports one make-up and resets next week', () => {
   const session = new GameSession(defaultProgress(), () => {});
   // Exclusive weekly outfit cannot be bought with coins before unlocking
   session.addCoins(500);
   assert.equal(session.buyOrEquipOutfit('engineer'), false);
 
-  const coinsStart = session.progress.coins;
-  const shardsStart = session.progress.gearShards;
-  let expectedMilestonePower = 0;
-  let expectedMilestoneShards = 0;
+  // One cleared stage is enough to stamp the day.
+  assert.equal(session.refreshDailyChallenge('2026-12-01'), true);
+  assert.equal(session.markDailyClear(0, '2026-12-01'), 0);
+  assert.equal(session.progress.weeklyStreak, 1);
+  assert.equal(session.progress.dailyStreak, 0, 'full completion is not required for a stamp');
 
-  // Complete 7 consecutive days: 2026-12-01 .. 2026-12-07
-  for (let d = 1; d <= WEEKLY_ATTENDANCE_TARGET; d++) {
-    const dayKey = `2026-12-0${d}`;
-    session.refreshDailyChallenge(dayKey);
-    const coinsBeforeDay = session.progress.coins;
-    const shardsBeforeDay = session.progress.gearShards;
-    const bonus = session.markDailyClear(2, dayKey);
-    expectedMilestonePower += bonus;
-    expectedMilestoneShards += ECONOMY_WEIGHTS.coins.dailyCompletionGearShards;
+  // Completing all three stages the same day must not stamp twice; it pays the
+  // usual completion bonus.
+  const fullBonus = session.markDailyClear(2, '2026-12-01');
+  assert(fullBonus > 0);
+  assert.equal(session.progress.weeklyStreak, 1);
+  assert.equal(session.progress.dailyStreak, 1);
 
-    assert.equal(session.progress.dailyStreak, d);
-    assert.equal(session.progress.weeklyStreak, d);
-    assert.equal(session.progress.dailyLastCompletedDay, dayKey);
-
-    if (d === WEEKLY_MID_MILESTONE_DAY) {
+  for (let day = 2; day <= WEEKLY_ATTENDANCE_TARGET; day++) {
+    const key = `2026-12-0${day}`;
+    session.refreshDailyChallenge(key);
+    session.markDailyClear(0, key);
+    assert.equal(session.progress.weeklyStreak, day);
+    if (day === WEEKLY_MID_MILESTONE_DAY) {
       assert.equal(session.progress.weeklyMidClaimed, true);
-      expectedMilestonePower += ECONOMY_WEIGHTS.coins.weeklyMidMilestonePower;
-      expectedMilestoneShards += ECONOMY_WEIGHTS.coins.weeklyMidMilestoneShards;
     }
-    assert.equal(
-      session.progress.coins - coinsBeforeDay,
-      bonus + (d === WEEKLY_MID_MILESTONE_DAY ? ECONOMY_WEIGHTS.coins.weeklyMidMilestonePower : 0),
-    );
-    assert.equal(
-      session.progress.gearShards - shardsBeforeDay,
-      ECONOMY_WEIGHTS.coins.dailyCompletionGearShards + (d === WEEKLY_MID_MILESTONE_DAY ? ECONOMY_WEIGHTS.coins.weeklyMidMilestoneShards : 0),
-    );
   }
 
-  assert.equal(session.progress.coins, coinsStart + expectedMilestonePower);
-  assert.equal(session.progress.gearShards, shardsStart + expectedMilestoneShards);
+  assert.equal(session.progress.weeklyStreak, WEEKLY_ATTENDANCE_TARGET);
   assert.equal(session.canClaimWeeklyReward, true);
+  assert.equal(session.canClaimWeeklyMakeup, false, 'no make-up needed once the target is reached');
 
-  // Claim Day 7 grand reward -> unlocks and equips rare 'engineer' outfit + power + gear shards
+  // Claim the five-day grand reward -> unlocks and equips rare 'engineer' outfit.
   const grand = session.claimWeeklyReward();
   assert(grand);
   assert.equal(grand.unlockedOutfitId, 'engineer');
@@ -501,36 +568,35 @@ test('weekly full-attendance bar tracks consecutive daily completions, rewards e
   assert.equal(session.progress.catOutfit, 'engineer');
   assert(session.progress.unlockedItems.includes('outfit:engineer'));
   assert.equal(session.progress.weeklyRewardClaimed, true);
-  assert.equal(session.canClaimWeeklyReward, false);
-  assert.equal(session.claimWeeklyReward(), null, 'weekly grand reward claims only once per 7-day cycle');
 
-  // Re-equipping after unlocking works freely
-  assert.equal(session.buyOrEquipOutfit('default'), true);
-  assert.equal(session.buyOrEquipOutfit('engineer'), true);
-  assert.equal(session.progress.catOutfit, 'engineer');
-
-  // Save serialization preserves weekly attendance fields and exclusive outfit
   const restored = parseProgress(JSON.stringify(session.progress));
-  assert.equal(restored.dailyStreak, 7);
-  assert.equal(restored.weeklyStreak, 7);
+  assert.equal(restored.weeklyStreak, WEEKLY_ATTENDANCE_TARGET);
   assert.equal(restored.weeklyMidClaimed, true);
   assert.equal(restored.weeklyRewardClaimed, true);
-  assert.equal(restored.dailyLastCompletedDay, '2026-12-07');
   assert(restored.unlockedItems.includes('outfit:engineer'));
 
-  // Day 8 consecutive clear starts a fresh 7-day weekly cycle while preserving dailyStreak
-  session.refreshDailyChallenge('2026-12-08');
-  assert.equal(session.progress.weeklyStreak, 7, 'opening day 8 keeps prior 7/7 status until today completes');
-  assert.equal(session.progress.weeklyRewardClaimed, true);
-  session.markDailyClear(2, '2026-12-08');
-  assert.equal(session.progress.dailyStreak, 8);
-  assert.equal(session.progress.weeklyStreak, 1);
-  assert.equal(session.progress.weeklyRewardClaimed, false);
-
-  // Skipping a day resets broken streaks back to 0 on refresh
-  assert.equal(session.refreshDailyChallenge('2026-12-11'), true);
-  assert.equal(session.progress.dailyStreak, 0);
+  // A new Monday resets the weekly bar; a missed day inside the week does not.
+  assert.equal(session.refreshDailyChallenge('2026-12-07'), true);
   assert.equal(session.progress.weeklyStreak, 0);
+  assert.equal(session.progress.weeklyRewardClaimed, false);
   assert.equal(session.progress.weeklyMidClaimed, false);
+});
+
+test('weekly make-up stamp fills one missed day and is consumed once per week', () => {
+  const session = new GameSession(defaultProgress(), () => {});
+  session.refreshDailyChallenge('2026-12-01');
+  session.markDailyClear(0, '2026-12-01');
+  session.refreshDailyChallenge('2026-12-02');
+  session.markDailyClear(0, '2026-12-02');
+  session.refreshDailyChallenge('2026-12-03'); // missed a stage today
+  assert.equal(session.progress.weeklyStreak, 2, 'a missed day does not wipe the week');
+  assert.equal(session.canClaimWeeklyMakeup, true);
+
+  const makeup = session.claimWeeklyMakeup();
+  assert.deepEqual(makeup, { streak: 3 });
+  assert.equal(session.progress.weeklyMakeupUsed, true);
+  assert.equal(session.canClaimWeeklyMakeup, false);
+  assert.equal(session.claimWeeklyMakeup(), null);
+  assert.equal(session.progress.weeklyMidClaimed, true, 'make-up can reach the day-3 milestone');
 });
 

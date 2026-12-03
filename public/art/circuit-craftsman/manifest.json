@@ -2,7 +2,7 @@
   "version": 2,
   "game": "Circuit Craftsman",
   "edition": "agent-case",
-  "assetCount": 47,
+  "assetCount": 46,
   "geometry": {
     "revision": 2,
     "textureSize": 256,
@@ -38,29 +38,6 @@
       "compression": {
         "mode": "lossless",
         "sourceBytes": 95984,
-        "alphaChangedPixels": 0,
-        "visibleRgbChangedPixels": 0
-      }
-    },
-    {
-      "id": "logo-small-en",
-      "name": "英文 Logo 小图",
-      "category": "branding",
-      "file": "branding/logo-small-en.webp",
-      "width": 512,
-      "height": 256,
-      "bytes": 109540,
-      "sha256": "077c6bd9d52da483bf88487ffd8dc06db6506db251237883b09417ccc72740f6",
-      "transparent": true,
-      "checks": {
-        "visiblePixels": 78762,
-        "transparentPixels": 52310,
-        "partialAlphaPixels": 3830,
-        "edgeVisiblePixels": 0
-      },
-      "compression": {
-        "mode": "lossless",
-        "sourceBytes": 184501,
         "alphaChangedPixels": 0,
         "visibleRgbChangedPixels": 0
       }

@@ -18,6 +18,9 @@ if (import.meta.env.DEV) {
 
 // Support dev playtest query hook without exposing DOM UI
 const query = new URLSearchParams(location.search);
+if (import.meta.env.DEV && query.get('dashboard') === '1') {
+  core.toggleDashboard();
+}
 if (import.meta.env.DEV && query.get('playtest') === '1') {
   const levelNum = Number(query.get('level') || 1);
   if (Number.isFinite(levelNum) && levelNum >= 1) {
@@ -38,6 +41,7 @@ if (import.meta.env.DEV && query.get('playtest') === '1') {
   };
 }
 
+adapter.onShow(() => core.handleAppShow());
 adapter.onTouchStart((pt) => core.handleTouchStart(pt));
 adapter.onTouchMove((pt) => core.handleTouchMove(pt));
 adapter.onTouchEnd((pt) => core.handleTouchEnd(pt));
