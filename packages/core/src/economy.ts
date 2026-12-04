@@ -104,14 +104,14 @@ export const HOUSE_ECONOMY_TABLE: readonly HouseEconomyEntry[] = [
 
 export const PRESTIGE = {
   baseCost: 400,
-  growth: 1.35,
-  maxLevel: 20,
-  powerPctPerLevel: 2,
-  housePctPerLevel: 2,
+  growth: 1.15,
+  maxLevel: 8,
+  powerPctPerLevel: 3,
+  housePctPerLevel: 3,
 } as const;
 
-export function prestigeCost(level: number): number {
-  if (level >= PRESTIGE.maxLevel) return 0;
+export function prestigeCost(level: number): number | null {
+  if (!Number.isInteger(level) || level < 0 || level >= PRESTIGE.maxLevel) return null;
   return Math.max(10, Math.round((PRESTIGE.baseCost * Math.pow(PRESTIGE.growth, level)) / 10) * 10);
 }
 

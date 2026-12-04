@@ -5,7 +5,7 @@ import { evaluate, isRotatable, referenceRotations } from '../packages/core/src/
 import { GameSession } from '../packages/core/src/session';
 import {
   buildExponentialCurve, calculateCampaignStageReward, calculateDailyStageReward, calculateEndlessStageReward,
-  ECONOMY_CONFIG, ECONOMY_COSTS, ECONOMY_WEIGHTS, exponentialCost,
+  ECONOMY_CONFIG, ECONOMY_COSTS, ECONOMY_WEIGHTS, exponentialCost, PRESTIGE, prestigeCost,
   WEEKLY_ATTENDANCE_TARGET, WEEKLY_MID_MILESTONE_DAY,
 } from '../packages/core/src/economy';
 import { CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, defaultProgress, parseProgress, SKINS } from '../packages/core/src/save';
@@ -202,17 +202,16 @@ test('attic power station tracks sequential order, hourly rates (~1 shard/hr), 1
   assert.equal(houseProductionRates(session.progress.house).coinsPerHour, 140);
   assert.equal(houseProductionRates(session.progress.house).shardsPerHour, 1);
 
-  // Advance 3 hours on day 1 -> +370 coins (clamped to daily cap 370), +3 shards -> forges 1 tactical tool
+  // Advance 3 hours on day 1 -> +370 coins (clamped to daily cap 370), +3 gearShards (no tool auto-forging)
   const toolsBefore = session.progress.tools.drill + session.progress.tools.patch + session.progress.tools.wrench;
   assert.equal(session.syncHouseProduction(t0 + 3 * 3_600_000, 1, '2026-12-01'), true);
   const collected = session.collectHouseOutput(t0 + 3 * 3_600_000, 1, '2026-12-01');
   assert(collected);
   assert.equal(collected.coins, 370);
   assert.equal(collected.shards, 3);
-  assert.notEqual(collected.forgedTool, null);
   const toolsAfter = session.progress.tools.drill + session.progress.tools.patch + session.progress.tools.wrench;
-  assert.equal(toolsAfter, toolsBefore + 1);
-  assert.equal(session.progress.toolFragments, 0);
+  assert.equal(toolsAfter, toolsBefore, 'attic shards feed gearShards without auto-forging tools');
+  assert.equal(session.progress.gearShards, 3);
 
   // Same day advancing 1 more hour yields 0 additional coins (capped at 370), but up to 4 shards total
   assert.equal(session.syncHouseProduction(t0 + 4 * 3_600_000, 1, '2026-12-01'), true);
@@ -297,24 +296,36 @@ test('cat house expansion is a high-value repeated power sink that boosts produc
   assert.equal(restored.houseExpansionLevel, 1);
 });
 
-test('cat-house prestige is a repeatable power sink that boosts rewards and production', () => {
+test('cat-house prestige scales across 8 levels with +3% per level and caps cleanly at Lv.8', () => {
+  const expectedCosts = [400, 460, 530, 610, 700, 800, 930, 1060];
+  assert.equal(PRESTIGE.maxLevel, 8);
+  assert.equal(expectedCosts.reduce((sum, c) => sum + c, 0), 5490);
+
   const session = new GameSession(defaultProgress(), () => {});
   const t0 = 1_700_000_000_000;
-  assert.equal(session.prestigeCost, 400);
-  session.addCoins(400 + 540);
-  assert.equal(session.buyPrestige(), true);
-  assert.equal(session.prestigeLevel, 1);
-  assert.equal(session.prestigeCost, 540);
-  assert.equal(session.buyPrestige(), true);
-  assert.equal(session.prestigeLevel, 2);
-  assert.equal(session.buyPrestige(), false, 'not enough coins for level 3');
+  session.addCoins(6000);
+  for (let lvl = 0; lvl < PRESTIGE.maxLevel; lvl++) {
+    assert.equal(prestigeCost(lvl), expectedCosts[lvl]);
+    assert.equal(session.prestigeCost, expectedCosts[lvl]);
+    const coinsBefore = session.progress.coins;
+    assert.equal(session.buyPrestige(), true);
+    assert.equal(session.prestigeLevel, lvl + 1);
+    assert.equal(session.progress.coins, coinsBefore - expectedCosts[lvl]);
+  }
+  assert.equal(session.progress.coins, 6000 - 5490);
+  assert.equal(prestigeCost(8), null);
+  assert.equal(session.prestigeCost, null);
+  assert.equal(session.buyPrestige(), false, 'cannot upgrade past Lv.8');
+
+  const restoredMax = parseProgress(JSON.stringify(session.progress));
+  assert.equal(restoredMax.prestigeLevel, 8);
 
   const production = new GameSession(defaultProgress(), () => {});
   production.addCoins(60 + 400);
   assert.equal(production.buyHouseItem('feeder', t0), true);
   assert.equal(production.buyPrestige(), true);
   assert.equal(production.syncHouseProduction(t0 + 3_600_000, 1, '2026-12-03'), true);
-  assert.equal(production.progress.houseVaultCoins, 8.16, '8 coins/hr * 1.02 prestige');
+  assert.equal(production.progress.houseVaultCoins, 8.24, '8 coins/hr * 1.03 prestige');
 });
 
 test('dynamic weather resolves day/night/rain/snow, computes efficiency & terrain effects, and persists preset', () => {

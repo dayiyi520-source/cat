@@ -1,12 +1,28 @@
 // Endless-mode run upgrades. Defining them in core keeps the choice pool,
 // stack caps and labels testable without canvas or WeChat.
-export type RunUpgradeId = 'steps' | 'time' | 'tool' | 'power' | 'shield' | 'hint';
+export type RunUpgradeId = 'steps' | 'time' | 'tool' | 'power' | 'shield' | 'hint' | 'bulbStep' | 'noHintPower';
 
 export interface RunUpgradeDef {
   readonly id: RunUpgradeId;
   readonly icon: string;
-  readonly titleKey: 'upgradeSteps' | 'upgradeTime' | 'upgradeTool' | 'upgradePower' | 'upgradeShield' | 'upgradeHint';
-  readonly descKey: 'upgradeStepsDesc' | 'upgradeTimeDesc' | 'upgradeToolDesc' | 'upgradePowerDesc' | 'upgradeShieldDesc' | 'upgradeHintDesc';
+  readonly titleKey:
+    | 'upgradeSteps'
+    | 'upgradeTime'
+    | 'upgradeTool'
+    | 'upgradePower'
+    | 'upgradeShield'
+    | 'upgradeHint'
+    | 'upgradeBulbStep'
+    | 'upgradeNoHintPower';
+  readonly descKey:
+    | 'upgradeStepsDesc'
+    | 'upgradeTimeDesc'
+    | 'upgradeToolDesc'
+    | 'upgradePowerDesc'
+    | 'upgradeShieldDesc'
+    | 'upgradeHintDesc'
+    | 'upgradeBulbStepDesc'
+    | 'upgradeNoHintPowerDesc';
 }
 
 export const RUN_UPGRADES: readonly RunUpgradeDef[] = [
@@ -16,6 +32,8 @@ export const RUN_UPGRADES: readonly RunUpgradeDef[] = [
   { id: 'power', icon: '⚡', titleKey: 'upgradePower', descKey: 'upgradePowerDesc' },
   { id: 'shield', icon: '🛡', titleKey: 'upgradeShield', descKey: 'upgradeShieldDesc' },
   { id: 'hint', icon: '💡', titleKey: 'upgradeHint', descKey: 'upgradeHintDesc' },
+  { id: 'bulbStep', icon: '🔆', titleKey: 'upgradeBulbStep', descKey: 'upgradeBulbStepDesc' },
+  { id: 'noHintPower', icon: '🔋', titleKey: 'upgradeNoHintPower', descKey: 'upgradeNoHintPowerDesc' },
 ] as const;
 
 export const RUN_UPGRADE_LIMITS = {
@@ -30,11 +48,13 @@ export interface RunUpgradeState {
   timeBonus: number;
   powerPct: number;
   shields: number;
+  bulbStep: boolean;
+  noHintPower: boolean;
   picks: RunUpgradeId[];
 }
 
 export function createRunUpgradeState(): RunUpgradeState {
-  return { stepBonus: 0, timeBonus: 0, powerPct: 0, shields: 0, picks: [] };
+  return { stepBonus: 0, timeBonus: 0, powerPct: 0, shields: 0, bulbStep: false, noHintPower: false, picks: [] };
 }
 
 /** Pick `count` distinct upgrades, optionally avoiding already-offered ids. */
@@ -59,6 +79,8 @@ export function applyRunUpgrade(state: RunUpgradeState, id: RunUpgradeId): RunUp
   else if (id === 'time') next.timeBonus = Math.min(RUN_UPGRADE_LIMITS.timeBonus, next.timeBonus + 6);
   else if (id === 'power') next.powerPct = Math.min(RUN_UPGRADE_LIMITS.powerPct, next.powerPct + 15);
   else if (id === 'shield') next.shields = Math.min(RUN_UPGRADE_LIMITS.shields, next.shields + 1);
+  else if (id === 'bulbStep') next.bulbStep = true;
+  else if (id === 'noHintPower') next.noHintPower = true;
   return next;
 }
 

@@ -12,9 +12,8 @@ export const AD_CONFIG = {
   interstitialMinLevel: 6,
   /** Minimum gap between two interstitials. */
   interstitialCooldownMs: 120_000,
-  /** Fallback prices when an ad is unavailable / capped. */
-  hintCoinCost: 50,
-  hintAdReward: 2,
+  /** Hint reward per video; double/revive fallback costs. */
+  hintAdReward: 1,
   doubleCoinCost: 25,
   reviveCoinCost: 25,
 } as const;

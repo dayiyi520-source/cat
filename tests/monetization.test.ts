@@ -180,25 +180,22 @@ test('share result uses the platform share sheet and reports failure gracefully'
   assert.equal(game.toastText, game.t('shareUnavailable'));
 });
 
-test('hint quota is enforced and the hint modal offers a Power fallback', () => {
-  const { game } = makeCore();
+test('hint quota enforces 3 daily free hints and hides coin fallback when ads are unavailable', async () => {
+  const { game } = makeCore({ rewarded: false });
   game.session.load(0);
   game.session.progress.dailyHints = 0;
-  game.session.progress.hintCredits = 0;
+
+  assert.equal('buyHintWithCoins' in game, false, 'coin-for-hint method removed');
+  assert.equal(game.canWatchRewarded(), false);
 
   game.requestHint();
   assert.equal(game.session.overlay, 'hintAsk');
-  assert.equal(game.session.usedHint, false, 'no hint was applied without paying');
+  assert.equal(game.session.usedHint, false, 'no hint was applied when free quota exhausted');
 
-  game.buyHintWithCoins();
-  assert.equal(game.session.overlay, 'hintAsk', 'insufficient Power keeps the modal open');
-  assert.equal(game.session.progress.coins, 0);
-
-  game.session.addCoins(AD_CONFIG.hintCoinCost);
-  game.buyHintWithCoins();
-  assert.equal(game.session.progress.coins, 0);
-  assert.equal(game.session.overlay, null);
-  assert.equal(game.session.usedHint, true, 'paid hint applies immediately');
+  await game.watchHintAd();
+  assert.equal(game.session.overlay, 'hintAsk');
+  assert.equal(game.session.usedHint, false);
+  assert.equal(game.toastText, game.t('adUnavailable'));
 });
 
 test('double reward falls back to Power when no rewarded ad exists', async () => {
@@ -233,18 +230,18 @@ test('revive in a run costs Power when ads are unavailable', async () => {
   assert.equal(game.session.progress.coins, 100 - AD_CONFIG.reviveCoinCost * 2);
 });
 
-test('rewarded path grants the ad reward and records the request/result', async () => {
+test('rewarded path grants +1 hint, records the request/result, and applies the hint', async () => {
   const { game, events } = makeCore({ rewarded: true });
   game.session.load(0);
   game.session.progress.dailyHints = 0;
-  game.session.progress.hintCredits = 0;
   game.requestHint();
   assert.equal(game.session.overlay, 'hintAsk');
 
   await game.watchHintAd();
   assert(events.some((e) => e.event === 'ad_request' && e.data.reason === 'hint'));
   assert(events.some((e) => e.event === 'ad_result' && e.data.ok === true));
+  assert.equal(AD_CONFIG.hintAdReward, 1);
   assert.equal(game.session.progress.adRewarded, 1);
   assert.equal(game.session.usedHint, true);
-  assert.equal(game.session.progress.hintCredits, AD_CONFIG.hintAdReward - 1, 'one of the granted hints was consumed');
+  assert.equal(game.session.progress.dailyHints, 0, 'the granted hint was immediately applied');
 });

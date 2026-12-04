@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LEVELS } from '../packages/core/src/campaign';
-import { BASE_MASK, canRotateTile, evaluate, isRotatable, referenceRotations, rotateMask, score, turnsToMask } from '../packages/core/src/rules';
+import { BASE_MASK, canRotateTile, evaluate, isRotatable, referenceRotations, rotateMask, score, turnsToMask, turnsToTileRotation } from '../packages/core/src/rules';
 import { GameSession } from '../packages/core/src/session';
 import { ECONOMY_COSTS } from '../packages/core/src/economy';
 import { CAT_ACCESSORIES, CAT_POSES, defaultProgress, parseProgress, loadProgress, saveProgress, SKINS } from '../packages/core/src/save';
 import type { ProgressStore } from '../packages/core/src/save';
-import { findHint, solveCircuit } from '../packages/core/src/solver';
+import { findHint, solveCircuit, solveOptimal } from '../packages/core/src/solver';
 
 function unlocked() {
   const progress = defaultProgress();
@@ -20,7 +20,7 @@ function finish(session: GameSession, rotations = referenceRotations(session.lev
     if (!canRotateTile(tile)) continue;
     const count = tile.linkGroup
       ? ((rotations[cell] - session.rotations[cell]) % 4 + 4) % 4
-      : turnsToMask(tile.kind, session.rotations[cell], rotateMask(BASE_MASK[tile.kind], rotations[cell]));
+      : turnsToTileRotation(tile, session.rotations[cell], rotations[cell]);
     for (let step = 0; step < count && !session.circuit.solved; step++) session.rotate(cell);
   }
 }
@@ -30,9 +30,14 @@ test('all 120 campaign boards start unsolved, have a validated solution and corr
   for (const level of LEVELS) {
     assert(level.size >= 4 && level.size <= 7, `Level ${level.id} size`);
     assert(Math.abs(level.size - (4 + level.region)) <= 1, `Level ${level.id} grows gradually`);
-    assert.equal(level.tiles.filter((tile) => tile.kind === 'power').length, 1);
+    const expectedSources = level.sources?.length ?? 1;
+    assert.equal(level.tiles.filter((tile) => tile.kind === 'power').length, expectedSources, `Level ${level.id} power count`);
     assert(level.goals.length > 0);
-    assert.equal(level.tiles[level.source].initial, 0, `Power upright in level ${level.id}`);
+    if (level.sources) {
+      for (const s of level.sources) assert.equal(level.tiles[s.cell].initial, 0, `Power upright in level ${level.id}`);
+    } else {
+      assert.equal(level.tiles[level.source].initial, 0, `Power upright in level ${level.id}`);
+    }
     for (const goal of level.goals) assert.equal(level.tiles[goal].initial, 0, `Bulb upright in level ${level.id}`);
     assert.equal(evaluate(level, level.tiles.map((tile) => tile.initial)).solved, false, `Initial level ${level.id}`);
     assert.equal(evaluate(level, referenceRotations(level)).solved, true, `Solution level ${level.id}`);
@@ -44,19 +49,28 @@ test('all 120 campaign boards start unsolved, have a validated solution and corr
         seenGroups.add(tile.linkGroup);
         return sum + ((tile.solution - tile.initial + 4) % 4);
       }
-      return sum + turnsToMask(tile.kind, tile.initial, rotateMask(BASE_MASK[tile.kind], tile.solution));
+      return sum + turnsToTileRotation(tile, tile.initial, tile.solution);
     }, 0);
     assert.equal(level.reference, reference);
     assert(level.reference > 0);
+    assert(level.par > 0 && level.par <= level.reference, `Level ${level.id} par=${level.par} <= reference=${level.reference}`);
     const session = new GameSession(unlocked());
     session.load(level.id - 1);
     let wins = 0;
     session.subscribe((change) => { if (change.type === 'win') wins++; });
     finish(session);
     assert.equal(session.phase, 'won', `Playable solution ${level.id}`);
-    assert.equal(session.earned, 3);
+    assert.equal(session.earned, score(session.moves, level.par, false));
     assert.equal(wins, 1, `One completion event ${level.id}`);
     assert.equal(session.rotate(level.source), false);
+    if (level.par < level.reference) {
+      const optSession = new GameSession(unlocked());
+      optSession.load(level.id - 1);
+      finish(optSession, solveOptimal(level).rotations);
+      assert.equal(optSession.phase, 'won');
+      assert.equal(optSession.moves, level.par);
+      assert.equal(optSession.earned, 3);
+    }
   }
 });
 
@@ -395,6 +409,7 @@ test('tactical tools cap at 2 uses per level attempt, persist across resume, and
     source: 0,
     goals: [15],
     reference: 3,
+    par: 3,
     tiles: [
       { kind: 'power', initial: 0, solution: 0, required: true },
       { kind: 'rock', initial: 0, solution: 0, required: false },

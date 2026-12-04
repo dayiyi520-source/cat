@@ -12,6 +12,7 @@
     "build": "npm run build -w @circuit/web",
     "lint": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
+    "precompute:par": "tsx tools/precompute-par.ts",
     "build:wechat": "node tools/build-wechat.mjs"
   },
   "devDependencies": {

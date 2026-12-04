@@ -18,6 +18,7 @@ export const ANALYTICS_EVENTS = [
   'endless_end',
   'share',
   'upgrade_pick',
+  'upgrade_reroll',
   'quest_claim',
   'achievement_claim',
   'event_start',

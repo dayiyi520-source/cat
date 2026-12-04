@@ -221,6 +221,7 @@ test('Dedicated drill, wrench, and screwdriver tool sequences keep tools above h
     source: 0,
     goals: [3],
     reference: 3,
+    par: 3,
     tiles: [
       { kind: 'power', initial: 0, solution: 0, required: true },
       { kind: 'rock', initial: 0, solution: 0, required: false },
@@ -363,6 +364,7 @@ test('Dynamic weather equips raincoat, activates lamp warming mood, scales tool 
     source: 0,
     goals: [3],
     reference: 3,
+    par: 3,
     tiles: [
       { kind: 'power', initial: 0, solution: 0, required: true },
       { kind: 'rock', initial: 0, solution: 0, required: false },

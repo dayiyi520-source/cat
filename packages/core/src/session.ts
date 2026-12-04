@@ -1,5 +1,5 @@
 import { LEVELS } from './campaign';
-import { canRotateTile, evaluate, linkedCells, score, tileMask } from './rules';
+import { canRotateTile, evaluate, linkedCells, score, tilePorts } from './rules';
 import type { Circuit, Level, ToolKind } from './rules';
 import {
   calendarDayDiff, CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, isItemUnlocked, isSkinUnlocked, refreshDaily,
@@ -209,6 +209,15 @@ export class GameSession {
     this.emit({ type: 'load' });
   }
 
+  refundRunSteps(amount: number): number {
+    if (!this.run || this.run.steps === null || this.phase !== 'playing') return 0;
+    const added = Math.max(0, Math.round(amount));
+    if (added <= 0) return 0;
+    this.run.steps += added;
+    this.emit({ type: 'settings' });
+    return added;
+  }
+
   private enterStage(): void {
     this.resetWorking();
     const level = this.level;
@@ -298,7 +307,7 @@ export class GameSession {
     change.newlyEdges = this.circuit.edges.filter(([a, b]) => !prevEdgeKeys.has(`${Math.min(a, b)}-${Math.max(a, b)}`));
     if (this.circuit.solved && this.phase !== 'won') {
       this.phase = 'won';
-      this.earned = score(this.moves, this.level.reference, this.usedHint);
+      this.earned = score(this.moves, this.level.par, this.usedHint);
       if (this.run) {
         this.run.streak += 1;
         this.run.best = Math.max(this.run.best, this.run.streak);
@@ -322,9 +331,12 @@ export class GameSession {
 
   applyHint(hint: Hint | null, revision: number): boolean {
     if (!this.active || revision !== this.revision || !hint) return false;
-    if (!canRotateTile(this.level.tiles[hint.cell]) || this.circuit.lit.has(hint.bulb)
+    const hintTile = this.level.tiles[hint.cell];
+    const curPorts = tilePorts(hintTile, this.rotations[hint.cell]);
+    const solPorts = tilePorts(hintTile, hint.solution[hint.cell]);
+    if (!canRotateTile(hintTile) || this.circuit.lit.has(hint.bulb)
       || !evaluate(this.level, hint.solution).solved
-      || tileMask(this.level.tiles[hint.cell], this.rotations[hint.cell]) === tileMask(this.level.tiles[hint.cell], hint.solution[hint.cell])) return false;
+      || (curPorts.inMask === solPorts.inMask && curPorts.outMask === solPorts.outMask)) return false;
     this.hint = hint;
     this.hintBusy = false;
     this.usedHint = true;
@@ -390,17 +402,12 @@ export class GameSession {
       this.store();
       return true;
     }
-    if (this.progress.hintCredits > 0) {
-      this.progress.hintCredits -= 1;
-      this.store();
-      return true;
-    }
     return false;
   }
 
-  addHintCredit(count = 1): void {
+  addDailyHint(count = 1): void {
     const amount = Math.max(1, Math.round(count));
-    this.progress.hintCredits = Math.min(999, this.progress.hintCredits + amount);
+    this.progress.dailyHints = Math.min(99, this.progress.dailyHints + amount);
     this.store();
     this.emit({ type: 'settings' });
   }
@@ -462,7 +469,7 @@ export class GameSession {
   }
 
   get prestigeCost(): number | null {
-    return this.prestigeLevel >= PRESTIGE.maxLevel ? null : prestigeCost(this.prestigeLevel);
+    return prestigeCost(this.prestigeLevel);
   }
 
   buyPrestige(): boolean {
@@ -525,7 +532,7 @@ export class GameSession {
     efficiencyMultiplier = 1,
     dayKey?: string,
     target: 'all' | 'coins' | 'shards' = 'all',
-  ): { coins: number; shards: number; forgedTool: ToolKind | null } | null {
+  ): { coins: number; shards: number } | null {
     this.syncHouseProduction(nowMs, efficiencyMultiplier, dayKey);
     const coins = target === 'shards' ? 0 : Math.floor(this.progress.houseVaultCoins);
     const shards = target === 'coins' ? 0 : Math.floor(this.progress.houseVaultShards);
@@ -536,22 +543,12 @@ export class GameSession {
     }
     if (shards > 0) {
       this.progress.houseVaultShards = Math.round((this.progress.houseVaultShards - shards) * 1000) / 1000;
-      this.progress.toolFragments = Math.min(99, this.progress.toolFragments + shards);
       this.progress.gearShards = Math.min(999, this.progress.gearShards + shards);
-    }
-    let forgedTool: ToolKind | null = null;
-    const pool: ToolKind[] = ['drill', 'patch', 'wrench'];
-    while (this.progress.toolFragments >= 3) {
-      this.progress.toolFragments -= 3;
-      const picked = pool.reduce((best, cur) =>
-        this.progress.tools[cur] < this.progress.tools[best] ? cur : best, pool[0]);
-      this.progress.tools[picked] = Math.min(999, this.progress.tools[picked] + 1);
-      forgedTool = picked;
     }
     this.progress.houseLastCollectAt = Math.max(0, Math.round(nowMs));
     this.store();
     this.emit({ type: 'house' });
-    return { coins, shards, forgedTool };
+    return { coins, shards };
   }
 
   refreshDailyBox(day: string): boolean {
@@ -574,11 +571,6 @@ export class GameSession {
     this.progress.dailyBoxOpened = 1;
     this.progress.coins += power;
     this.progress.gearShards = Math.min(999, this.progress.gearShards + ECONOMY_WEIGHTS.coins.dailyBoxGearShards);
-    this.progress.hintFragments = Math.min(9, this.progress.hintFragments + 1);
-    if (this.progress.hintFragments >= 3) {
-      this.progress.hintFragments -= 3;
-      this.progress.hintCredits += 1;
-    }
     this.store();
     this.emit({ type: 'box' });
     return { power, fragments: this.progress.gearShards };
@@ -602,11 +594,6 @@ export class GameSession {
       bonus = calculateDailyCompletionBonus(this.housePowerBonus);
       this.progress.coins += bonus;
       this.progress.gearShards = Math.min(999, this.progress.gearShards + ECONOMY_WEIGHTS.coins.dailyCompletionGearShards);
-      this.progress.hintFragments = Math.min(9, this.progress.hintFragments + 1);
-      if (this.progress.hintFragments >= 3) {
-        this.progress.hintFragments -= 3;
-        this.progress.hintCredits += 1;
-      }
 
       if (activeDay && this.progress.dailyLastCompletedDay !== activeDay) {
         const gap = this.progress.dailyLastCompletedDay
@@ -981,12 +968,10 @@ export class GameSession {
       tile.locked = false;
       tile.linkGroup = undefined;
     }
-    this.moves++;
     this.revision++;
     this.hint = null;
     this.hintBusy = false;
     this.reconcile({ type: 'tool', cell, toolUsed: tool });
-    if (this.run && this.phase === 'playing' && this.run.steps !== null && this.moves >= this.run.steps) this.fail('steps');
     return true;
   }
 

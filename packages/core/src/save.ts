@@ -1,5 +1,5 @@
 import { LEVELS } from './campaign';
-import { ECONOMY_COSTS, ECONOMY_WEIGHTS } from './economy';
+import { ECONOMY_COSTS, ECONOMY_WEIGHTS, PRESTIGE } from './economy';
 import { HOUSE_IDS } from './house';
 import { ACHIEVEMENTS, FIRST_WEEK_QUESTS } from './goals';
 import type { ToolKind } from './rules';
@@ -107,7 +107,6 @@ export interface Progress {
   reducedMotion: boolean;
   resume: Resume | null;
   coins: number;
-  hintCredits: number;
   dailyHints: number;
   hintDay: string;
   dailyDay: string;
@@ -124,7 +123,6 @@ export interface Progress {
   weeklyWeekKey: string;
   weeklyStampDay: string;
   weeklyMakeupUsed: boolean;
-  hintFragments: number;
   house: string[];
   houseExpansionLevel: number;
   prestigeLevel: number;
@@ -134,7 +132,6 @@ export interface Progress {
   houseCapDay: string;
   houseDailyCoins: number;
   houseDailyShards: number;
-  toolFragments: number;
   gearShards: number;
   weatherPreset: WeatherPreset;
   adDay: string;
@@ -174,6 +171,8 @@ export const TUTORIAL_FLAGS = {
   pit: 4,
   lock: 8,
   link: 16,
+  oneWay: 32,
+  color: 64,
 } as const;
 export type TutorialFlag = (typeof TUTORIAL_FLAGS)[keyof typeof TUTORIAL_FLAGS];
 
@@ -259,17 +258,17 @@ export function defaultProgress(): Progress {
     lastLevel: 0, skin: 'sunlight', catAccessory: 'none', catOutfit: 'default', catVictoryPose: 'celebrate', catFailPose: 'idle', unlockedItems: [],
     tools: { drill: 3, patch: 3, wrench: 3 },
     muted: false, reducedMotion: false, resume: null,
-    coins: 0, hintCredits: 0, dailyHints: 3, hintDay: '',
+    coins: 0, dailyHints: 3, hintDay: '',
     dailyDay: '', dailyCleared: 0, dailyRewarded: false, bestEndless: 0,
     dailyBoxDay: '', dailyBoxOpened: 0,
     dailyStreak: 0, dailyLastCompletedDay: '', weeklyStreak: 0, weeklyMidClaimed: false, weeklyRewardClaimed: false,
     weeklyWeekKey: '', weeklyStampDay: '', weeklyMakeupUsed: false,
-    hintFragments: 0, house: [],
+    house: [],
     houseExpansionLevel: 0,
     prestigeLevel: 0,
     houseLastCollectAt: 0, houseVaultCoins: 0, houseVaultShards: 0,
     houseCapDay: '', houseDailyCoins: 0, houseDailyShards: 0,
-    toolFragments: 0, gearShards: 0,
+    gearShards: 0,
     weatherPreset: 'auto',
     adDay: '', adRewarded: 0, adRewardedAt: 0, adInterstitialAt: 0,
     tutorialFlags: 0,
@@ -303,6 +302,32 @@ const integer = (value: unknown, low: number, high: number): value is number =>
 const nonNegFloat = (value: unknown, high: number): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= high;
 
+const MAX_COINS = 10_000_000;
+
+const nonNegIntValue = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+
+/**
+ * One-time migration for legacy saves:
+ * - toolFragments -> 20 coins each
+ * - hintFragments -> 10 coins each
+ * - hintCredits -> 30 coins each
+ * - prestigeLevel > PRESTIGE.maxLevel (8) clamped to 8 without deducting resources
+ * Legacy keys are not copied onto Progress so the next write strips them permanently.
+ */
+function migrateLegacyProgress(data: Record<string, unknown>, base: Progress): void {
+  const migratedCoins =
+    nonNegIntValue(data.toolFragments) * 20
+    + nonNegIntValue(data.hintFragments) * 10
+    + nonNegIntValue(data.hintCredits) * 30;
+  if (migratedCoins > 0) {
+    base.coins = Math.min(MAX_COINS, base.coins + migratedCoins);
+  }
+  if (typeof data.prestigeLevel === 'number' && Number.isInteger(data.prestigeLevel) && data.prestigeLevel >= 0) {
+    base.prestigeLevel = Math.min(PRESTIGE.maxLevel, data.prestigeLevel);
+  }
+}
+
 export function parseProgress(raw: string | null): Progress {
   const base = defaultProgress();
   if (!raw) return base;
@@ -315,8 +340,7 @@ export function parseProgress(raw: string | null): Progress {
     if (integer(data.lastLevel, 0, base.unlocked - 1)) base.lastLevel = data.lastLevel;
     base.muted = data.muted === true;
     base.reducedMotion = data.reducedMotion === true;
-    if (integer(data.coins, 0, 10_000_000)) base.coins = data.coins;
-    if (integer(data.hintCredits, 0, 999)) base.hintCredits = data.hintCredits;
+    if (integer(data.coins, 0, MAX_COINS)) base.coins = data.coins;
     if (integer(data.dailyHints, 0, 99)) base.dailyHints = data.dailyHints;
     if (typeof data.hintDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.hintDay)) base.hintDay = data.hintDay;
     if (typeof data.dailyDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.dailyDay)) base.dailyDay = data.dailyDay;
@@ -333,18 +357,16 @@ export function parseProgress(raw: string | null): Progress {
     if (typeof data.weeklyWeekKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.weeklyWeekKey)) base.weeklyWeekKey = data.weeklyWeekKey;
     if (typeof data.weeklyStampDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.weeklyStampDay)) base.weeklyStampDay = data.weeklyStampDay;
     base.weeklyMakeupUsed = data.weeklyMakeupUsed === true;
-    if (integer(data.hintFragments, 0, 9)) base.hintFragments = data.hintFragments;
     if (Array.isArray(data.house)) base.house = (data.house as unknown[]).filter((id): id is string => typeof id === 'string' && HOUSE_IDS.includes(id));
     if (integer(data.houseExpansionLevel, 0, 6)) base.houseExpansionLevel = data.houseExpansionLevel;
-    if (integer(data.prestigeLevel, 0, 20)) base.prestigeLevel = data.prestigeLevel;
     if (integer(data.houseLastCollectAt, 0, 10_000_000_000_000)) base.houseLastCollectAt = data.houseLastCollectAt;
     if (nonNegFloat(data.houseVaultCoins, 9999)) base.houseVaultCoins = Math.round(data.houseVaultCoins * 1000) / 1000;
     if (nonNegFloat(data.houseVaultShards, 99)) base.houseVaultShards = Math.round(data.houseVaultShards * 1000) / 1000;
     if (typeof data.houseCapDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.houseCapDay)) base.houseCapDay = data.houseCapDay;
     if (nonNegFloat(data.houseDailyCoins, 9999)) base.houseDailyCoins = Math.round(data.houseDailyCoins * 1000) / 1000;
     if (nonNegFloat(data.houseDailyShards, 99)) base.houseDailyShards = Math.round(data.houseDailyShards * 1000) / 1000;
-    if (integer(data.toolFragments, 0, 99)) base.toolFragments = data.toolFragments;
     if (integer(data.gearShards, 0, 999)) base.gearShards = data.gearShards;
+    migrateLegacyProgress(data as Record<string, unknown>, base);
     if (isWeatherPreset(data.weatherPreset)) base.weatherPreset = data.weatherPreset;
     if (typeof data.adDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.adDay)) base.adDay = data.adDay;
     if (integer(data.adRewarded, 0, 999)) base.adRewarded = data.adRewarded;

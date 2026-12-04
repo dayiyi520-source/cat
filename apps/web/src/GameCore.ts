@@ -1,5 +1,5 @@
 import { LEVELS, LEVELS_PER_REGION } from '@circuit/core/campaign';
-import { generateLevel } from '@circuit/core/generate';
+import { endlessStageProfile, generateLevel } from '@circuit/core/generate';
 import {
   ACCESSORY_NAMES, CAT_SCENE_LINES, levelName, OUTFIT_NAMES, POSE_NAMES, REGION_NAMES, SKIN_NAMES, text,
 } from '@circuit/core/i18n';
@@ -8,8 +8,8 @@ import { REGIONS } from '@circuit/core/levels';
 import { canRotateTile, evaluate, score } from '@circuit/core/rules';
 import type { Level, ToolKind } from '@circuit/core/rules';
 import {
-  CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, calendarDayDiff, isItemUnlocked, isSkinUnlocked, loadProgress, SAVE_KEY, saveProgress, SKINS,
-  SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, TUTORIAL_FLAGS, totalStars,
+  CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, DAILY_HINTS, calendarDayDiff, isItemUnlocked, isSkinUnlocked, loadProgress, SAVE_KEY,
+  saveProgress, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, TUTORIAL_FLAGS, totalStars,
 } from '@circuit/core/save';
 import type { CatPoseId, Progress, ProgressStore, SmelterRecipe } from '@circuit/core/save';
 import { GameSession } from '@circuit/core/session';
@@ -181,6 +181,8 @@ export class GameCore {
   private runSeed = 0;
   runModifier = '';
   runFreeReviveUsed = false;
+  runUpgradeRerollUsed = false;
+  bulbStepRefundedThisStage = 0;
   runUpgradeState: RunUpgradeState = createRunUpgradeState();
   upgradeChoices: RunUpgradeId[] = [];
   runCoinsEarned = 0;
@@ -199,7 +201,13 @@ export class GameCore {
   private regions: HitRegion[] = [];
   private touchDownPt: TouchPoint | null = null;
   private touchLastPt: TouchPoint | null = null;
-  private draggingScroll = false;
+  draggingScroll = false;
+  pressedRegionId: string | null = null;
+  tapPulseId: string | null = null;
+  tapPulseTtl = 0;
+  readonly tapPulseDuration = 0.22;
+  soundSwitchPos = 1;
+  motionSwitchPos = 0;
 
   constructor(private adapter: PlatformAdapter) {
     const store: ProgressStore = {
@@ -244,6 +252,8 @@ export class GameCore {
       this.session.setOverlay('intro');
     }
     this.adapter.setMuted(this.session.progress.muted);
+    this.soundSwitchPos = this.session.progress.muted ? 0 : 1;
+    this.motionSwitchPos = this.session.progress.reducedMotion ? 1 : 0;
     this.syncTitle();
     this.syncAnglesFromSession(true);
 
@@ -434,6 +444,17 @@ export class GameCore {
       this.pulseToolHint = 'wrench';
       this.pulseToolHintTtl = 6;
       this.showCatSpeech(this.t('tutorialLink'), 'salute', 4.8);
+      return;
+    }
+    const oneWay = tiles.findIndex((tile) => tile.kind === 'oneWay');
+    if (oneWay >= 0 && !this.session.hasTutorial(TUTORIAL_FLAGS.oneWay)) {
+      this.session.markTutorial(TUTORIAL_FLAGS.oneWay);
+      this.showCatSpeech(this.t('tutorialOneWay'), 'salute', 5.2);
+      return;
+    }
+    if ((this.session.level.sources?.length ?? 0) > 1 && !this.session.hasTutorial(TUTORIAL_FLAGS.color)) {
+      this.session.markTutorial(TUTORIAL_FLAGS.color);
+      this.showCatSpeech(this.t('tutorialColor'), 'salute', 5.4);
     }
   }
 
@@ -577,6 +598,9 @@ export class GameCore {
 
     if (change.type === 'load' || change.type === 'restart' || change.type === 'shuffle') {
       this.armedTool = null;
+      if (change.type === 'load' || change.type === 'restart') {
+        this.bulbStepRefundedThisStage = 0;
+      }
       this.pendingOverlay = null;
       this.pendingOverlayTtl = 0;
       this.firstClearBeforeWin = !this.session.running && this.session.progress.stars[this.session.levelIndex] === 0;
@@ -678,6 +702,19 @@ export class GameCore {
         this.catPose = 'celebrate';
         this.catPoseTtl = 1.4;
       }
+      if (
+        this.session.run?.kind === 'endless'
+        && this.runUpgradeState.bulbStep
+        && this.session.phase === 'playing'
+        && (change.type === 'rotate' || change.type === 'tool')
+      ) {
+        const refund = Math.min(2 - this.bulbStepRefundedThisStage, change.newlyLit.length);
+        if (refund > 0) {
+          this.bulbStepRefundedThisStage += refund;
+          const added = this.session.refundRunSteps(refund);
+          if (added > 0) this.showToast(this.t('upgradeBulbStepToast', { count: added }));
+        }
+      }
       if (this.session.screen === 'game' && change.type !== 'win') {
         const line = this.session.mode === 'daily'
           ? this.weatherSpeechText(this.getWeatherState())
@@ -703,11 +740,12 @@ export class GameCore {
       if (this.session.running && this.session.run) {
         const isHardMod = this.runModifier === 'tactical' || this.runModifier === 'timed';
         if (this.session.run.kind === 'endless') {
+          const noHintMult = this.runUpgradeState.noHintPower && !this.session.usedHint ? 1.3 : 1;
           this.runCoinsEarned = Math.round(
             applyHousePowerBonus(
               calculateEndlessStageReward(this.session.run.stage, isHardMod, weatherBonusPct),
               house,
-            ) * (1 + this.runUpgradeState.powerPct / 100) * this.prestigePowerMultiplier(),
+            ) * (1 + this.runUpgradeState.powerPct / 100) * this.prestigePowerMultiplier() * noHintMult,
           );
           if (this.session.run.streak > this.session.progress.bestEndless) {
             this.runNewRecord = true;
@@ -1168,11 +1206,7 @@ export class GameCore {
     this.houseCollectFlashTtl = 1.4;
     this.catPose = 'celebrate';
     this.catPoseTtl = 2.2;
-    if (res.forgedTool) {
-      const toolLabel = this.t(res.forgedTool === 'drill' ? 'toolDrill' : res.forgedTool === 'patch' ? 'toolPatch' : 'toolWrench');
-      const shardNotice = res.shards > 0 ? `${this.t('atticCollectShards', { shards: res.shards })} · ` : '';
-      this.showToast(`${shardNotice}${this.t('atticForged', { tool: toolLabel })}`);
-    } else if (res.coins > 0 && res.shards > 0) {
+    if (res.coins > 0 && res.shards > 0) {
       this.showToast(this.t('atticCollectBoth', { coins: res.coins, shards: res.shards }));
     } else if (res.shards > 0) {
       this.showToast(this.t('atticCollectShards', { shards: res.shards }));
@@ -1191,7 +1225,6 @@ export class GameCore {
     dailyShards: number;
     vaultCoins: number;
     vaultShards: number;
-    toolFragments: number;
     actionsCount: number;
   } {
     const owned = this.session.progress.house;
@@ -1216,7 +1249,6 @@ export class GameCore {
       dailyShards: sameDay ? Math.floor(this.session.progress.houseDailyShards) : 0,
       vaultCoins: Math.floor(this.session.progress.houseVaultCoins),
       vaultShards: Math.floor(this.session.progress.houseVaultShards),
-      toolFragments: this.session.progress.toolFragments,
       actionsCount: litCount,
     };
   }
@@ -1326,6 +1358,20 @@ export class GameCore {
     if (this.houseCollectFlashTtl > 0) this.houseCollectFlashTtl = Math.max(0, this.houseCollectFlashTtl - dt);
     if (this.smelterFlashTtl > 0) this.smelterFlashTtl = Math.max(0, this.smelterFlashTtl - dt);
     if (this.weeklyGoldBurstTtl > 0) this.weeklyGoldBurstTtl = Math.max(0, this.weeklyGoldBurstTtl - dt);
+    if (this.tapPulseTtl > 0) {
+      this.tapPulseTtl = Math.max(0, this.tapPulseTtl - dt);
+      if (this.tapPulseTtl === 0) this.tapPulseId = null;
+    }
+    const targetSound = this.session.progress.muted ? 0 : 1;
+    const targetMotion = this.session.progress.reducedMotion ? 1 : 0;
+    if (this.session.progress.reducedMotion) {
+      this.soundSwitchPos = targetSound;
+      this.motionSwitchPos = targetMotion;
+    } else {
+      const swLerp = Math.min(1, dt * 16);
+      this.soundSwitchPos += (targetSound - this.soundSwitchPos) * swLerp;
+      this.motionSwitchPos += (targetMotion - this.motionSwitchPos) * swLerp;
+    }
     if (this.weeklyAnimDuration > 0 && this.weeklyAnimElapsed < this.weeklyAnimDuration) {
       this.weeklyAnimElapsed = Math.min(this.weeklyAnimDuration, this.weeklyAnimElapsed + dt);
       if (this.weeklyAnimElapsed >= this.weeklyAnimDuration) {
@@ -1507,6 +1553,9 @@ export class GameCore {
     this.touchDownPt = pt;
     this.touchLastPt = pt;
     this.draggingScroll = false;
+    const hit = this.hitTest(pt);
+    this.pressedRegionId = hit?.id ?? null;
+    if (hit) this.hoveredRegionId = hit.id;
   }
 
   handleTouchMove(pt: TouchPoint): void {
@@ -1519,6 +1568,7 @@ export class GameCore {
     const stepDy = pt.y - this.touchLastPt.y;
     if (totalDy > 8 && (this.session.screen === 'levels' || this.session.overlay === 'skins' || this.session.overlay === 'progress')) {
       this.draggingScroll = true;
+      this.pressedRegionId = null;
       this.applyScroll(-stepDy);
     }
     this.touchLastPt = pt;
@@ -1529,10 +1579,15 @@ export class GameCore {
     this.touchDownPt = null;
     this.touchLastPt = null;
     this.draggingScroll = false;
+    this.pressedRegionId = null;
     if (wasDragging || !this.ready) return;
 
     const hit = this.hitTest(pt);
     if (hit) {
+      if (!this.session.progress.reducedMotion) {
+        this.tapPulseId = hit.id;
+        this.tapPulseTtl = this.tapPulseDuration;
+      }
       hit.onTap();
     }
   }
@@ -1783,6 +1838,7 @@ export class GameCore {
     locked: boolean;
     unlockDay: number;
     reward: string;
+    rewardSpec: GoalReward;
   }[] {
     const defs = kind === 'quests' ? FIRST_WEEK_QUESTS : ACHIEVEMENTS;
     const claimedIds = kind === 'quests' ? this.session.progress.questClaimed : this.session.progress.achievementClaimed;
@@ -1800,8 +1856,24 @@ export class GameCore {
         locked: kind === 'quests' && this.getWeekDay() < unlockDay,
         unlockDay,
         reward: this.goalRewardLabel(def.reward),
+        rewardSpec: def.reward,
       };
     });
+  }
+
+  tapGoalCard(kind: 'quests' | 'achievements', id: string): void {
+    const row = this.getGoalRows(kind).find((entry) => entry.id === id);
+    if (!row) return;
+    if (row.locked) {
+      this.play('locked');
+      this.showToast(this.t('goalUnlockDay', { day: row.unlockDay }));
+      return;
+    }
+    if (row.complete && !row.claimed) {
+      this.claimGoal(kind, id);
+      return;
+    }
+    this.play('select');
   }
 
   claimGoal(kind: 'quests' | 'achievements', id: string): boolean {
@@ -1888,12 +1960,14 @@ export class GameCore {
   toggleMuted(): void {
     const next = !this.session.progress.muted;
     this.session.setMuted(next);
+    if (!next) this.play('select');
     this.track('settings_change', { key: 'muted', value: next });
   }
 
   toggleReducedMotion(): void {
     const next = !this.session.progress.reducedMotion;
     this.session.setReducedMotion(next);
+    this.play('select');
     this.track('settings_change', { key: 'motion', value: next });
   }
 
@@ -1988,6 +2062,8 @@ export class GameCore {
     this.play('select');
     this.armedTool = null;
     this.runFreeReviveUsed = false;
+    this.runUpgradeRerollUsed = false;
+    this.bulbStepRefundedThisStage = 0;
     this.runUpgradeState = createRunUpgradeState();
     this.upgradeChoices = [];
     this.dailyBoxClaimReward = null;
@@ -2082,9 +2158,44 @@ export class GameCore {
     this.trackLevelStart();
   }
 
+  private ownedOneTimeUpgrades(): RunUpgradeId[] {
+    const owned: RunUpgradeId[] = [];
+    if (this.runUpgradeState.bulbStep) owned.push('bulbStep');
+    if (this.runUpgradeState.noHintPower) owned.push('noHintPower');
+    return owned;
+  }
+
   private openRunUpgrade(): void {
-    this.upgradeChoices = rollRunUpgrades(3);
+    this.upgradeChoices = rollRunUpgrades(3, this.ownedOneTimeUpgrades());
     this.session.setOverlay('upgrade');
+  }
+
+  canRerollRunUpgrade(): boolean {
+    return this.session.run?.kind === 'endless'
+      && this.session.overlay === 'upgrade'
+      && !this.runUpgradeRerollUsed
+      && this.canWatchRewarded();
+  }
+
+  async rerollRunUpgrades(): Promise<boolean> {
+    if (!this.canRerollRunUpgrade()) return false;
+    this.play('select');
+    const ok = await this.showRewarded('upgrade-reroll');
+    if (!ok) {
+      this.showToast(this.t('adUnavailable'));
+      return false;
+    }
+    this.runUpgradeRerollUsed = true;
+    const owned = this.ownedOneTimeUpgrades();
+    const avoid = [...new Set<RunUpgradeId>([...this.upgradeChoices, ...owned])];
+    let nextChoices = rollRunUpgrades(3, avoid);
+    if (nextChoices.length < 3) {
+      nextChoices = rollRunUpgrades(3, owned);
+    }
+    this.upgradeChoices = nextChoices;
+    this.showToast(this.t('upgradeRerolled'));
+    this.track('upgrade_reroll', { stage: (this.session.run?.stage ?? 0) + 1 });
+    return true;
   }
 
   getRunUpgradeChoices(): { id: RunUpgradeId; icon: string; title: string; desc: string }[] {
@@ -2104,7 +2215,7 @@ export class GameCore {
       const tool = pool[Math.floor(Math.random() * pool.length)];
       this.session.addTool(tool, 1);
     } else if (id === 'hint') {
-      this.session.addHintCredit(1);
+      this.session.addDailyHint(1);
     }
     this.showToast(this.t('upgradePickToast', { name: this.t(def.titleKey) }));
     this.track('upgrade_pick', { upgrade: id, stage: this.session.run.stage + 1 });
@@ -2122,6 +2233,8 @@ export class GameCore {
     let links = 0;
     let rocks = 0;
     let pits = 0;
+    let oneWay = 0;
+    let color = false;
     let seed: number;
     let modifier = 'none';
 
@@ -2151,22 +2264,19 @@ export class GameCore {
       const pool = ['none', 'tight', 'crowded'];
       modifier = pool[seed % pool.length] ?? 'none';
     } else {
-      const isTactical = index > 0 && index % 4 === 3;
-      size = 4 + Math.min(3, Math.floor(index / 4));
-      bulbs = 1 + Math.min(3, Math.floor(index / 3));
-      obstacles = Math.min(2, Math.floor(index / 3));
-      locked = isTactical ? Math.max(2, Math.min(4, Math.floor(index / 2) + 1)) : (index >= 1 ? Math.min(3, Math.floor(index / 2)) : 0);
-      bridges = (index >= 3 || isTactical) && size >= 5 ? 1 : 0;
-      links = index >= 4 && size >= 5 ? Math.min(2, Math.floor((index - 2) / 3)) : 0;
-      rocks = isTactical ? Math.max(1, Math.min(3, Math.floor(index / 3) + 1)) : (index >= 1 ? Math.min(2, Math.floor(index / 3)) : 0);
-      pits = isTactical ? Math.max(1, Math.min(2, Math.floor(index / 4) + 1)) : (index >= 2 ? Math.min(2, Math.floor(index / 4)) : 0);
-      seed = this.runSeed + index * 7919;
-      if (isTactical) {
-        modifier = 'tactical';
-      } else {
-        const pool = ['none', 'tight', 'timed', 'crowded'];
-        modifier = pool[seed % pool.length] ?? 'none';
-      }
+      const profile = endlessStageProfile(index, this.runSeed);
+      size = profile.size;
+      bulbs = profile.bulbs;
+      obstacles = profile.obstacles;
+      locked = profile.locked;
+      bridges = profile.bridges;
+      links = profile.links;
+      rocks = profile.rocks;
+      pits = profile.pits;
+      oneWay = profile.oneWay;
+      color = profile.color;
+      seed = profile.seed;
+      modifier = profile.modifier;
     }
 
     if (modifier === 'crowded') {
@@ -2197,11 +2307,11 @@ export class GameCore {
       : kind === 'event'
         ? Math.min(3, 1 + index)
         : Math.min(3, Math.max(0, size - 4));
-    const level = generateLevel(seed, { size, bulbs, obstacles, rocks, pits, bridges, locked, links, name, region });
+    const level = generateLevel(seed, { size, bulbs, obstacles, rocks, pits, bridges, locked, links, oneWay, color, name, region });
     const baseSteps = kind === 'event'
       ? Math.max(level.reference + 10, Math.ceil(level.reference * 1.9))
       : modifier === 'tight'
-        ? Math.max(level.reference + 3, Math.ceil(level.reference * 1.45))
+        ? Math.max(level.reference + 4, Math.ceil(level.reference * 1.45))
         : Math.max(level.reference + 8, Math.ceil(level.reference * 1.9));
     const steps = baseSteps + buffs.extraSteps + (kind === 'endless' ? this.runUpgradeState.stepBonus : 0);
     const baseTime = kind === 'endless'
@@ -2317,12 +2427,8 @@ export class GameCore {
     return Math.max(0, this.session.progress.dailyHints);
   }
 
-  get hintCreditLeft(): number {
-    return Math.max(0, this.session.progress.hintCredits);
-  }
-
-  get hintCoinPrice(): number {
-    return AD_CONFIG.hintCoinCost;
+  get hintFreeMax(): number {
+    return DAILY_HINTS;
   }
 
   get hintAdReward(): number {
@@ -2364,14 +2470,14 @@ export class GameCore {
       return;
     }
     this.session.refreshDailyHints(this.adapter.getDayKey());
-    if (this.hintFreeLeft <= 0 && this.hintCreditLeft <= 0) {
+    if (this.hintFreeLeft <= 0) {
       this.openHintAsk();
       return;
     }
     this.performHint('free');
   }
 
-  private performHint(source: 'free' | 'ad' | 'coins'): void {
+  private performHint(source: 'free' | 'ad'): void {
     this.armedTool = null;
     this.session.hintBusy = true;
     const rev = this.session.revision;
@@ -2401,19 +2507,6 @@ export class GameCore {
     this.session.setOverlay('hintAsk');
   }
 
-  buyHintWithCoins(): void {
-    if (this.session.overlay !== 'hintAsk') return;
-    const cost = AD_CONFIG.hintCoinCost;
-    if (!this.session.spendCoins(cost)) {
-      this.showToast(this.t('needCoins', { count: Math.max(0, cost - this.session.progress.coins) }));
-      return;
-    }
-    this.track('coin_spend', { amount: cost, source: 'hint' });
-    this.session.addHintCredit(1);
-    this.session.setOverlay(null);
-    this.requestHint();
-  }
-
   async watchHintAd(): Promise<void> {
     if (this.session.overlay !== 'hintAsk') return;
     if (!this.canWatchRewarded()) {
@@ -2425,9 +2518,9 @@ export class GameCore {
       this.showToast(this.t('adUnavailable'));
       return;
     }
-    this.session.addHintCredit(AD_CONFIG.hintAdReward);
+    this.session.addDailyHint(AD_CONFIG.hintAdReward);
     this.session.setOverlay(null);
-    this.requestHint();
+    this.performHint('ad');
   }
 
   doubleClaimLabel(): string {
@@ -2532,7 +2625,7 @@ export class GameCore {
   }
 
   getAttemptStars(): number {
-    return score(this.session.moves, this.session.level.reference, this.session.usedHint);
+    return score(this.session.moves, this.session.level.par, this.session.usedHint);
   }
 
   getLevelSubtitle(): string {
