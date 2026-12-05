@@ -295,7 +295,7 @@ export interface TownRequest {
 export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   {
     id: 'cafe-neon',
-    catEmoji: '☕',
+    catEmoji: 'bowl',
     resident: '咖啡厅波斯猫',
     title: '修复招牌霓虹灯',
     telegram: '“咖啡刚烘好，招牌熄灯客人找不到门喵！”',
@@ -303,7 +303,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'alley-lamp',
-    catEmoji: '🏮',
+    catEmoji: 'lantern',
     resident: '街角小橘子',
     title: '点亮深夜小巷路灯',
     telegram: '“夜归的小猫怕黑，麻烦把拐角路灯接亮～”',
@@ -311,7 +311,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'bakery-oven',
-    catEmoji: '🥐',
+    catEmoji: 'bowl',
     resident: '面包坊三花猫',
     title: '抢修烤箱温控电路',
     telegram: '“黄油可颂快烤焦啦，急需稳定供电！”',
@@ -319,7 +319,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'bookshop-desk',
-    catEmoji: '📚',
+    catEmoji: 'book',
     resident: '旧书店暹罗猫',
     title: '接通阅览室台灯',
     telegram: '“雨夜看画册太暗了，请帮我送一束暖光！”',
@@ -327,7 +327,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'station-signal',
-    catEmoji: '🚉',
+    catEmoji: 'bridge',
     resident: '车站布偶猫',
     title: '修复月台到站信号灯',
     telegram: '“末班猫猫列车快进站了，信号灯闪烁不停！”',
@@ -335,7 +335,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'rooftop-stars',
-    catEmoji: '✨',
+    catEmoji: 'sparkle',
     resident: '天台奶牛猫',
     title: '点亮天台星光灯串',
     telegram: '“今晚大家要在天台聚会，灯串就差这一条线！”',
@@ -343,7 +343,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'florist-warm',
-    catEmoji: '🌸',
+    catEmoji: 'pinwheel',
     resident: '花房虎斑猫',
     title: '恢复温室补光电路',
     telegram: '“寒潮要来了，小花苗需要暖灯过夜喵～”',
@@ -351,7 +351,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'oden-stall',
-    catEmoji: '🍢',
+    catEmoji: 'bowl',
     resident: '夜宵摊狸花猫',
     title: '接通关东煮暖锅灯',
     telegram: '“汤底咕嘟响着呢，摊位灯泡突然罢工啦！”',
@@ -359,7 +359,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'clock-tower',
-    catEmoji: '🕰️',
+    catEmoji: 'clock',
     resident: '钟楼长毛白猫',
     title: '校准街区报时钟楼',
     telegram: '“钟楼指针停在了八点半，全镇都在等报时！”',

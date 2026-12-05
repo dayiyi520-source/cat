@@ -26,13 +26,13 @@ export interface RunUpgradeDef {
 }
 
 export const RUN_UPGRADES: readonly RunUpgradeDef[] = [
-  { id: 'steps', icon: '👣', titleKey: 'upgradeSteps', descKey: 'upgradeStepsDesc' },
-  { id: 'time', icon: '⏱', titleKey: 'upgradeTime', descKey: 'upgradeTimeDesc' },
-  { id: 'power', icon: '⚡', titleKey: 'upgradePower', descKey: 'upgradePowerDesc' },
-  { id: 'shield', icon: '🛡', titleKey: 'upgradeShield', descKey: 'upgradeShieldDesc' },
-  { id: 'hint', icon: '💡', titleKey: 'upgradeHint', descKey: 'upgradeHintDesc' },
-  { id: 'bulbStep', icon: '🔆', titleKey: 'upgradeBulbStep', descKey: 'upgradeBulbStepDesc' },
-  { id: 'noHintPower', icon: '🔋', titleKey: 'upgradeNoHintPower', descKey: 'upgradeNoHintPowerDesc' },
+  { id: 'steps', icon: 'foot', titleKey: 'upgradeSteps', descKey: 'upgradeStepsDesc' },
+  { id: 'time', icon: 'clock', titleKey: 'upgradeTime', descKey: 'upgradeTimeDesc' },
+  { id: 'power', icon: 'bolt', titleKey: 'upgradePower', descKey: 'upgradePowerDesc' },
+  { id: 'shield', icon: 'shield', titleKey: 'upgradeShield', descKey: 'upgradeShieldDesc' },
+  { id: 'hint', icon: 'hint', titleKey: 'upgradeHint', descKey: 'upgradeHintDesc' },
+  { id: 'bulbStep', icon: 'sun', titleKey: 'upgradeBulbStep', descKey: 'upgradeBulbStepDesc' },
+  { id: 'noHintPower', icon: 'battery', titleKey: 'upgradeNoHintPower', descKey: 'upgradeNoHintPowerDesc' },
 ] as const;
 
 export const RUN_UPGRADE_LIMITS = {

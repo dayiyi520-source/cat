@@ -722,7 +722,7 @@ test('GameCore workshop sub-tabs and tech tree state integrate with cat house up
   assert.equal(game.session.overlay, 'tech');
   assert.equal(game.hasUnlockableTech(), true);
   assert.equal(game.t(game.getTechNodeMeta('feeder').bonusKey), '初始步数 +1');
-  assert.equal(game.t(game.getTechNodeMeta('pinwheel').bonusKey), '三星碎片 +1');
+  assert.equal(game.t(game.getTechNodeMeta('pinwheel').bonusKey), '三星奖励齿轮碎片 +1');
   assert.equal(game.t(game.getTechNodeMeta('shelf').bonusKey), '关卡收益 +15%');
 });
 

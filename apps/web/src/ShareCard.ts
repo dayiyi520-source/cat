@@ -148,8 +148,8 @@ export function drawShareCard(
   ctx.fillStyle = '#e2e8f0';
   ctx.font = `700 16px ${FONT}`;
   const lines = [
-    `⭐ ${data.totalStars} 星 · 🏆 ${data.cleared}/${data.total}`,
-    `🔥 连胜 ${data.streak} · ⚡ ${data.coins} 电量`,
+    ` ${data.totalStars} 星 ·  ${data.cleared}/${data.total}`,
+    ` 连胜 ${data.streak} · 电量 ${data.coins} 电量`,
   ];
   lines.forEach((line, i) => ctx.fillText(line, textX, 294 + i * 30));
 

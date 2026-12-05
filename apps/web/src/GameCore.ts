@@ -502,10 +502,9 @@ export class GameCore {
     return this.t(this.getWeatherBackdrop(w).labelKey);
   }
 
-  weatherIcon(w: WeatherState = this.getWeatherState()): string {
-    if (w.weather === 'rain') return '🌧️';
-    if (w.weather === 'snow') return '❄️';
-    return w.timeOfDay === 'night' ? '🌙' : '☀️';
+  weatherIcon(_w: WeatherState = this.getWeatherState()): string {
+    // Weather icons are drawn programmatically by CanvasRenderer.
+    return '';
   }
 
   weatherTerrainTag(w: WeatherState = this.getWeatherState()): string {
@@ -1778,13 +1777,13 @@ export class GameCore {
 
   getTechNodeMeta(id: string): { icon: string; bonusKey: TextKey; scopeKey: TextKey } {
     switch (id) {
-      case 'feeder': return { icon: '🍚', bonusKey: 'techBonusTagSteps', scopeKey: 'techNodeScopeDailyEndless' };
-      case 'post': return { icon: '🧶', bonusKey: 'techBonusTagTools', scopeKey: 'techNodeScopeAllLevels' };
-      case 'lamp': return { icon: '💡', bonusKey: 'techBonusTagLamp', scopeKey: 'techNodeScopeWeather' };
-      case 'pinwheel': return { icon: '🎡', bonusKey: 'techBonusTagPinwheel', scopeKey: 'techNodeScopeFirst3Star' };
-      case 'cushion': return { icon: '🛏', bonusKey: 'techBonusTagCushion', scopeKey: 'techNodeScopeDailyEndless' };
+      case 'feeder': return { icon: 'foot', bonusKey: 'techBonusTagSteps', scopeKey: 'techNodeScopeDailyEndless' };
+      case 'post': return { icon: 'toolbox', bonusKey: 'techBonusTagTools', scopeKey: 'techNodeScopeAllLevels' };
+      case 'lamp': return { icon: 'lamp', bonusKey: 'techBonusTagLamp', scopeKey: 'techNodeScopeWeather' };
+      case 'pinwheel': return { icon: 'pinwheel', bonusKey: 'techBonusTagPinwheel', scopeKey: 'techNodeScopeFirst3Star' };
+      case 'cushion': return { icon: 'bed', bonusKey: 'techBonusTagCushion', scopeKey: 'techNodeScopeDailyEndless' };
       case 'shelf':
-      default: return { icon: '🐟', bonusKey: 'techBonusTagShelf', scopeKey: 'techNodeScopeAllLevels' };
+      default: return { icon: 'fish', bonusKey: 'techBonusTagShelf', scopeKey: 'techNodeScopeAllLevels' };
     }
   }
 
@@ -2483,8 +2482,8 @@ export class GameCore {
   }
 
   private goalRewardLabel(reward: GoalReward): string {
-    const parts = [`+${reward.power}⚡`];
-    if (reward.shards) parts.push(`+${reward.shards}🧩`);
+    const parts = [`+${reward.power}电量`];
+    if (reward.shards) parts.push(`+${reward.shards}齿轮碎片`);
     if (reward.tool) {
       const key = reward.tool === 'drill' ? 'toolDrill' : reward.tool === 'patch' ? 'toolPatch' : 'toolWrench';
       parts.push(`+1 ${this.t(key)}`);
@@ -2571,36 +2570,36 @@ export class GameCore {
     const p = this.session.progress;
     return [
       {
-        title: this.t('collectionSkins'), icon: '💡',
+        title: this.t('collectionSkins'), icon: 'shard',
         items: SKINS.map((skin) => ({ name: this.skinName(skin.id), owned: isSkinUnlocked(p, skin) })),
       },
       {
-        title: this.t('collectionOutfits'), icon: '👕',
+        title: this.t('collectionOutfits'), icon: 'shirt',
         items: CAT_OUTFITS.map((outfit) => ({
           name: this.outfitName(outfit.id),
           owned: isItemUnlocked(p, `outfit:${outfit.id}`, outfit.costCoins, outfit.exclusive),
         })),
       },
       {
-        title: this.t('collectionAccessories'), icon: '🎩',
+        title: this.t('collectionAccessories'), icon: 'hat',
         items: CAT_ACCESSORIES.map((accessory) => ({
           name: this.accessoryName(accessory.id),
           owned: isItemUnlocked(p, `acc:${accessory.id}`, accessory.costCoins),
         })),
       },
       {
-        title: this.t('collectionPoses'), icon: '🐾',
+        title: this.t('collectionPoses'), icon: 'sparkle',
         items: CAT_POSES.map((pose) => ({
           name: this.poseName(pose.id),
           owned: isItemUnlocked(p, `pose:${pose.id}`, pose.costCoins),
         })),
       },
       {
-        title: this.t('collectionHouse'), icon: '🪑',
+        title: this.t('collectionHouse'), icon: 'chair',
         items: HOUSE_ITEMS.map((item) => ({ name: this.houseItemName(item.id), owned: p.house.includes(item.id) })),
       },
       {
-        title: this.t('collectionBadges'), icon: '🏅',
+        title: this.t('collectionBadges'), icon: 'medal',
         items: SEASONAL_EVENTS.map((event) => ({
           name: this.t(event.badgeKey),
           owned: p.eventBadges.includes(event.badgeId),
