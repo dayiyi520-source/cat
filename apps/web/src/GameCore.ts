@@ -441,9 +441,8 @@ export class GameCore {
   }
 
   getWeatherState(): WeatherState {
-    // Weather is a world state, not a purchasable buff: campaign/endless follow
-    // the real clock, while the daily order keeps a deterministic theme so
-    // every player sees the same three boards.
+    // Weather is a world state: campaign/endless follow the real clock, while
+    // the daily order keeps a deterministic theme for the three boards.
     return resolveWeather(this.dailyStageWeather ?? 'auto', this.adapter.now());
   }
 

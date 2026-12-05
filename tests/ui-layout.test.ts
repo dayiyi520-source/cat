@@ -811,9 +811,9 @@ test('Cat House Tech Tree injects +1 step, +15% energy, weather shield, obstacle
   }
   assert.equal(fullGame.session.techProgress.unlockedCount, 5);
   assert.equal(fullGame.session.maxToolsPerLevel, 3, 'post injects +1 tool slot');
-  fullGame.session.setWeatherPreset('rain');
+  fullGame.dailyStageWeather = 'rain';
   const rainWithLamp = fullGame.getWeatherEffects();
-  baseWinGame.session.setWeatherPreset('rain');
+  baseWinGame.dailyStageWeather = 'rain';
   const rainCold = baseWinGame.getWeatherEffects();
   assert(rainWithLamp.efficiencyMultiplier > rainCold.efficiencyMultiplier, 'lamp weatherShieldPct protects efficiency in rain');
   assert(rainWithLamp.timeDeltaSec > rainCold.timeDeltaSec, 'lamp weatherShieldPct prevents time penalty');

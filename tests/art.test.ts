@@ -48,14 +48,7 @@ test('public images contain the runtime set and preserve retired character sourc
       return entry.isDirectory() ? files(new URL(`${entry.name}/`, directory), `${path}/`) : /\.(png|webp|jpe?g|svg)$/i.test(entry.name) ? [path] : [];
     });
   }
-  const retiredCharacters = [
-    'characters/apprentice-idle.webp',
-    'characters/apprentice-happy.webp',
-    'characters/apprentice-thinking.webp',
-    'characters/apprentice-surprised.webp',
-    'characters/apprentice-victory.webp',
-    'characters/companion-dog.webp',
-  ];
-  assert.deepEqual(files(root).sort(), [...new Set([...Object.values(ART_FILES), ...retiredCharacters])].sort());
+
+  assert.deepEqual(files(root).sort(), [...Object.values(ART_FILES)].sort());
   assert(manifest.assets.reduce((sum: number, asset: any) => sum + asset.bytes, 0) < 6 * 1024 * 1024);
 });
