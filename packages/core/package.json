@@ -1,0 +1,29 @@
+{
+  "name": "@circuit/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./rules": "./src/rules.ts",
+    "./levels": "./src/levels.ts",
+    "./generate": "./src/generate.ts",
+    "./campaign": "./src/campaign.ts",
+    "./house": "./src/house.ts",
+    "./session": "./src/session.ts",
+    "./save": "./src/save.ts",
+    "./i18n": "./src/i18n.ts",
+    "./solver": "./src/solver.ts",
+    "./geometry": "./src/geometry.ts",
+    "./weather": "./src/weather.ts",
+    "./economy": "./src/economy.ts",
+    "./ads": "./src/ads.ts",
+    "./analytics": "./src/analytics.ts",
+    "./upgrades": "./src/upgrades.ts",
+    "./goals": "./src/goals.ts",
+    "./events": "./src/events.ts"
+  },
+  "dependencies": {
+    "logic-solver": "2.0.1"
+  }
+}

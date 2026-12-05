@@ -1,0 +1,6 @@
+{
+  "name": "猫咪小电工 / Circuit Craftsman",
+  "description": "猫咪小电工 — 连接电源与灯泡的治愈系电路益智解谜游戏。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

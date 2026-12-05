@@ -1,0 +1,3629 @@
+import { LEVELS, LEVELS_PER_REGION } from '@circuit/core/campaign';
+import { endlessStageProfile, generateLevel } from '@circuit/core/generate';
+import {
+  ACCESSORY_NAMES, CAT_SCENE_LINES, levelName, OUTFIT_NAMES, POSE_NAMES, REGION_NAMES, SKIN_NAMES, text,
+} from '@circuit/core/i18n';
+import type { TextKey } from '@circuit/core/i18n';
+import { REGIONS } from '@circuit/core/levels';
+import { canRotateTile, evaluate, score } from '@circuit/core/rules';
+import type { Level, ToolKind } from '@circuit/core/rules';
+import {
+  CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, DAILY_HINTS, calendarDayDiff, isItemUnlocked, isSkinUnlocked, loadProgress, SAVE_KEY,
+  saveProgress, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, TUTORIAL_FLAGS, totalStars,
+} from '@circuit/core/save';
+import type { CatPoseId, Progress, ProgressStore, SmelterRecipe, TownOrderLogEntry } from '@circuit/core/save';
+import { GameSession } from '@circuit/core/session';
+import {
+  CORE_ATTIC_IDS, HOUSE_ITEMS, calculateCityElectrificationPct, getDailyTownRequests,
+  getTownRequestById, houseDailyCaps, houseProductionRates, nextCoreAtticItem,
+} from '@circuit/core/house';
+import type { CatHouseTechTreeBuffs, TechTreeNodeState, TownOrderSummary, TownRequest } from '@circuit/core/house';
+import type { Change, RunKind } from '@circuit/core/session';
+import { computeWeatherEffects, getWeatherBackdrop, resolveWeather } from '@circuit/core/weather';
+import type { WeatherBackdropSpec, WeatherEffects, WeatherPreset, WeatherState } from '@circuit/core/weather';
+import {
+  AD_CONFIG, interstitialDue, markInterstitial, markRewarded, refreshAdDay, rewardedReady,
+} from '@circuit/core/ads';
+import { Tracker } from '@circuit/core/analytics';
+import type { AnalyticsEvent } from '@circuit/core/analytics';
+import {
+  applyRunUpgrade, createRunUpgradeState, rollRunUpgrades, upgradeDefinition,
+} from '@circuit/core/upgrades';
+import type { RunUpgradeId, RunUpgradeState } from '@circuit/core/upgrades';
+import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, claimableGoals, goalState } from '@circuit/core/goals';
+import type { GoalReward } from '@circuit/core/goals';
+import { SEASONAL_EVENTS, activeEvent, eventWindow, nextEventWindow, upcomingEvents } from '@circuit/core/events';
+import { drawShareCard } from './ShareCard';
+import {
+  calculateCampaignStageReward, calculateDailyStageReward, calculateEndlessStageReward, ECONOMY_WEIGHTS, HOUSE_EXPANSION, PRESTIGE,
+  WEEKLY_ATTENDANCE_TARGET, WEEKLY_MID_MILESTONE_DAY,
+} from '@circuit/core/economy';
+import { findHint } from '@circuit/core/solver';
+import { LOGICAL_HEIGHT, LOGICAL_WIDTH, SAFE_TOP } from './PlatformAdapter';
+import type { PlatformAdapter, SoundName, TouchPoint } from './PlatformAdapter';
+import type { CatToolActionState, CatToolId, CatWeatherMood } from './CatVectorRenderer';
+
+export interface ToolSequenceState {
+  tool: ToolKind;
+  cell: number;
+  elapsed: number;
+  duration: number;
+  applied: boolean;
+}
+
+function mapToolToCatTool(tool: ToolKind): CatToolId {
+  if (tool === 'drill') return 'drill';
+  if (tool === 'wrench') return 'wrench';
+  return 'screwdriver';
+}
+
+export interface TownDistrictStatus {
+  index: number;
+  name: string;
+  cleared: number;
+  total: number;
+  lit: boolean;
+  active: boolean;
+}
+
+export interface TownStatus {
+  pct: number;
+  districts: TownDistrictStatus[];
+  currentDistrict: TownDistrictStatus;
+  allLit: boolean;
+  houseLitCount: number;
+  houseTotal: number;
+}
+
+export interface HitRegion {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  clipY?: number;
+  clipH?: number;
+  cursor?: 'pointer' | 'default';
+  onTap: () => void;
+}
+
+export interface FlashEffect {
+  cell: number;
+  color: string;
+  ttl: number;
+  maxTtl: number;
+}
+
+export interface SparkParticle {
+  gx: number;
+  gy: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  coreColor: string;
+  ttl: number;
+  maxTtl: number;
+  kind: 'spark' | 'ring' | 'shard' | 'star';
+  rot?: number;
+  vrot?: number;
+}
+
+export interface WeeklyGoldParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  ttl: number;
+  maxTtl: number;
+  rot: number;
+  vrot: number;
+  kind: 'star' | 'coin' | 'spark';
+}
+
+export type HouseParticleKind = 'glow' | 'sparkle' | 'ring' | 'star' | 'orb';
+
+export interface HouseParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  glowColor: string;
+  ttl: number;
+  maxTtl: number;
+  rot: number;
+  vrot: number;
+  kind: HouseParticleKind;
+  gravity: number;
+  drag: number;
+  itemId: string;
+}
+
+export interface OrderEnergyParticle {
+  sx: number;
+  sy: number;
+  cx: number;
+  cy: number;
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  delay: number;
+  elapsed: number;
+  duration: number;
+  size: number;
+  color: string;
+  glowColor: string;
+  trail: { x: number; y: number }[];
+  arrived: boolean;
+  fadeTtl: number;
+  targetKind: 'home-tech' | 'modal-tech';
+}
+
+export interface HouseParticleTheme {
+  readonly palette: readonly string[];
+  readonly glowColor: string;
+  readonly ringColor: string;
+  readonly primaryKind: HouseParticleKind;
+  readonly secondaryKind: HouseParticleKind;
+  readonly count: number;
+  readonly upwardLift: number;
+  readonly gravity: number;
+}
+
+const HOUSE_PARTICLE_THEMES: Record<string, HouseParticleTheme> = {
+  feeder: {
+    palette: ['#fb923c', '#fde047', '#34d399', '#fffbeb'],
+    glowColor: '#fb923c',
+    ringColor: '#34d399',
+    primaryKind: 'glow',
+    secondaryKind: 'orb',
+    count: 24,
+    upwardLift: 58,
+    gravity: 45,
+  },
+  post: {
+    palette: ['#fb7185', '#f59e0b', '#fde68a', '#ffffff'],
+    glowColor: '#fb7185',
+    ringColor: '#f59e0b',
+    primaryKind: 'sparkle',
+    secondaryKind: 'orb',
+    count: 20,
+    upwardLift: 52,
+    gravity: 110,
+  },
+  lamp: {
+    palette: ['#fef08a', '#fbbf24', '#fffbeb', '#fde047'],
+    glowColor: '#fbbf24',
+    ringColor: '#fde047',
+    primaryKind: 'glow',
+    secondaryKind: 'orb',
+    count: 26,
+    upwardLift: 64,
+    gravity: -18,
+  },
+  pinwheel: {
+    palette: ['#fde047', '#38bdf8', '#f472b6', '#a78bfa', '#ffffff'],
+    glowColor: '#38bdf8',
+    ringColor: '#a78bfa',
+    primaryKind: 'star',
+    secondaryKind: 'sparkle',
+    count: 28,
+    upwardLift: 46,
+    gravity: 55,
+  },
+  cushion: {
+    palette: ['#fda4af', '#fbcfe8', '#fff1f2', '#fde047'],
+    glowColor: '#fda4af',
+    ringColor: '#f472b6',
+    primaryKind: 'glow',
+    secondaryKind: 'star',
+    count: 22,
+    upwardLift: 54,
+    gravity: 25,
+  },
+  shelf: {
+    palette: ['#38bdf8', '#fbbf24', '#bae6fd', '#fef08a'],
+    glowColor: '#38bdf8',
+    ringColor: '#fbbf24',
+    primaryKind: 'sparkle',
+    secondaryKind: 'star',
+    count: 22,
+    upwardLift: 50,
+    gravity: 65,
+  },
+  expansion: {
+    palette: ['#38bdf8', '#fde047', '#34d399', '#ffffff'],
+    glowColor: '#38bdf8',
+    ringColor: '#fde047',
+    primaryKind: 'sparkle',
+    secondaryKind: 'orb',
+    count: 26,
+    upwardLift: 56,
+    gravity: 60,
+  },
+  prestige: {
+    palette: ['#c084fc', '#fde047', '#f472b6', '#ffffff'],
+    glowColor: '#a78bfa',
+    ringColor: '#fde047',
+    primaryKind: 'star',
+    secondaryKind: 'glow',
+    count: 28,
+    upwardLift: 58,
+    gravity: 45,
+  },
+};
+
+const CAT_POSE_ORDER: CatPoseId[] = ['idle', 'wave', 'salute', 'celebrate'];
+
+function hashStr(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export const WORKSHOP_UNLOCK_LEVEL = 5;
+
+export class GameCore {
+  readonly session: GameSession;
+  readonly workshopUnlockLevel = WORKSHOP_UNLOCK_LEVEL;
+  ready = false;
+  loadError = false;
+  armedTool: ToolKind | null = null;
+  workshopTab: 'house' | 'gear' | 'poses' | 'bulbs' | 'tools' = 'house';
+  houseSubTab: 'station' | 'tech' | 'upgrade' = 'station';
+  selectedCell = 0;
+  hoveredRegionId: string | null = null;
+  coachCell: number | null = null;
+  coachTtl = 0;
+
+  // Animations & timers
+  visualAngles: number[] = [];
+  flashes: FlashEffect[] = [];
+  particles: SparkParticle[] = [];
+  tilePopAt: Record<number, number> = {};
+  toastText = '';
+  toastTtl = 0;
+
+  homePoseIndex = 0;
+  catPose: CatPoseId = 'idle';
+  catPoseTtl = 0;
+  clockMs = 0;
+  litAt: Record<number, number> = {};
+  flowStartedAt = -10000;
+  comboCount = 0;
+  comboTtl = 0;
+  shakeTtl = 0;
+  boxFlashTtl = 0;
+  houseCollectFlashTtl = 0;
+  smelterIndex = 0;
+  smelterFlashTtl = 0;
+  atticInteractId: string | null = null;
+  atticInteractTtl = 0;
+  catBubbleText = '';
+  catBubbleTtl = 0;
+  pulseToolHint: ToolKind | null = null;
+  pulseToolHintTtl = 0;
+  toolSequence: ToolSequenceState | null = null;
+  armedGrabElapsed = 0;
+  weeklyAnimFromRatio = 0;
+  weeklyAnimToRatio = 0;
+  weeklyAnimElapsed = 0;
+  weeklyAnimDuration = 0;
+  weeklyPendingGrowthFrom: number | null = null;
+  weeklyPendingGoldenOnComplete = false;
+  weeklyGoldBurstTtl = 0;
+  weeklyGoldBurstDuration = 1.9;
+  weeklyParticles: WeeklyGoldParticle[] = [];
+  houseParticles: HouseParticle[] = [];
+  houseNodeGlowTtl: Record<string, number> = {};
+  orderEnergyParticles: OrderEnergyParticle[] = [];
+  orderArrivalSparks: HouseParticle[] = [];
+  pendingOrderEnergyTransfer = false;
+  techButtonGlowTtl = 0;
+  private orderEnergyArrivalPending = false;
+  private pendingStarterPowerBubble = false;
+  private viewportWidth = LOGICAL_WIDTH;
+  private viewportHeight = LOGICAL_HEIGHT;
+  private viewportSafeTop = SAFE_TOP;
+  private houseSyncAccum = 0;
+  private lastRegionSeen = -1;
+  private lastTickSecond = -1;
+
+  // Scroll state
+  levelScrollY = 0;
+  levelMaxScrollY = 0;
+  workshopScrollY = 0;
+  workshopMaxScrollY = 0;
+  techScrollY = 0;
+  techMaxScrollY = 0;
+  progressTab: 'quests' | 'achievements' | 'collection' = 'quests';
+  progressScrollY = 0;
+  progressMaxScrollY = 0;
+  dailyOrderTab: 'today' | 'log' = 'today';
+  dailyLogScrollY = 0;
+  dailyLogMaxScrollY = 0;
+  dashboardVisible = false;
+  introPage = 0;
+
+  // Run state
+  private runSeed = 0;
+  runModifier = '';
+  runFreeReviveUsed = false;
+  runUpgradeRerollUsed = false;
+  bulbStepRefundedThisStage = 0;
+  runUpgradeState: RunUpgradeState = createRunUpgradeState();
+  upgradeChoices: RunUpgradeId[] = [];
+  runCoinsEarned = 0;
+  runShardsEarned = 0;
+  runToolEarned: ToolKind | null = null;
+  runNewRecord = false;
+  doubleClaimed = false;
+  dailyStageWeather: WeatherPreset | null = null;
+  dailyBoxClaimReward: { power: number; fragments: number } | null = null;
+  private firstClearBeforeWin = true;
+  private pendingOverlay: 'result' | 'fail' | null = null;
+  private pendingOverlayTtl = 0;
+  private readonly tracker: Tracker;
+  private levelStartedAt = 0;
+
+  // Touch & hit regions
+  private regions: HitRegion[] = [];
+  private touchDownPt: TouchPoint | null = null;
+  private touchLastPt: TouchPoint | null = null;
+  draggingScroll = false;
+  pressedRegionId: string | null = null;
+  tapPulseId: string | null = null;
+  tapPulseTtl = 0;
+  readonly tapPulseDuration = 0.22;
+  soundSwitchPos = 1;
+  motionSwitchPos = 0;
+
+  constructor(private adapter: PlatformAdapter) {
+    const store: ProgressStore = {
+      read: () => this.adapter.loadData(SAVE_KEY),
+      write: (v) => this.adapter.saveData(SAVE_KEY, v),
+    };
+    const progress: Progress = loadProgress(store);
+
+    this.session = new GameSession(progress, (p) => {
+      if (!saveProgress(p, store)) {
+        this.showToast(this.t('storageError'));
+      }
+    });
+    // Migrate old saves that predate the first-run onboarding flag.
+    if (!this.session.progress.onboarded
+      && (this.session.progress.unlocked > 1 || this.session.progress.stars.some((stars) => stars > 0))) {
+      this.session.progress.onboarded = true;
+    }
+    const today = this.adapter.getDayKey();
+    if (!this.session.progress.installDay) {
+      this.session.progress.installDay = today;
+    }
+    this.session.progress.statOpens += 1;
+    if (!this.session.progress.activeDays.includes(today)) {
+      this.session.progress.activeDays = [...this.session.progress.activeDays, today].slice(-90);
+    }
+    this.session.persistNow();
+
+    this.tracker = new Tracker(
+      { send: (event, data) => this.adapter.track(event, data) },
+      () => this.adapter.now(),
+    );
+    refreshAdDay(this.session.progress, today);
+    this.session.refreshDailyHints(today);
+    this.session.refreshDailyChallenge(today);
+    this.session.refreshDailyBox(today);
+    this.session.refreshEvent(today);
+    this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier, today);
+    this.session.openHome();
+    if (!this.session.progress.onboarded) {
+      this.introPage = 0;
+      this.session.setOverlay('intro');
+    }
+    this.adapter.setMuted(this.session.progress.muted);
+    this.soundSwitchPos = this.session.progress.muted ? 0 : 1;
+    this.motionSwitchPos = this.session.progress.reducedMotion ? 1 : 0;
+    this.syncTitle();
+    this.syncAnglesFromSession(true);
+    this.checkStarterPowerGrant();
+
+    this.track('app_open', {
+      coins: this.session.progress.coins,
+    });
+    this.session.subscribe((change) => this.onSessionChange(change));
+  }
+
+  advanceIntro(): void {
+    if (this.session.overlay !== 'intro') return;
+    this.play('select');
+    if (this.introPage < 2) {
+      this.introPage += 1;
+      return;
+    }
+    this.finishIntro(true);
+  }
+
+  skipIntro(): void {
+    if (this.session.overlay !== 'intro') return;
+    this.finishIntro(false);
+  }
+
+  private finishIntro(startLevel: boolean): void {
+    this.session.progress.onboarded = true;
+    this.session.persistNow();
+    this.session.setOverlay(null);
+    if (startLevel) this.loadLevel(0);
+  }
+
+  getWeatherState(): WeatherState {
+    // Weather is a world state: campaign/endless follow the real clock, while
+    // the daily order keeps a deterministic theme for the three boards.
+    return resolveWeather(this.dailyStageWeather ?? 'auto', this.adapter.now());
+  }
+
+  showWeatherInfo(): void {
+    this.play('select');
+    this.showToast(this.t('weatherAutoHint'));
+  }
+
+  private pickDailyStageWeather(stage: number, seed: number): WeatherPreset {
+    const pool: WeatherPreset[] = ['day', 'night', 'rain', 'snow'];
+    return pool[Math.abs(seed + stage) % pool.length] ?? 'day';
+  }
+
+  hasWarmLamp(): boolean {
+    return this.session.progress.house.includes('lamp');
+  }
+
+  getWeatherEffects(): WeatherEffects {
+    return computeWeatherEffects(this.getWeatherState(), this.hasWarmLamp(), this.session.techBuffs.weatherShieldPct);
+  }
+
+  getWeatherBackdrop(w: WeatherState = this.getWeatherState()): WeatherBackdropSpec {
+    return getWeatherBackdrop(w);
+  }
+
+  weatherBackdropDesc(w: WeatherState = this.getWeatherState()): string {
+    return this.t(this.getWeatherBackdrop(w).backdropDescKey);
+  }
+
+  weatherSettlementDesc(w: WeatherState = this.getWeatherState()): string {
+    const pct = computeWeatherEffects(w, this.hasWarmLamp(), this.session.techBuffs.weatherShieldPct).powerBonusPct;
+    return this.t(this.getWeatherBackdrop(w).settlementDescKey, { pct });
+  }
+
+  isCatWarmingByLamp(): boolean {
+    const w = this.getWeatherState();
+    return (w.weather === 'rain' || w.weather === 'snow') && this.hasWarmLamp() && this.session.screen === 'home';
+  }
+
+  getCatWeatherMood(): CatWeatherMood {
+    const w = this.getWeatherState();
+    return {
+      weather: w.weather,
+      timeOfDay: w.timeOfDay,
+      warmingByLamp: this.isCatWarmingByLamp() && !this.atticInteractId,
+    };
+  }
+
+  private weatherSpeechText(w: WeatherState): string {
+    const lamp = this.hasWarmLamp();
+    if (w.weather === 'rain') return this.t(lamp ? 'catWeatherRainWarm' : 'catWeatherRainCold');
+    if (w.weather === 'snow') return this.t(lamp ? 'catWeatherSnowWarm' : 'catWeatherSnowCold');
+    return this.t(w.timeOfDay === 'night' ? 'catWeatherNight' : 'catWeatherDay');
+  }
+
+  weatherLabel(w: WeatherState = this.getWeatherState()): string {
+    return this.t(this.getWeatherBackdrop(w).labelKey);
+  }
+
+  weatherIcon(_w: WeatherState = this.getWeatherState()): string {
+    // Weather icons are drawn programmatically by CanvasRenderer.
+    return '';
+  }
+
+  weatherTerrainTag(w: WeatherState = this.getWeatherState()): string {
+    if (w.weather === 'rain') return this.t('weatherTagRain');
+    if (w.weather === 'snow') return this.t('weatherTagSnow');
+    return this.t(w.timeOfDay === 'night' ? 'weatherTagNight' : 'weatherTagDay');
+  }
+
+  weatherSpeechForNow(): { line: string; pose: CatPoseId } {
+    const resolved = this.getWeatherState();
+    const pose: CatPoseId = (resolved.weather === 'rain' || resolved.weather === 'snow') && this.hasWarmLamp()
+      ? 'idle'
+      : resolved.timeOfDay === 'day'
+        ? 'wave'
+        : 'idle';
+    return { line: this.weatherSpeechText(resolved), pose };
+  }
+
+  t(key: TextKey, values?: Record<string, string | number>): string {
+    return text(key, values);
+  }
+
+  localizedLevel(): string {
+    return levelName(this.session.level);
+  }
+
+  regionName(index: number): string {
+    return REGION_NAMES[index] ?? '';
+  }
+
+  skinName(id: string): string {
+    return SKIN_NAMES[id] ?? id;
+  }
+
+  accessoryName(id: string): string {
+    return ACCESSORY_NAMES[id] ?? id;
+  }
+
+  outfitName(id: string): string {
+    return OUTFIT_NAMES[id] ?? id;
+  }
+
+  poseName(id: string): string {
+    return POSE_NAMES[id] ?? id;
+  }
+
+  private syncTitle(): void {
+    this.adapter.setTitle(this.t('gameTitle'));
+  }
+
+  private setupTutorial(): void {
+    if (this.session.running) return;
+    const progress = this.session.progress;
+    if (this.session.level.id === 1 && !progress.stars[0] && !this.session.hasTutorial(TUTORIAL_FLAGS.rotate)) {
+      const first = this.session.level.tiles.findIndex((tile) => canRotateTile(tile));
+      if (first >= 0) {
+        this.coachCell = first;
+        this.coachTtl = 20;
+      }
+      return;
+    }
+    const tiles = this.session.level.tiles;
+    const rock = tiles.findIndex((tile) => tile.kind === 'rock');
+    if (rock >= 0 && !this.session.hasTutorial(TUTORIAL_FLAGS.rock)) {
+      this.session.markTutorial(TUTORIAL_FLAGS.rock);
+      this.pulseToolHint = 'drill';
+      this.pulseToolHintTtl = 6;
+      this.showCatSpeech(this.t('tutorialRock'), 'salute', 4.8);
+      return;
+    }
+    const pit = tiles.findIndex((tile) => tile.kind === 'pit');
+    if (pit >= 0 && !this.session.hasTutorial(TUTORIAL_FLAGS.pit)) {
+      this.session.markTutorial(TUTORIAL_FLAGS.pit);
+      this.pulseToolHint = 'patch';
+      this.pulseToolHintTtl = 6;
+      this.showCatSpeech(this.t('tutorialPit'), 'salute', 4.8);
+      return;
+    }
+    const locked = tiles.findIndex((tile) => tile.locked);
+    if (locked >= 0 && !this.session.hasTutorial(TUTORIAL_FLAGS.lock)) {
+      this.session.markTutorial(TUTORIAL_FLAGS.lock);
+      this.pulseToolHint = 'wrench';
+      this.pulseToolHintTtl = 6;
+      this.showCatSpeech(this.t('tutorialLock'), 'salute', 4.8);
+      return;
+    }
+    const linked = tiles.findIndex((tile) => (tile.linkGroup ?? 0) > 0);
+    if (linked >= 0 && !this.session.hasTutorial(TUTORIAL_FLAGS.link)) {
+      this.session.markTutorial(TUTORIAL_FLAGS.link);
+      this.pulseToolHint = 'wrench';
+      this.pulseToolHintTtl = 6;
+      this.showCatSpeech(this.t('tutorialLink'), 'salute', 4.8);
+      return;
+    }
+    const oneWay = tiles.findIndex((tile) => tile.kind === 'oneWay');
+    if (oneWay >= 0 && !this.session.hasTutorial(TUTORIAL_FLAGS.oneWay)) {
+      this.session.markTutorial(TUTORIAL_FLAGS.oneWay);
+      this.showCatSpeech(this.t('tutorialOneWay'), 'salute', 5.2);
+      return;
+    }
+    if ((this.session.level.sources?.length ?? 0) > 1 && !this.session.hasTutorial(TUTORIAL_FLAGS.color)) {
+      this.session.markTutorial(TUTORIAL_FLAGS.color);
+      this.showCatSpeech(this.t('tutorialColor'), 'salute', 5.4);
+    }
+  }
+
+  private syncAnglesFromSession(snap = false): void {
+    const tiles = this.session.level.tiles;
+    if (snap || this.visualAngles.length !== tiles.length) {
+      this.visualAngles = tiles.map((tile, i) => (canRotateTile(tile) ? this.session.rotations[i] : tile.initial) * 90);
+    }
+  }
+
+  private pushParticle(p: SparkParticle): void {
+    if (this.session.progress.reducedMotion) return;
+    if (this.particles.length >= 120) this.particles.shift();
+    this.particles.push(p);
+  }
+
+  private cellGridPos(cell: number): { gx: number; gy: number } {
+    const size = this.session.level.size || 4;
+    return { gx: (cell % size) + 0.5, gy: Math.floor(cell / size) + 0.5 };
+  }
+
+  private spawnRotationSparks(cell: number): void {
+    if (this.session.progress.reducedMotion) return;
+    const { gx, gy } = this.cellGridPos(cell);
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI * 2 * i) / 6 + (Math.random() - 0.5) * 0.35;
+      const r = 0.34;
+      const tx = -Math.sin(a);
+      const ty = Math.cos(a);
+      this.pushParticle({
+        gx: gx + Math.cos(a) * r,
+        gy: gy + Math.sin(a) * r,
+        vx: tx * 1.15 + Math.cos(a) * 0.55,
+        vy: ty * 1.15 + Math.sin(a) * 0.55,
+        size: 2.3 + Math.random() * 1.3,
+        color: i % 2 === 0 ? '#38bdf8' : '#fde047',
+        coreColor: '#ffffff',
+        ttl: 0.28 + Math.random() * 0.1,
+        maxTtl: 0.38,
+        kind: 'spark',
+      });
+    }
+  }
+
+  private spawnSeamSparks(a: number, b: number, count = 5): void {
+    if (this.session.progress.reducedMotion) return;
+    const pa = this.cellGridPos(a);
+    const pb = this.cellGridPos(b);
+    const mx = (pa.gx + pb.gx) / 2;
+    const my = (pa.gy + pb.gy) / 2;
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 0.8 + Math.random() * 1.7;
+      this.pushParticle({
+        gx: mx,
+        gy: my,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        size: 2.6 + Math.random() * 1.6,
+        color: i % 2 === 0 ? '#fde047' : '#38e8d8',
+        coreColor: '#ffffff',
+        ttl: 0.34 + Math.random() * 0.14,
+        maxTtl: 0.48,
+        kind: 'spark',
+      });
+    }
+  }
+
+  private spawnCellBurst(
+    cell: number,
+    count: number,
+    palette: readonly string[],
+    kind: SparkParticle['kind'] = 'spark',
+    speed = 1.9,
+  ): void {
+    if (this.session.progress.reducedMotion) return;
+    const { gx, gy } = this.cellGridPos(cell);
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
+      const spd = speed * (0.45 + Math.random() * 0.8);
+      this.pushParticle({
+        gx,
+        gy,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        size: kind === 'star' ? 3.8 + Math.random() * 1.8 : 2.8 + Math.random() * 1.7,
+        color: palette[i % palette.length],
+        coreColor: '#fffbeb',
+        ttl: 0.38 + Math.random() * 0.22,
+        maxTtl: 0.6,
+        kind,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 9,
+      });
+    }
+  }
+
+  private spawnRing(cell: number, color: string, maxTtl = 0.42): void {
+    if (this.session.progress.reducedMotion) return;
+    const { gx, gy } = this.cellGridPos(cell);
+    this.pushParticle({
+      gx,
+      gy,
+      vx: 0,
+      vy: 0,
+      size: 0.42,
+      color,
+      coreColor: '#ffffff',
+      ttl: maxTtl,
+      maxTtl,
+      kind: 'ring',
+    });
+  }
+
+  private track(event: AnalyticsEvent, data: Record<string, string | number | boolean> = {}): void {
+    this.tracker.track(event, data);
+    const p = this.session.progress;
+    switch (event) {
+      case 'level_start': p.statLevelStarts += 1; break;
+      case 'level_win': p.statLevelWins += 1; break;
+      case 'level_lose': p.statLevelLoses += 1; break;
+      case 'level_quit': p.statLevelQuits += 1; break;
+      case 'ad_request': p.statAdRequests += 1; break;
+      case 'ad_result':
+        p.statAdResults += 1;
+        if (data.ok === true) p.statAdSuccess += 1;
+        break;
+      case 'hint_use': p.statHintUses += 1; break;
+      case 'upgrade_pick': p.statUpgradePicks += 1; break;
+      default: break;
+    }
+  }
+
+  toggleDashboard(): void {
+    this.dashboardVisible = !this.dashboardVisible;
+  }
+
+  private onSessionChange(change: Change): void {
+    this.adapter.setMuted(this.session.progress.muted);
+    this.syncTitle();
+
+    if (change.type === 'load' || change.type === 'restart' || change.type === 'shuffle') {
+      this.armedTool = null;
+      if (change.type === 'load' || change.type === 'restart') {
+        this.bulbStepRefundedThisStage = 0;
+      }
+      this.pendingOverlay = null;
+      this.pendingOverlayTtl = 0;
+      this.firstClearBeforeWin = !this.session.running && this.session.progress.stars[this.session.levelIndex] === 0;
+      this.doubleClaimed = false;
+      this.runCoinsEarned = 0;
+      this.runShardsEarned = 0;
+      this.runToolEarned = null;
+      this.runNewRecord = false;
+      this.particles = [];
+      this.tilePopAt = {};
+      this.litAt = {};
+      this.pulseToolHint = null;
+      this.pulseToolHintTtl = 0;
+      this.toolSequence = null;
+      this.armedGrabElapsed = 0;
+      this.lastTickSecond = -1;
+      this.syncAnglesFromSession(true);
+      this.selectedCell = Math.max(0, this.session.level.tiles.findIndex((t) => canRotateTile(t)));
+      if (this.session.screen === 'game') {
+        const activeBuffs = this.getActiveLevelTechBuffLabels();
+        const buffText = activeBuffs.length > 0
+          ? this.t('stageBuffBubble', { buffs: activeBuffs.join(' · ') })
+          : '';
+        if (this.session.mode === 'daily') {
+          const weatherText = `${this.weatherLabel()} · ${this.weatherBackdropDesc()}`;
+          const line = buffText ? `${weatherText}｜${buffText}` : weatherText;
+          this.showCatSpeech(line, 'salute', buffText ? 4.4 : 3.6);
+        } else if (!this.session.running && this.session.levelIndex === 0
+          && this.session.moves === 0 && this.session.progress.stars[0] === 0) {
+          this.showCatSpeech(this.t('introTapHint'), 'wave', 4.6);
+        } else if (buffText) {
+          this.showCatSpeech(buffText, 'salute', 4.2);
+        } else if (this.session.running && this.session.run?.kind === 'endless' && this.runModifier === 'tactical') {
+          this.showCatSpeech(this.t('helpRule3'), 'salute', 3.4);
+        } else if (this.session.level.region !== this.lastRegionSeen) {
+          this.lastRegionSeen = this.session.level.region;
+          this.showCatSpeech(this.pickSceneLine(this.session.level.region), 'salute', 4.2);
+        }
+      }
+      this.setupTutorial();
+    }
+
+    if (change.type === 'rotate' || change.type === 'undo') {
+      this.play('rotate');
+      if (change.type === 'rotate') {
+        this.coachCell = null;
+        this.coachTtl = 0;
+        this.session.markTutorial(TUTORIAL_FLAGS.rotate);
+      }
+      const cells = change.cells ?? (change.cell !== undefined ? [change.cell] : []);
+      for (const c of cells) {
+        this.tilePopAt[c] = this.clockMs;
+        this.flashes.push({ cell: c, color: '#7dd3fc', ttl: 0.28, maxTtl: 0.28 });
+        this.spawnRotationSparks(c);
+      }
+      if (change.newlyPowered?.length) {
+        this.flowStartedAt = this.clockMs;
+        if (!change.newlyLit?.length) this.play('spark');
+        if (change.newlyEdges?.length) {
+          const poweredSet = new Set(change.newlyPowered);
+          for (const [a, b] of change.newlyEdges) {
+            if (poweredSet.has(a) || poweredSet.has(b)) {
+              this.spawnSeamSparks(a, b, 5);
+            }
+          }
+        }
+        for (const c of change.newlyPowered) {
+          this.flashes.push({ cell: c, color: '#fde047', ttl: 0.34, maxTtl: 0.34 });
+        }
+      }
+    }
+
+    if (change.type === 'tool' && change.cell !== undefined) {
+      this.tilePopAt[change.cell] = this.clockMs;
+      this.flashes.push({ cell: change.cell, color: '#fbbf24', ttl: 0.42, maxTtl: 0.42 });
+      const tool = change.toolUsed;
+      if (tool === 'drill') {
+        this.spawnCellBurst(change.cell, 12, ['#fb923c', '#fde047', '#94a3b8'], 'shard', 2.4);
+        this.spawnRing(change.cell, '#fb923c', 0.45);
+      } else if (tool === 'patch') {
+        this.spawnCellBurst(change.cell, 12, ['#34d399', '#6ee7b7', '#fde047'], 'shard', 2.1);
+        this.spawnRing(change.cell, '#34d399', 0.45);
+      } else {
+        this.spawnCellBurst(change.cell, 10, ['#38bdf8', '#fde047', '#e0f2fe'], 'spark', 2.2);
+        this.spawnRing(change.cell, '#38bdf8', 0.42);
+      }
+      if (change.newlyPowered?.length) {
+        this.flowStartedAt = this.clockMs;
+        for (const [a, b] of change.newlyEdges ?? []) {
+          this.spawnSeamSparks(a, b, 5);
+        }
+      }
+    }
+
+    if (change.newlyLit?.length) {
+      this.play('light');
+      for (const c of change.newlyLit) {
+        this.flashes.push({ cell: c, color: '#fde047', ttl: 0.45, maxTtl: 0.45 });
+        this.litAt[c] = this.clockMs;
+        this.spawnCellBurst(c, 12, ['#fde047', '#fb923c', '#fffbeb'], 'star', 2.3);
+        this.spawnRing(c, '#fde047', 0.5);
+      }
+      this.flowStartedAt = this.clockMs;
+      if (change.newlyLit.length >= 2) {
+        this.comboCount = change.newlyLit.length;
+        this.comboTtl = 1.3;
+        this.shakeTtl = this.session.progress.reducedMotion ? 0 : 0.18;
+        this.catPose = 'celebrate';
+        this.catPoseTtl = 1.4;
+      }
+      if (
+        this.session.run?.kind === 'endless'
+        && this.runUpgradeState.bulbStep
+        && this.session.phase === 'playing'
+        && (change.type === 'rotate' || change.type === 'tool')
+      ) {
+        const refund = Math.min(2 - this.bulbStepRefundedThisStage, change.newlyLit.length);
+        if (refund > 0) {
+          this.bulbStepRefundedThisStage += refund;
+          const added = this.session.refundRunSteps(refund);
+          if (added > 0) this.showToast(this.t('upgradeBulbStepToast', { count: added }));
+        }
+      }
+      if (this.session.screen === 'game' && change.type !== 'win') {
+        const line = this.session.mode === 'daily'
+          ? this.weatherSpeechText(this.getWeatherState())
+          : this.pickSceneLine(this.session.level.region);
+        this.showCatSpeech(line, 'wave', 2.4);
+      }
+    }
+
+    if (change.type === 'win') {
+      if (this.session.level.goals.length >= 2) {
+        this.comboCount = this.session.level.goals.length;
+        this.comboTtl = 1.35;
+        this.shakeTtl = this.session.progress.reducedMotion ? 0 : 0.18;
+        this.catPose = 'celebrate';
+        this.catPoseTtl = 1.6;
+      }
+      this.play('complete');
+      this.armedTool = null;
+      this.catPose = this.session.progress.catVictoryPose;
+      const weatherBonusPct = this.getWeatherEffects().powerBonusPct;
+      if (this.session.running && this.session.run) {
+        const isHardMod = this.runModifier === 'tactical' || this.runModifier === 'timed';
+        if (this.session.run.kind === 'endless') {
+          const noHintMult = this.runUpgradeState.noHintPower && !this.session.usedHint ? 1.3 : 1;
+          this.runCoinsEarned = Math.round(
+            this.session.applyTechEnergyBonus(
+              calculateEndlessStageReward(this.session.run.stage, isHardMod, weatherBonusPct),
+            ) * (1 + this.runUpgradeState.powerPct / 100) * this.prestigePowerMultiplier() * noHintMult,
+          );
+          if (this.session.run.streak > this.session.progress.bestEndless) {
+            this.runNewRecord = true;
+          }
+          this.session.recordEndless(this.session.run.streak);
+          if (this.session.run.streak % 3 === 0) {
+            this.session.addGearShards(1);
+            this.runShardsEarned += 1;
+          }
+        } else if (this.session.run.kind === 'event') {
+          this.runCoinsEarned = Math.round(
+            this.session.applyTechEnergyBonus(20 + this.session.run.stage * 10) * this.prestigePowerMultiplier(),
+          );
+          this.session.markEventClear(this.session.run.stage, this.adapter.getDayKey());
+        } else {
+          const prevWeekly = this.session.progress.weeklyStreak;
+          const stageIdx = Math.max(0, Math.min(2, this.session.run.stage));
+          const today = this.adapter.getDayKey();
+          const stagePower = calculateDailyStageReward(stageIdx, weatherBonusPct);
+          const completionBonus = this.session.markDailyClear(stageIdx, today);
+          this.runCoinsEarned = Math.round(
+            this.session.applyTechEnergyBonus(stagePower + completionBonus) * this.prestigePowerMultiplier(),
+          );
+          const req = this.getDailyTownRequests()[stageIdx];
+          if (req) {
+            const logged = this.session.recordTownOrderLog({
+              day: today,
+              stage: stageIdx,
+              requestId: req.id,
+              power: this.runCoinsEarned,
+              shards: stageIdx === 2 ? 1 : 0,
+              weather: this.getWeatherState().weather,
+            });
+            if (logged) {
+              this.pendingOrderEnergyTransfer = true;
+              this.triggerLightShake(0.15, true);
+            }
+          }
+          const nextWeekly = this.session.progress.weeklyStreak;
+          if (nextWeekly !== prevWeekly) {
+            this.weeklyPendingGrowthFrom = nextWeekly < prevWeekly ? 0 : prevWeekly;
+          }
+          if (completionBonus > 0) {
+            this.track('daily_clear', { stages: 3, streak: this.session.progress.dailyStreak });
+          }
+        }
+        this.session.addCoins(this.runCoinsEarned);
+      } else {
+        const mods = this.session.computeStageModifiers({
+          steps: null,
+          obstacles: 0,
+          powerReward: calculateCampaignStageReward(this.session.earned, this.firstClearBeforeWin, weatherBonusPct),
+          firstClear3Star: this.firstClearBeforeWin && this.session.earned === 3,
+        });
+        this.runCoinsEarned = Math.round(mods.powerReward * this.prestigePowerMultiplier());
+        this.session.addCoins(this.runCoinsEarned);
+        if (this.firstClearBeforeWin && this.session.earned === 3) {
+          const milestoneShard = (this.session.levelIndex + 1) % 3 === 0 ? 1 : 0;
+          const totalShards = milestoneShard + mods.bonusShards;
+          if (totalShards > 0) {
+            this.session.addGearShards(totalShards);
+            this.runShardsEarned = totalShards;
+          }
+        }
+        this.checkStarterPowerGrant();
+      }
+      this.track('level_win', {
+        mode: this.session.mode,
+        stage: this.session.running && this.session.run ? this.session.run.stage + 1 : this.session.levelIndex + 1,
+        moves: this.session.moves,
+        stars: this.session.earned,
+        hint: this.session.usedHint ? 1 : 0,
+        sec: Math.max(0, Math.round((this.adapter.now() - this.levelStartedAt) / 1000)),
+      });
+      this.track('coin_gain', { amount: this.runCoinsEarned, source: 'clear' });
+      this.pendingOverlay = 'result';
+      this.pendingOverlayTtl = this.session.progress.reducedMotion ? 0.08 : 0.55;
+    }
+
+    if (change.type === 'lose') {
+      this.play('locked');
+      this.armedTool = null;
+      this.catPose = this.session.progress.catFailPose;
+      this.track('level_lose', {
+        mode: this.session.mode,
+        stage: this.session.running && this.session.run ? this.session.run.stage + 1 : this.session.levelIndex + 1,
+        reason: this.session.lostReason ?? 'steps',
+        moves: this.session.moves,
+      });
+      if (this.session.run?.kind === 'endless') {
+        if (this.session.run.streak > this.session.progress.bestEndless) {
+          this.runNewRecord = true;
+        }
+        this.session.recordEndless(this.session.run.streak);
+        this.track('endless_end', {
+          streak: this.session.run.streak,
+          stage: this.session.run.stage + 1,
+          best: this.session.progress.bestEndless,
+        });
+      }
+      this.pendingOverlay = 'fail';
+      this.pendingOverlayTtl = this.session.progress.reducedMotion ? 0.05 : 0.3;
+    }
+  }
+
+  openDailyBox(): void {
+    const reward = this.session.openDailyBox();
+    if (!reward) {
+      this.showToast(this.t('boxClaimed'));
+      return;
+    }
+    this.dailyBoxClaimReward = reward;
+    this.play('complete');
+    this.boxFlashTtl = 1.1;
+    this.showToast(this.t('boxReward', { power: reward.power, frag: reward.fragments }));
+    this.catPose = 'celebrate';
+    this.catPoseTtl = 2.2;
+    if (this.weeklyPendingGrowthFrom === null && this.session.progress.weeklyStreak > 0) {
+      this.weeklyPendingGrowthFrom = Math.max(0, this.session.progress.weeklyStreak - 1);
+    }
+    this.triggerLightShake(0.16, true);
+    if (this.session.overlay === 'daily') {
+      const mx = 16;
+      const my = this.viewportSafeTop + 20;
+      this.triggerOrderToTechTransfer('modal', { x: mx + 44, y: my + 66 + 180 });
+    } else {
+      this.pendingOrderEnergyTransfer = true;
+    }
+    if (this.session.overlay === 'daily' && this.weeklyPendingGrowthFrom !== null) {
+      this.triggerWeeklyProgressAnimation();
+    }
+  }
+
+  claimDailySupplyBox(): void {
+    this.openDailyBox();
+  }
+
+  openDailyFeature(): void {
+    this.play('select');
+    const today = this.adapter.getDayKey();
+    this.session.refreshDailyChallenge(today);
+    this.session.refreshDailyBox(today);
+    this.session.refreshEvent(today);
+    this.dailyOrderTab = 'today';
+    this.dailyLogScrollY = 0;
+    this.session.setOverlay('daily');
+    if (this.weeklyPendingGrowthFrom !== null) {
+      this.triggerWeeklyProgressAnimation();
+    } else if (
+      this.session.progress.weeklyStreak >= WEEKLY_ATTENDANCE_TARGET
+      && !this.session.progress.weeklyRewardClaimed
+      && this.weeklyGoldBurstTtl <= 0
+    ) {
+      this.triggerWeeklyGoldenUnlockFx(false);
+    }
+  }
+
+  setDailyOrderTab(tab: 'today' | 'log'): void {
+    this.play('select');
+    this.dailyOrderTab = tab;
+    this.dailyLogScrollY = 0;
+    if (tab === 'log' && this.pendingOrderEnergyTransfer) {
+      this.triggerOrderToTechTransfer('modal');
+    }
+  }
+
+  getTownOrderLogView(): {
+    summary: TownOrderSummary;
+    entries: { entry: TownOrderLogEntry; request: TownRequest | null }[];
+  } {
+    const summary = this.session.townOrderSummary;
+    return {
+      summary,
+      entries: summary.recentEntries.map((entry) => ({
+        entry,
+        request: getTownRequestById(entry.requestId),
+      })),
+    };
+  }
+
+  triggerWeeklyProgressAnimation(): void {
+    const currentStreak = Math.max(0, Math.min(WEEKLY_ATTENDANCE_TARGET, this.session.progress.weeklyStreak));
+    const fromStreak = this.weeklyPendingGrowthFrom ?? Math.max(0, currentStreak - 1);
+    this.weeklyPendingGrowthFrom = null;
+    const fromRatio = Math.max(0, Math.min(1, fromStreak / WEEKLY_ATTENDANCE_TARGET));
+    const toRatio = Math.max(0, Math.min(1, currentStreak / WEEKLY_ATTENDANCE_TARGET));
+    if (this.session.progress.reducedMotion || Math.abs(toRatio - fromRatio) < 0.001) {
+      this.weeklyAnimFromRatio = toRatio;
+      this.weeklyAnimToRatio = toRatio;
+      this.weeklyAnimElapsed = 0;
+      this.weeklyAnimDuration = 0;
+      this.weeklyPendingGoldenOnComplete = false;
+      if (currentStreak >= WEEKLY_ATTENDANCE_TARGET) {
+        this.triggerWeeklyGoldenUnlockFx(false);
+      }
+      return;
+    }
+    this.weeklyAnimFromRatio = fromRatio;
+    this.weeklyAnimToRatio = toRatio;
+    this.weeklyAnimElapsed = 0;
+    this.weeklyAnimDuration = 0.85;
+    this.weeklyPendingGoldenOnComplete = currentStreak >= WEEKLY_ATTENDANCE_TARGET;
+  }
+
+  triggerWeeklyGoldenUnlockFx(playSound = true): void {
+    if (playSound) this.play('complete');
+    this.weeklyGoldBurstTtl = this.session.progress.reducedMotion ? 0.55 : this.weeklyGoldBurstDuration;
+    this.boxFlashTtl = Math.max(this.boxFlashTtl, 1.3);
+    if (this.session.progress.reducedMotion) return;
+
+    const palette = ['#fef08a', '#fbbf24', '#f59e0b', '#fde047', '#ffffff'];
+    const origins = [
+      { x: 188, y: 483 },
+      { x: 304, y: 483 },
+      { x: 74, y: 420 },
+    ];
+    for (let i = 0; i < 28; i++) {
+      const origin = origins[i % origins.length];
+      const angle = (Math.PI * 2 * i) / 28 + (Math.random() - 0.5) * 0.25;
+      const speed = 55 + Math.random() * 145;
+      const ttl = 0.75 + Math.random() * 0.85;
+      this.weeklyParticles.push({
+        x: origin.x + (Math.random() - 0.5) * 20,
+        y: origin.y + (Math.random() - 0.5) * 10,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 48,
+        size: 3.5 + Math.random() * 4.5,
+        color: palette[i % palette.length],
+        ttl,
+        maxTtl: ttl,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 8,
+        kind: i % 3 === 0 ? 'star' : i % 3 === 1 ? 'coin' : 'spark',
+      });
+    }
+  }
+
+  inspectWeeklyDay(day: number): void {
+    const w = this.getWeeklyAttendanceState();
+    if (day === w.target && w.canClaim) {
+      this.claimWeeklyAttendance();
+      return;
+    }
+    if (w.canMakeup && day === w.weeklyStreak + 1) {
+      this.claimWeeklyMakeup();
+      return;
+    }
+    this.play('select');
+    if (day <= w.weeklyStreak) {
+      this.showToast(this.t('weeklyDayDoneToast', { day, done: w.weeklyStreak, max: w.target }));
+    } else {
+      this.showToast(this.t('weeklyDayLockedToast', { day, done: w.weeklyStreak, max: w.target }));
+    }
+  }
+
+  claimWeeklyMakeup(): boolean {
+    const res = this.session.claimWeeklyMakeup();
+    if (!res) return false;
+    this.play('complete');
+    this.weeklyPendingGrowthFrom = Math.max(0, res.streak - 1);
+    this.triggerWeeklyProgressAnimation();
+    this.showToast(this.t('weeklyMakeupToast', { day: res.streak }));
+    return true;
+  }
+
+  startDailyPatrol(): void {
+    const cleared = this.getDailyClearedCount();
+    if (this.session.canOpenDailyBox) {
+      this.openDailyBox();
+      return;
+    }
+    if (cleared < 3) {
+      this.startRun('daily');
+    } else {
+      this.showToast(this.t('dailyCompletedToast'));
+    }
+  }
+
+  claimWeeklyAttendance(): boolean {
+    const res = this.session.claimWeeklyReward();
+    if (!res) {
+      this.play('locked');
+      this.showToast(this.t('weeklyStartHint'));
+      return false;
+    }
+    this.play('complete');
+    this.triggerWeeklyGoldenUnlockFx(false);
+    this.catPose = 'celebrate';
+    this.catPoseTtl = 2.6;
+    if (res.unlockedOutfitId) {
+      this.showToast(this.t('weeklyClaimToastOutfit', {
+        days: WEEKLY_ATTENDANCE_TARGET,
+        item: this.outfitName(res.unlockedOutfitId),
+        power: res.power,
+        shards: res.shards,
+      }));
+    } else {
+      const toolKey = res.bonusTool === 'drill' ? 'toolDrill' : res.bonusTool === 'patch' ? 'toolPatch' : 'toolWrench';
+      this.showToast(this.t('weeklyClaimToastRepeat', {
+        days: WEEKLY_ATTENDANCE_TARGET,
+        power: res.power,
+        shards: res.shards,
+        tool: this.t(toolKey),
+      }));
+    }
+    return true;
+  }
+
+  getWeeklyAttendanceState(): {
+    dailyStreak: number;
+    weeklyStreak: number;
+    target: number;
+    midTarget: number;
+    midClaimed: boolean;
+    rewardClaimed: boolean;
+    canClaim: boolean;
+    canMakeup: boolean;
+    progressRatio: number;
+    displayRatio: number;
+    isAnimating: boolean;
+    goldenBurstRatio: number;
+    outfitUnlocked: boolean;
+  } {
+    const p = this.session.progress;
+    const weeklyStreak = Math.max(0, Math.min(WEEKLY_ATTENDANCE_TARGET, p.weeklyStreak));
+    const progressRatio = Math.max(0, Math.min(1, weeklyStreak / WEEKLY_ATTENDANCE_TARGET));
+    const isAnimating = this.weeklyAnimDuration > 0 && this.weeklyAnimElapsed < this.weeklyAnimDuration;
+    let displayRatio = progressRatio;
+    if (isAnimating) {
+      const t = Math.max(0, Math.min(1, this.weeklyAnimElapsed / this.weeklyAnimDuration));
+      const eased = 1 - Math.pow(1 - t, 3);
+      displayRatio = this.weeklyAnimFromRatio + (this.weeklyAnimToRatio - this.weeklyAnimFromRatio) * eased;
+    }
+    const goldenBurstRatio = this.weeklyGoldBurstTtl > 0
+      ? Math.max(0, Math.min(1, this.weeklyGoldBurstTtl / this.weeklyGoldBurstDuration))
+      : 0;
+    return {
+      dailyStreak: p.dailyStreak,
+      weeklyStreak,
+      target: WEEKLY_ATTENDANCE_TARGET,
+      midTarget: WEEKLY_MID_MILESTONE_DAY,
+      midClaimed: p.weeklyMidClaimed,
+      rewardClaimed: p.weeklyRewardClaimed,
+      canClaim: this.session.canClaimWeeklyReward,
+      canMakeup: this.session.canClaimWeeklyMakeup,
+      progressRatio,
+      displayRatio,
+      isAnimating,
+      goldenBurstRatio,
+      outfitUnlocked: p.unlockedItems.includes('outfit:engineer'),
+    };
+  }
+
+  currentTheme(): string {
+    if (this.session.running && this.session.run?.kind === 'endless') {
+      // Endless changes scenery every 10 stages so a long run keeps evolving.
+      const cycle = ['station', 'square', 'street', 'campus', 'storm', 'dawn'];
+      return cycle[Math.floor(this.session.run.stage / 10) % cycle.length];
+    }
+    const keys = ['street', 'campus', 'station', 'square'] as const;
+    return keys[this.session.level.region] ?? 'street';
+  }
+
+  openHouse(): void {
+    this.openWorkshop('house');
+  }
+
+  houseItemName(id: string): string {
+    const map: Record<string, TextKey> = {
+      feeder: 'houseFeeder',
+      post: 'housePost',
+      lamp: 'houseLamp',
+      pinwheel: 'housePinwheel',
+      cushion: 'houseCushion',
+      shelf: 'houseShelf',
+    };
+    return this.t(map[id] ?? 'houseFeeder');
+  }
+
+  private furnitureSpeechLine(id: string): string {
+    if (id === 'feeder') return this.t('atticActFeeder');
+    if (id === 'post') return this.t('atticActPost');
+    if (id === 'lamp') return this.t('atticActLamp');
+    if (id === 'pinwheel') return this.t('atticActPinwheel');
+    return this.pickSceneLine(Math.floor(Math.random() * 4));
+  }
+
+  getUnlockedHomePoses(): CatPoseId[] {
+    const unlocked: CatPoseId[] = ['idle'];
+    for (const item of HOUSE_ITEMS) {
+      if (this.session.progress.house.includes(item.id) && !unlocked.includes(item.actionPose)) {
+        unlocked.push(item.actionPose);
+      }
+    }
+    for (const pose of CAT_POSES) {
+      if (isItemUnlocked(this.session.progress, `pose:${pose.id}`, pose.costCoins) && !unlocked.includes(pose.id)) {
+        unlocked.push(pose.id);
+      }
+    }
+    return unlocked;
+  }
+
+  syncViewport(width: number, height: number, safeTop: number): void {
+    this.viewportWidth = width;
+    this.viewportHeight = height;
+    this.viewportSafeTop = safeTop;
+  }
+
+  getHomeDailyPillAnchor(): { x: number; y: number } {
+    const topY = this.viewportSafeTop + 8;
+    const cardY = topY + 42 + 10;
+    const barY = cardY + 52 + 6;
+    const dailyW = 154;
+    const weatherW = 126;
+    const pillGap = 8;
+    const rowX = (this.viewportWidth - (dailyW + weatherW + pillGap)) / 2;
+    return { x: rowX + dailyW / 2, y: barY + 15 };
+  }
+
+  getHomeTechButtonAnchor(): { x: number; y: number } {
+    const topY = this.viewportSafeTop + 8;
+    const btnSize = 42;
+    const right2X = this.viewportWidth - 24 - btnSize;
+    const techX = right2X - btnSize - 8;
+    return { x: techX + btnSize / 2, y: topY + btnSize / 2 };
+  }
+
+  getDailyModalOrderAnchor(): { x: number; y: number } {
+    const mx = 16;
+    const my = this.viewportSafeTop + 20;
+    const mw = 343;
+    if (this.dailyOrderTab === 'log') {
+      return { x: mx + mw / 2, y: my + 67 + 88 + 42 };
+    }
+    return { x: mx + mw / 2, y: my + 66 + 180 };
+  }
+
+  getDailyModalTechAnchor(): { x: number; y: number } {
+    const mx = 16;
+    const my = this.viewportSafeTop + 20;
+    const mw = 343;
+    const mh = this.viewportHeight - my - 18;
+    const footerY = Math.min(my + 546, my + mh - 58);
+    const techBtnW = 154;
+    return { x: mx + mw - 16 - techBtnW / 2, y: footerY + 23 };
+  }
+
+  triggerLightShake(duration = 0.16, haptic = true): void {
+    if (!this.session.progress.reducedMotion) {
+      this.shakeTtl = Math.max(this.shakeTtl, duration);
+    }
+    if (haptic) {
+      this.adapter.vibrateLight?.();
+    }
+  }
+
+  private spawnOrderArrivalSparks(x: number, y: number): void {
+    this.orderArrivalSparks.push({
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      size: 32,
+      color: '#34d399',
+      glowColor: '#fde047',
+      ttl: 0.52,
+      maxTtl: 0.52,
+      rot: 0,
+      vrot: 0,
+      kind: 'ring',
+      gravity: 0,
+      drag: 1,
+      itemId: 'order-tech',
+    });
+    if (this.session.progress.reducedMotion) return;
+    const palette = ['#fde047', '#34d399', '#38bdf8', '#ffffff'];
+    for (let i = 0; i < 12; i++) {
+      const angle = (Math.PI * 2 * i) / 12 + (Math.random() - 0.5) * 0.3;
+      const speed = 34 + Math.random() * 68;
+      const ttl = 0.45 + Math.random() * 0.35;
+      this.orderArrivalSparks.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        size: 3 + Math.random() * 3.5,
+        color: palette[i % palette.length],
+        glowColor: '#34d399',
+        ttl,
+        maxTtl: ttl,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 8,
+        kind: i % 2 === 0 ? 'sparkle' : 'star',
+        gravity: 30,
+        drag: 0.3,
+        itemId: 'order-tech',
+      });
+    }
+  }
+
+  triggerOrderToTechTransfer(mode: 'home' | 'modal' = 'home', origin?: { x: number; y: number }): void {
+    this.pendingOrderEnergyTransfer = false;
+    const from = origin ?? (mode === 'home' ? this.getHomeDailyPillAnchor() : this.getDailyModalOrderAnchor());
+    const to = mode === 'home' ? this.getHomeTechButtonAnchor() : this.getDailyModalTechAnchor();
+    const targetKind: 'home-tech' | 'modal-tech' = mode === 'home' ? 'home-tech' : 'modal-tech';
+
+    this.triggerLightShake(0.16, true);
+    this.techButtonGlowTtl = Math.max(this.techButtonGlowTtl, 1.35);
+
+    if (this.session.progress.reducedMotion) {
+      this.play('spark');
+      this.spawnOrderArrivalSparks(to.x, to.y);
+      return;
+    }
+
+    this.orderEnergyArrivalPending = true;
+    const palette = [
+      { color: '#fde047', glow: '#f59e0b' },
+      { color: '#34d399', glow: '#10b981' },
+      { color: '#38bdf8', glow: '#0284c7' },
+      { color: '#fef08a', glow: '#fbbf24' },
+    ];
+    const count = 14;
+    for (let i = 0; i < count; i++) {
+      const swatch = palette[i % palette.length];
+      const sx = from.x + (Math.random() - 0.5) * 32;
+      const sy = from.y + (Math.random() - 0.5) * 14;
+      const midX = (sx + to.x) * 0.5;
+      const midY = (sy + to.y) * 0.5;
+      const arcLift = mode === 'home' ? -68 - Math.random() * 44 : (i % 2 === 0 ? -72 : 34);
+      const arcSide = (i - (count - 1) / 2) * 9 + (Math.random() - 0.5) * 18;
+      this.orderEnergyParticles.push({
+        sx,
+        sy,
+        cx: midX + arcSide,
+        cy: midY + arcLift,
+        tx: to.x,
+        ty: to.y,
+        x: sx,
+        y: sy,
+        delay: i * 0.028,
+        elapsed: 0,
+        duration: 0.56 + Math.random() * 0.22,
+        size: 3.8 + Math.random() * 2.6,
+        color: swatch.color,
+        glowColor: swatch.glow,
+        trail: [{ x: sx, y: sy }],
+        arrived: false,
+        fadeTtl: 0.14,
+        targetKind,
+      });
+    }
+  }
+
+  getHouseAtticAnchor(id: string): { x: number; y: number } {
+    switch (id) {
+      case 'feeder': return { x: 312, y: 432 };
+      case 'post': return { x: 64, y: 422 };
+      case 'lamp': return { x: 66, y: 324 };
+      case 'pinwheel': return { x: 314, y: 304 };
+      case 'cushion': return { x: 187, y: 440 };
+      case 'shelf': return { x: 46, y: 246 };
+      default: return { x: 187, y: 380 };
+    }
+  }
+
+  getHouseNodeGlowAlpha(id: string): number {
+    const ttl = this.houseNodeGlowTtl[id] ?? 0;
+    if (ttl <= 0) return 0;
+    return Math.min(1, ttl / 1.4);
+  }
+
+  triggerHouseUpgradeParticles(id: string, origin?: { x: number; y: number }): void {
+    const theme = HOUSE_PARTICLE_THEMES[id] ?? HOUSE_PARTICLE_THEMES.feeder;
+    const anchor = origin ?? this.getHouseAtticAnchor(id);
+    this.houseNodeGlowTtl[id] = 2.6;
+
+    if (this.session.progress.reducedMotion) {
+      this.houseParticles.push({
+        x: anchor.x,
+        y: anchor.y,
+        vx: 0,
+        vy: 0,
+        size: 36,
+        color: theme.palette[0],
+        glowColor: theme.glowColor,
+        ttl: 1.1,
+        maxTtl: 1.1,
+        rot: 0,
+        vrot: 0,
+        kind: 'glow',
+        gravity: 0,
+        drag: 1,
+        itemId: id,
+      });
+      return;
+    }
+
+    // Inner & outer expanding aura rings
+    for (let r = 0; r < 2; r++) {
+      const ttl = 0.65 + r * 0.25;
+      this.houseParticles.push({
+        x: anchor.x,
+        y: anchor.y,
+        vx: 0,
+        vy: 0,
+        size: 26 + r * 22,
+        color: r === 0 ? theme.ringColor : theme.glowColor,
+        glowColor: theme.glowColor,
+        ttl,
+        maxTtl: ttl,
+        rot: 0,
+        vrot: 0,
+        kind: 'ring',
+        gravity: 0,
+        drag: 1,
+        itemId: id,
+      });
+    }
+
+    // Soft ambient glow halos drifting from the upgraded node
+    for (let g = 0; g < 6; g++) {
+      const angle = (Math.PI * 2 * g) / 6 + Math.random() * 0.4;
+      const speed = 18 + Math.random() * 34;
+      const ttl = 0.85 + Math.random() * 0.55;
+      this.houseParticles.push({
+        x: anchor.x + (Math.random() - 0.5) * 20,
+        y: anchor.y + (Math.random() - 0.5) * 16,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - theme.upwardLift * 0.35,
+        size: 16 + Math.random() * 14,
+        color: theme.palette[g % theme.palette.length],
+        glowColor: theme.glowColor,
+        ttl,
+        maxTtl: ttl,
+        rot: 0,
+        vrot: 0,
+        kind: 'glow',
+        gravity: theme.gravity * 0.3,
+        drag: 0.35,
+        itemId: id,
+      });
+    }
+
+    // Primary & secondary celebratory sparkles / stars / glowing orbs
+    for (let i = 0; i < theme.count; i++) {
+      const angle = (Math.PI * 2 * i) / theme.count + (Math.random() - 0.5) * 0.32;
+      const speed = 46 + Math.random() * 118;
+      const ttl = 0.72 + Math.random() * 0.78;
+      const kind = i % 3 === 0 ? theme.primaryKind : i % 3 === 1 ? theme.secondaryKind : 'sparkle';
+      this.houseParticles.push({
+        x: anchor.x + (Math.random() - 0.5) * 18,
+        y: anchor.y + (Math.random() - 0.5) * 14,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - theme.upwardLift,
+        size: kind === 'glow' ? 9 + Math.random() * 7 : 3.4 + Math.random() * 4.4,
+        color: theme.palette[i % theme.palette.length],
+        glowColor: theme.glowColor,
+        ttl,
+        maxTtl: ttl,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * (id === 'pinwheel' ? 11 : 7),
+        kind,
+        gravity: theme.gravity,
+        drag: 0.28,
+        itemId: id,
+      });
+    }
+  }
+
+  triggerHouseInteractParticles(id: string): void {
+    const theme = HOUSE_PARTICLE_THEMES[id] ?? HOUSE_PARTICLE_THEMES.feeder;
+    const anchor = this.getHouseAtticAnchor(id);
+    this.houseNodeGlowTtl[id] = Math.max(this.houseNodeGlowTtl[id] ?? 0, 1.4);
+    if (this.session.progress.reducedMotion) return;
+
+    this.houseParticles.push({
+      x: anchor.x,
+      y: anchor.y,
+      vx: 0,
+      vy: 0,
+      size: 28,
+      color: theme.ringColor,
+      glowColor: theme.glowColor,
+      ttl: 0.55,
+      maxTtl: 0.55,
+      rot: 0,
+      vrot: 0,
+      kind: 'ring',
+      gravity: 0,
+      drag: 1,
+      itemId: id,
+    });
+    for (let i = 0; i < 8; i++) {
+      const angle = (Math.PI * 2 * i) / 8 + (Math.random() - 0.5) * 0.3;
+      const speed = 32 + Math.random() * 58;
+      const ttl = 0.55 + Math.random() * 0.45;
+      const kind = i % 2 === 0 ? theme.primaryKind : theme.secondaryKind;
+      this.houseParticles.push({
+        x: anchor.x + (Math.random() - 0.5) * 12,
+        y: anchor.y + (Math.random() - 0.5) * 10,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - theme.upwardLift * 0.65,
+        size: kind === 'glow' ? 10 + Math.random() * 5 : 3.2 + Math.random() * 3.2,
+        color: theme.palette[i % theme.palette.length],
+        glowColor: theme.glowColor,
+        ttl,
+        maxTtl: ttl,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 8,
+        kind,
+        gravity: theme.gravity * 0.7,
+        drag: 0.32,
+        itemId: id,
+      });
+    }
+  }
+
+  buyHouseItem(id: string, origin?: { x: number; y: number }): void {
+    const item = HOUSE_ITEMS.find((entry) => entry.id === id);
+    if (!item) return;
+    if (this.session.progress.house.includes(id)) {
+      this.interactFurniture(id);
+      return;
+    }
+    const nextCore = nextCoreAtticItem(this.session.progress.house);
+    if ((CORE_ATTIC_IDS as readonly string[]).includes(id) && nextCore && nextCore.id !== id) {
+      this.play('locked');
+      this.showToast(this.t('atticOrderHint', { item: this.houseItemName(nextCore.id) }));
+      return;
+    }
+    if (this.session.unlockTechNode(id, this.adapter.now())) {
+      this.play('complete');
+      const poses = this.getUnlockedHomePoses();
+      const idx = poses.indexOf(item.actionPose);
+      if (idx >= 0) this.homePoseIndex = idx;
+      this.catPose = item.actionPose;
+      this.catPoseTtl = 3.0;
+      this.houseCollectFlashTtl = 1.6;
+      this.atticInteractId = id;
+      this.atticInteractTtl = 2.4;
+      this.catBubbleText = this.furnitureSpeechLine(id);
+      this.catBubbleTtl = 4.6;
+      this.triggerHouseUpgradeParticles(id, origin);
+      const buffKey: TextKey = id === 'feeder' ? 'buffFeeder'
+        : id === 'post' ? 'buffPost'
+          : id === 'lamp' ? 'buffLamp'
+            : id === 'pinwheel' ? 'buffPinwheel'
+              : id === 'cushion' ? 'buffCushion'
+                : 'buffShelf';
+      this.showToast(`${this.houseItemName(id)} · ${this.t(buffKey)}`);
+      return;
+    }
+    this.play('locked');
+    this.showToast(this.t('houseNeed', { count: Math.max(0, item.cost - this.session.progress.coins) }));
+  }
+
+  buyHouseExpansion(origin?: { x: number; y: number }): void {
+    const cost = this.session.houseExpansionCost;
+    if (cost === null) {
+      this.showToast(this.t('houseExpansionMax'));
+      return;
+    }
+    this.session.syncHouseProduction(
+      this.adapter.now(),
+      this.getWeatherEffects().efficiencyMultiplier,
+      this.adapter.getDayKey(),
+    );
+    if (!this.session.buyHouseExpansion()) {
+      this.showToast(this.t('houseNeed', { count: Math.max(0, cost - this.session.progress.coins) }));
+      return;
+    }
+    this.play('complete');
+    this.houseCollectFlashTtl = 1.2;
+    this.triggerHouseUpgradeParticles('expansion', origin);
+    this.showToast(this.t('houseExpansionToast', {
+      level: this.session.houseExpansionLevel,
+      pct: Math.round(this.session.houseExpansionLevel * 10),
+    }));
+  }
+
+  buyPrestige(origin?: { x: number; y: number }): void {
+    const cost = this.session.prestigeCost;
+    if (cost === null) {
+      this.showToast(this.t('prestigeMax'));
+      return;
+    }
+    if (!this.session.buyPrestige()) {
+      this.showToast(this.t('houseNeed', { count: Math.max(0, cost - this.session.progress.coins) }));
+      return;
+    }
+    this.play('complete');
+    this.triggerHouseUpgradeParticles('prestige', origin);
+    this.showToast(this.t('prestigeToast', {
+      level: this.session.prestigeLevel,
+      power: this.session.prestigeLevel * PRESTIGE.powerPctPerLevel,
+      house: this.session.prestigeLevel * PRESTIGE.housePctPerLevel,
+    }));
+  }
+
+  interactFurniture(id: string): void {
+    const item = HOUSE_ITEMS.find((entry) => entry.id === id);
+    if (!item) return;
+    if (!this.session.progress.house.includes(id)) {
+      this.play('locked');
+      this.showToast(this.t('atticLockedHint'));
+      return;
+    }
+    this.play('meow');
+    const poses = this.getUnlockedHomePoses();
+    const idx = poses.indexOf(item.actionPose);
+    if (idx >= 0) this.homePoseIndex = idx;
+    this.catPose = item.actionPose;
+    this.catPoseTtl = 2.6;
+    this.atticInteractId = id;
+    this.atticInteractTtl = 2.0;
+    this.catBubbleText = this.furnitureSpeechLine(id);
+    this.catBubbleTtl = 4.4;
+    this.triggerHouseInteractParticles(id);
+  }
+
+  collectHouseOutput(target: 'all' | 'coins' | 'shards' = 'all'): void {
+    const dayKey = this.adapter.getDayKey();
+    const res = this.session.collectHouseOutput(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier, dayKey, target);
+    if (!res) {
+      const rates = houseProductionRates(this.session.progress.house);
+      this.play('select');
+      this.showToast(this.t('atticRate', { coins: rates.coinsPerHour, shards: rates.shardsPerHour }));
+      return;
+    }
+    this.play('complete');
+    this.houseCollectFlashTtl = 1.4;
+    this.catPose = 'celebrate';
+    this.catPoseTtl = 2.2;
+    if (res.coins > 0 && res.shards > 0) {
+      this.showToast(this.t('atticCollectBoth', { coins: res.coins, shards: res.shards }));
+    } else if (res.shards > 0) {
+      this.showToast(this.t('atticCollectShards', { shards: res.shards }));
+    } else {
+      this.showToast(this.t('atticCollect', { coins: res.coins }));
+    }
+  }
+
+  getCityElectrificationPct(): number {
+    const p = this.session.progress;
+    const cleared = p.stars.filter((s, i) => s > 0 || p.bestMoves[i] !== null).length;
+    return calculateCityElectrificationPct(cleared, p.house);
+  }
+
+  getTownStatus(): TownStatus {
+    const p = this.session.progress;
+    const pct = this.getCityElectrificationPct();
+    const districts: TownDistrictStatus[] = REGIONS.map((region, index) => {
+      const start = index * LEVELS_PER_REGION;
+      const end = Math.min(LEVELS.length, start + LEVELS_PER_REGION);
+      let cleared = 0;
+      for (let i = start; i < end; i++) {
+        if ((p.stars[i] ?? 0) > 0 || p.bestMoves[i] !== null) {
+          cleared += 1;
+        }
+      }
+      const total = Math.max(1, end - start);
+      return {
+        index,
+        name: region.name,
+        cleared,
+        total,
+        lit: cleared >= total,
+        active: false,
+      };
+    });
+
+    const unlit = districts.filter((d) => !d.lit);
+    const allLit = unlit.length === 0;
+    let currentDistrict: TownDistrictStatus;
+    if (allLit) {
+      currentDistrict = districts[districts.length - 1];
+    } else {
+      const withProgress = unlit.filter((d) => d.cleared > 0);
+      if (withProgress.length > 0) {
+        currentDistrict = withProgress.reduce((best, d) => (d.cleared >= best.cleared ? d : best), withProgress[0]);
+      } else {
+        currentDistrict = unlit[0];
+      }
+      currentDistrict.active = true;
+    }
+
+    const houseTotal = HOUSE_ITEMS.length;
+    const houseLitCount = HOUSE_ITEMS.filter((item) => p.house.includes(item.id)).length;
+
+    return {
+      pct,
+      districts,
+      currentDistrict,
+      allLit,
+      houseLitCount,
+      houseTotal,
+    };
+  }
+
+  getOwnedTechBuffLabels(): string[] {
+    const b = this.session.techBuffs;
+    const labels: string[] = [];
+    if (b.extraSteps > 0) labels.push(this.t('feedExtraSteps', { n: b.extraSteps }));
+    if (b.extraTools > 0) labels.push(this.t('feedExtraTools', { n: b.extraTools }));
+    if (b.powerPct > 0) labels.push(this.t('feedPowerPct', { n: b.powerPct }));
+    if (b.weatherShieldPct > 0) labels.push(this.t('feedWeatherShield', { n: b.weatherShieldPct }));
+    if (b.obstacleReduction > 0) labels.push(this.t('feedObstacleReduction', { n: b.obstacleReduction }));
+    if (b.shardOn3Star) labels.push(this.t('feedShardOn3Star', { n: 1 }));
+    return labels;
+  }
+
+  getActiveLevelTechBuffLabels(): string[] {
+    const b = this.session.techBuffs;
+    const mode = this.session.mode;
+    const w = this.getWeatherState();
+    const isAdverseOrNight = w.weather === 'rain' || w.weather === 'snow' || w.timeOfDay === 'night';
+    const labels: string[] = [];
+    if (b.extraSteps > 0 && (mode === 'daily' || mode === 'endless' || mode === 'event')) {
+      labels.push(this.t('feedExtraSteps', { n: b.extraSteps }));
+    }
+    if (b.extraTools > 0 && (mode === 'campaign' || mode === 'endless' || mode === 'event')) {
+      labels.push(this.t('feedExtraTools', { n: b.extraTools }));
+    }
+    if (b.powerPct > 0) {
+      labels.push(this.t('feedPowerPct', { n: b.powerPct }));
+    }
+    if (b.weatherShieldPct > 0 && isAdverseOrNight) {
+      labels.push(this.t('feedWeatherShield', { n: b.weatherShieldPct }));
+    }
+    if (b.obstacleReduction > 0 && (mode === 'daily' || mode === 'endless' || mode === 'event')) {
+      labels.push(this.t('feedObstacleReduction', { n: b.obstacleReduction }));
+    }
+    if (b.shardOn3Star && mode === 'campaign' && !this.session.running && (this.session.progress.stars[this.session.levelIndex] ?? 0) === 0) {
+      labels.push(this.t('feedShardOn3Star', { n: 1 }));
+    }
+    return labels;
+  }
+
+  checkStarterPowerGrant(): boolean {
+    const p = this.session.progress;
+    if (p.starterPowerGranted || p.house.includes('feeder')) return false;
+    const cleared = p.stars.filter((s, i) => s > 0 || p.bestMoves[i] !== null).length;
+    if (cleared < WORKSHOP_UNLOCK_LEVEL) return false;
+    p.starterPowerGranted = true;
+    this.session.addCoins(20);
+    this.pendingStarterPowerBubble = true;
+    this.showCatSpeech(this.t('starterPowerBubble'), 'celebrate', 5.0);
+    this.track('coin_gain', { amount: 20, source: 'starter_power' });
+    return true;
+  }
+
+  getDailyTownRequests(): readonly [TownRequest, TownRequest, TownRequest] {
+    return getDailyTownRequests(this.adapter.getDayKey());
+  }
+
+  getTownBlessingKey(id: string): TextKey {
+    return id === 'feeder' ? 'buffFeeder'
+      : id === 'post' ? 'buffPost'
+        : id === 'lamp' ? 'buffLamp'
+          : id === 'pinwheel' ? 'buffPinwheel'
+            : id === 'cushion' ? 'buffCushion'
+              : 'buffShelf';
+  }
+
+  getTechTreeState(): { buffs: CatHouseTechTreeBuffs; nodes: TechTreeNodeState[] } {
+    return {
+      buffs: this.session.techBuffs,
+      nodes: this.session.techTree,
+    };
+  }
+
+  setHouseSubTab(sub: 'station' | 'tech' | 'upgrade'): void {
+    this.play('select');
+    this.houseSubTab = sub;
+    this.workshopScrollY = 0;
+  }
+
+  hasUnlockableTech(): boolean {
+    const coins = this.session.progress.coins;
+    return this.session.techTree.some((entry) => entry.available && coins >= entry.item.cost);
+  }
+
+  getTechNodeMeta(id: string): { icon: string; bonusKey: TextKey; scopeKey: TextKey } {
+    switch (id) {
+      case 'feeder': return { icon: 'foot', bonusKey: 'techBonusTagSteps', scopeKey: 'techNodeScopeDailyEndless' };
+      case 'post': return { icon: 'toolbox', bonusKey: 'techBonusTagTools', scopeKey: 'techNodeScopeAllLevels' };
+      case 'lamp': return { icon: 'lamp', bonusKey: 'techBonusTagLamp', scopeKey: 'techNodeScopeWeather' };
+      case 'pinwheel': return { icon: 'pinwheel', bonusKey: 'techBonusTagPinwheel', scopeKey: 'techNodeScopeFirst3Star' };
+      case 'cushion': return { icon: 'bed', bonusKey: 'techBonusTagCushion', scopeKey: 'techNodeScopeDailyEndless' };
+      case 'shelf':
+      default: return { icon: 'fish', bonusKey: 'techBonusTagShelf', scopeKey: 'techNodeScopeAllLevels' };
+    }
+  }
+
+  getAtticSummary(): {
+    litCount: number;
+    nextItem: ReturnType<typeof nextCoreAtticItem>;
+    rates: ReturnType<typeof houseProductionRates>;
+    coinsCap: number;
+    shardsCap: number;
+    dailyCoins: number;
+    dailyShards: number;
+    vaultCoins: number;
+    vaultShards: number;
+    actionsCount: number;
+  } {
+    const owned = this.session.progress.house;
+    const litCount = CORE_ATTIC_IDS.filter((id) => owned.includes(id)).length;
+    const caps = houseDailyCaps(owned);
+    const sameDay = this.session.progress.houseCapDay === this.adapter.getDayKey();
+    const baseRates = houseProductionRates(owned);
+    const expansion = 1 + this.session.houseExpansionLevel * HOUSE_EXPANSION.bonusPerLevel;
+    const prestige = 1 + this.session.prestigeLevel * (PRESTIGE.housePctPerLevel / 100);
+    const rates = {
+      ...baseRates,
+      coinsPerHour: Math.round(baseRates.coinsPerHour * expansion * prestige * 100) / 100,
+      shardsPerHour: Math.round(baseRates.shardsPerHour * expansion * prestige * 100) / 100,
+    };
+    return {
+      litCount,
+      nextItem: nextCoreAtticItem(owned),
+      rates,
+      coinsCap: caps.coinsCap,
+      shardsCap: caps.shardsCap,
+      dailyCoins: sameDay ? Math.floor(this.session.progress.houseDailyCoins) : 0,
+      dailyShards: sameDay ? Math.floor(this.session.progress.houseDailyShards) : 0,
+      vaultCoins: Math.floor(this.session.progress.houseVaultCoins),
+      vaultShards: Math.floor(this.session.progress.houseVaultShards),
+      actionsCount: litCount,
+    };
+  }
+
+  play(sound: SoundName): void {
+    this.adapter.playSound(sound);
+  }
+
+  showToast(message: string): void {
+    this.toastText = message;
+    this.toastTtl = 2.5;
+  }
+
+  pickSceneLine(region: number): string {
+    const lines = CAT_SCENE_LINES[region] ?? CAT_SCENE_LINES[0];
+    return lines[Math.floor(Math.random() * lines.length)];
+  }
+
+  showCatSpeech(line: string, pose: CatPoseId = 'wave', durationSec = 3.8): void {
+    this.catBubbleText = line;
+    this.catBubbleTtl = durationSec;
+    this.catPose = pose;
+    this.catPoseTtl = Math.min(2.2, durationSec);
+  }
+
+  petHomeCat(): void {
+    this.play('meow');
+    const poses = this.getUnlockedHomePoses();
+    this.homePoseIndex = (this.homePoseIndex + 1) % poses.length;
+    this.catPose = poses[this.homePoseIndex];
+    this.catPoseTtl = 2.4;
+    const weather = this.getWeatherState();
+    const litCore = CORE_ATTIC_IDS.filter((id) => this.session.progress.house.includes(id));
+    if (weather.weather === 'rain' || weather.weather === 'snow') {
+      if (this.homePoseIndex === 0) {
+        this.catBubbleText = this.weatherSpeechText(weather);
+        this.catPose = 'idle';
+      } else if (litCore.length > 0) {
+        const targetId = litCore[(this.homePoseIndex - 1) % litCore.length];
+        this.atticInteractId = targetId;
+        this.atticInteractTtl = 1.6;
+        this.catBubbleText = this.furnitureSpeechLine(targetId);
+      } else {
+        this.catBubbleText = this.weatherSpeechText(weather);
+      }
+    } else if (litCore.length === 0) {
+      this.catBubbleText = this.t('atticActDefault');
+    } else if (this.homePoseIndex > 0) {
+      const targetId = litCore[(this.homePoseIndex - 1) % litCore.length];
+      this.atticInteractId = targetId;
+      this.atticInteractTtl = 1.6;
+      this.catBubbleText = this.furnitureSpeechLine(targetId);
+    } else {
+      this.catBubbleText = this.pickSceneLine(Math.floor(Math.random() * 4));
+    }
+    this.catBubbleTtl = 4.5;
+  }
+
+  petGameCat(): void {
+    this.play('meow');
+    const pose = CAT_POSE_ORDER[1 + Math.floor(Math.random() * 3)];
+    const line = this.session.mode === 'daily'
+      ? this.weatherSpeechText(this.getWeatherState())
+      : this.pickSceneLine(this.session.level.region);
+    this.showCatSpeech(line, pose, 3.8);
+  }
+
+  currentHomePose(): CatPoseId {
+    if (this.session.screen === 'home' && this.catPoseTtl > 0) return this.catPose;
+    const poses = this.getUnlockedHomePoses();
+    return poses[this.homePoseIndex % poses.length] ?? 'idle';
+  }
+
+  currentHeroLine(): string {
+    if (this.catBubbleText && this.catBubbleTtl > 0) return this.catBubbleText;
+    const currentLvl = Math.min(LEVELS.length, this.session.progress.lastLevel + 1);
+    return this.pickSceneLine(Math.min(3, Math.floor((currentLvl - 1) / 30)));
+  }
+
+  getCatToolAction(): CatToolActionState | undefined {
+    if (this.toolSequence) {
+      return {
+        tool: mapToolToCatTool(this.toolSequence.tool),
+        progress: Math.min(1, this.toolSequence.elapsed / this.toolSequence.duration),
+      };
+    }
+    if (this.armedTool) {
+      return {
+        tool: mapToolToCatTool(this.armedTool),
+        progress: Math.min(0.38, (this.armedGrabElapsed / 0.36) * 0.38),
+        armed: true,
+      };
+    }
+    return undefined;
+  }
+
+  update(dt: number): void {
+    if (!this.ready) return;
+    this.clockMs += dt * 1000;
+    if (this.comboTtl > 0) this.comboTtl = Math.max(0, this.comboTtl - dt);
+    if (this.coachTtl > 0) {
+      this.coachTtl = Math.max(0, this.coachTtl - dt);
+      if (this.coachTtl === 0) this.coachCell = null;
+    }
+    if (this.shakeTtl > 0) this.shakeTtl = Math.max(0, this.shakeTtl - dt);
+    if (this.boxFlashTtl > 0) this.boxFlashTtl = Math.max(0, this.boxFlashTtl - dt);
+    if (this.houseCollectFlashTtl > 0) this.houseCollectFlashTtl = Math.max(0, this.houseCollectFlashTtl - dt);
+    if (this.smelterFlashTtl > 0) this.smelterFlashTtl = Math.max(0, this.smelterFlashTtl - dt);
+    if (this.weeklyGoldBurstTtl > 0) this.weeklyGoldBurstTtl = Math.max(0, this.weeklyGoldBurstTtl - dt);
+    if (this.tapPulseTtl > 0) {
+      this.tapPulseTtl = Math.max(0, this.tapPulseTtl - dt);
+      if (this.tapPulseTtl === 0) this.tapPulseId = null;
+    }
+    const targetSound = this.session.progress.muted ? 0 : 1;
+    const targetMotion = this.session.progress.reducedMotion ? 1 : 0;
+    if (this.session.progress.reducedMotion) {
+      this.soundSwitchPos = targetSound;
+      this.motionSwitchPos = targetMotion;
+    } else {
+      const swLerp = Math.min(1, dt * 16);
+      this.soundSwitchPos += (targetSound - this.soundSwitchPos) * swLerp;
+      this.motionSwitchPos += (targetMotion - this.motionSwitchPos) * swLerp;
+    }
+    if (this.weeklyAnimDuration > 0 && this.weeklyAnimElapsed < this.weeklyAnimDuration) {
+      this.weeklyAnimElapsed = Math.min(this.weeklyAnimDuration, this.weeklyAnimElapsed + dt);
+      if (this.weeklyAnimElapsed >= this.weeklyAnimDuration) {
+        this.weeklyAnimDuration = 0;
+        if (this.weeklyPendingGoldenOnComplete) {
+          this.weeklyPendingGoldenOnComplete = false;
+          this.triggerWeeklyGoldenUnlockFx();
+        }
+      }
+    }
+    if (this.weeklyParticles.length) {
+      const nextWeeklyParticles: WeeklyGoldParticle[] = [];
+      for (const wp of this.weeklyParticles) {
+        const ttl = wp.ttl - dt;
+        if (ttl <= 0) continue;
+        const drag = Math.pow(0.32, dt);
+        nextWeeklyParticles.push({
+          ...wp,
+          x: wp.x + wp.vx * dt,
+          y: wp.y + wp.vy * dt,
+          vx: wp.vx * drag,
+          vy: wp.vy * drag + 165 * dt,
+          rot: wp.rot + wp.vrot * dt,
+          ttl,
+        });
+      }
+      this.weeklyParticles = nextWeeklyParticles;
+    }
+    if (this.houseParticles.length) {
+      const nextHouseParticles: HouseParticle[] = [];
+      for (const hp of this.houseParticles) {
+        const ttl = hp.ttl - dt;
+        if (ttl <= 0) continue;
+        const drag = Math.pow(hp.drag, dt);
+        nextHouseParticles.push({
+          ...hp,
+          x: hp.x + hp.vx * dt,
+          y: hp.y + hp.vy * dt,
+          vx: hp.vx * drag,
+          vy: hp.vy * drag + hp.gravity * dt,
+          rot: hp.rot + hp.vrot * dt,
+          ttl,
+        });
+      }
+      this.houseParticles = nextHouseParticles;
+    }
+    for (const key of Object.keys(this.houseNodeGlowTtl)) {
+      const rem = this.houseNodeGlowTtl[key] - dt;
+      if (rem <= 0) {
+        delete this.houseNodeGlowTtl[key];
+      } else {
+        this.houseNodeGlowTtl[key] = rem;
+      }
+    }
+    if (this.techButtonGlowTtl > 0) {
+      this.techButtonGlowTtl = Math.max(0, this.techButtonGlowTtl - dt);
+    }
+    if (this.pendingOrderEnergyTransfer && this.session.screen === 'home' && this.session.overlay === null) {
+      this.triggerOrderToTechTransfer('home');
+    }
+    if (this.orderEnergyParticles.length) {
+      const nextOrderParticles: OrderEnergyParticle[] = [];
+      for (const op of this.orderEnergyParticles) {
+        if (op.delay > 0) {
+          nextOrderParticles.push({ ...op, delay: Math.max(0, op.delay - dt) });
+          continue;
+        }
+        if (op.arrived) {
+          const fadeTtl = op.fadeTtl - dt;
+          if (fadeTtl <= 0) continue;
+          const trimmedTrail = op.trail.length > 1 ? op.trail.slice(1) : op.trail;
+          nextOrderParticles.push({ ...op, fadeTtl, trail: trimmedTrail });
+          continue;
+        }
+        const elapsed = op.elapsed + dt;
+        const rawT = Math.min(1, elapsed / op.duration);
+        const u = rawT < 0.5 ? 2 * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
+        const inv = 1 - u;
+        const nx = inv * inv * op.sx + 2 * inv * u * op.cx + u * u * op.tx;
+        const ny = inv * inv * op.sy + 2 * inv * u * op.cy + u * u * op.ty;
+        const trail = [...op.trail, { x: nx, y: ny }].slice(-7);
+        const arrived = rawT >= 1;
+        if (arrived) {
+          this.techButtonGlowTtl = Math.max(this.techButtonGlowTtl, 1.55);
+          if (this.orderEnergyArrivalPending) {
+            this.orderEnergyArrivalPending = false;
+            this.play('spark');
+            this.triggerLightShake(0.12, true);
+            this.spawnOrderArrivalSparks(op.tx, op.ty);
+          }
+        }
+        nextOrderParticles.push({ ...op, elapsed, x: nx, y: ny, trail, arrived });
+      }
+      this.orderEnergyParticles = nextOrderParticles;
+    }
+    if (this.orderArrivalSparks.length) {
+      const nextSparks: HouseParticle[] = [];
+      for (const sp of this.orderArrivalSparks) {
+        const ttl = sp.ttl - dt;
+        if (ttl <= 0) continue;
+        const drag = Math.pow(sp.drag, dt);
+        nextSparks.push({
+          ...sp,
+          x: sp.x + sp.vx * dt,
+          y: sp.y + sp.vy * dt,
+          vx: sp.vx * drag,
+          vy: sp.vy * drag + sp.gravity * dt,
+          rot: sp.rot + sp.vrot * dt,
+          ttl,
+        });
+      }
+      this.orderArrivalSparks = nextSparks;
+    }
+    if (this.atticInteractTtl > 0) {
+      this.atticInteractTtl = Math.max(0, this.atticInteractTtl - dt);
+      if (this.atticInteractTtl === 0) this.atticInteractId = null;
+    }
+    this.houseSyncAccum += dt;
+    if (this.houseSyncAccum >= 4) {
+      this.houseSyncAccum = 0;
+      if (this.session.progress.house.length > 0) {
+        this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier, this.adapter.getDayKey());
+      }
+    }
+
+    // Smooth tile angles
+    const reduced = this.session.progress.reducedMotion;
+    const tiles = this.session.level.tiles;
+    for (let i = 0; i < tiles.length; i++) {
+      const target = (canRotateTile(tiles[i]) ? this.session.rotations[i] : tiles[i].initial) * 90;
+      const cur = this.visualAngles[i] ?? target;
+      if (reduced) {
+        this.visualAngles[i] = target;
+      } else {
+        let diff = ((target - cur) % 360 + 540) % 360 - 180;
+        if (Math.abs(diff) < 0.8) {
+          this.visualAngles[i] = target;
+        } else {
+          // Prefer clockwise spin visual
+          if (diff < -10) diff += 360;
+          this.visualAngles[i] = cur + diff * Math.min(1, dt * 16);
+        }
+      }
+    }
+
+    // Flash & particle decay
+    if (this.flashes.length) {
+      this.flashes = this.flashes
+        .map((f) => ({ ...f, ttl: f.ttl - dt }))
+        .filter((f) => f.ttl > 0);
+    }
+    if (this.particles.length) {
+      const nextParticles: SparkParticle[] = [];
+      for (const p of this.particles) {
+        const ttl = p.ttl - dt;
+        if (ttl <= 0) continue;
+        const drag = Math.pow(0.18, dt);
+        nextParticles.push({
+          ...p,
+          gx: p.gx + p.vx * dt,
+          gy: p.gy + p.vy * dt,
+          vx: p.vx * drag,
+          vy: p.vy * drag + (p.kind === 'shard' ? 1.8 * dt : 0),
+          rot: p.rot !== undefined && p.vrot !== undefined ? p.rot + p.vrot * dt : p.rot,
+          ttl,
+        });
+      }
+      this.particles = nextParticles;
+    }
+
+    // Toast / Speech / Pose / Tool Hint decay
+    if (this.toastTtl > 0) {
+      this.toastTtl = Math.max(0, this.toastTtl - dt);
+      if (this.toastTtl === 0) this.toastText = '';
+    }
+    if (this.pulseToolHintTtl > 0) {
+      this.pulseToolHintTtl = Math.max(0, this.pulseToolHintTtl - dt);
+      if (this.pulseToolHintTtl === 0) this.pulseToolHint = null;
+    }
+    if (this.catBubbleTtl > 0) {
+      this.catBubbleTtl = Math.max(0, this.catBubbleTtl - dt);
+      if (this.catBubbleTtl === 0) this.catBubbleText = '';
+    }
+    if (this.catPoseTtl > 0) {
+      this.catPoseTtl = Math.max(0, this.catPoseTtl - dt);
+      if (this.catPoseTtl === 0 && this.session.phase === 'playing') {
+        this.catPose = this.session.hint ? 'salute' : 'idle';
+      }
+    }
+
+    if (this.armedTool) {
+      this.armedGrabElapsed = Math.min(0.36, this.armedGrabElapsed + dt);
+    }
+
+    // Synchronized Cat Toolbox Grab -> Operate Sequence & Circuit Impact
+    if (this.toolSequence) {
+      this.toolSequence.elapsed += dt;
+      const progress = this.toolSequence.elapsed / this.toolSequence.duration;
+      if (!this.toolSequence.applied && progress >= 0.56) {
+        this.toolSequence.applied = true;
+        const { tool, cell } = this.toolSequence;
+        if (this.session.useTool(tool, cell)) {
+          this.play(tool);
+          this.shakeTtl = this.session.progress.reducedMotion ? 0 : 0.14;
+        }
+      }
+      if (this.toolSequence.elapsed >= this.toolSequence.duration) {
+        this.toolSequence = null;
+      }
+    }
+
+    // Delayed result/fail modal reveal
+    if (this.pendingOverlay && this.session.screen === 'game') {
+      this.pendingOverlayTtl -= dt;
+      if (this.pendingOverlayTtl <= 0) {
+        const ov = this.pendingOverlay;
+        this.pendingOverlay = null;
+        if ((ov === 'result' && this.session.phase === 'won') || (ov === 'fail' && this.session.phase === 'lost')) {
+          this.session.setOverlay(ov);
+        }
+      }
+    }
+
+    // Run countdown clock (paused briefly during active tool strike, scaled by dynamic weather)
+    const awaitingToolStrike = Boolean(this.toolSequence && !this.toolSequence.applied);
+    if (!awaitingToolStrike && this.session.running && this.session.phase === 'playing' && this.session.timeLeft !== null) {
+      const tickScale = this.getWeatherEffects().timeTickScale;
+      this.session.tick(dt * tickScale);
+      if (this.session.phase === 'playing' && this.session.overlay === null && this.session.timeLeft !== null && this.session.timeLeft <= 5 && this.session.timeLeft > 0) {
+        const sec = Math.ceil(this.session.timeLeft);
+        if (sec !== this.lastTickSecond) {
+          this.lastTickSecond = sec;
+          this.play('tick');
+        }
+      } else {
+        this.lastTickSecond = -1;
+      }
+    }
+  }
+
+  // Hit-region registration
+  clearRegions(): void {
+    this.regions = [];
+  }
+
+  addRegion(region: HitRegion): void {
+    this.regions.push(region);
+  }
+
+  private hitTest(pt: TouchPoint): HitRegion | null {
+    for (let i = this.regions.length - 1; i >= 0; i--) {
+      const r = this.regions[i];
+      if (r.clipY !== undefined && r.clipH !== undefined) {
+        if (pt.y < r.clipY || pt.y > r.clipY + r.clipH) continue;
+      }
+      if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  handleTouchStart(pt: TouchPoint): void {
+    this.touchDownPt = pt;
+    this.touchLastPt = pt;
+    this.draggingScroll = false;
+    const hit = this.hitTest(pt);
+    this.pressedRegionId = hit?.id ?? null;
+    if (hit) this.hoveredRegionId = hit.id;
+  }
+
+  handleTouchMove(pt: TouchPoint): void {
+    const hit = this.hitTest(pt);
+    this.hoveredRegionId = hit?.id ?? null;
+    this.adapter.setCursor(hit && hit.cursor !== 'default' ? 'pointer' : 'default');
+
+    if (!this.touchDownPt || !this.touchLastPt) return;
+    const totalDy = Math.abs(pt.y - this.touchDownPt.y);
+    const stepDy = pt.y - this.touchLastPt.y;
+    if (totalDy > 8 && (this.session.screen === 'levels' || this.session.overlay === 'skins' || this.session.overlay === 'progress' || this.session.overlay === 'tech' || (this.session.overlay === 'daily' && this.dailyOrderTab === 'log'))) {
+      this.draggingScroll = true;
+      this.pressedRegionId = null;
+      this.applyScroll(-stepDy);
+    }
+    this.touchLastPt = pt;
+  }
+
+  handleTouchEnd(pt: TouchPoint): void {
+    const wasDragging = this.draggingScroll;
+    this.touchDownPt = null;
+    this.touchLastPt = null;
+    this.draggingScroll = false;
+    this.pressedRegionId = null;
+    if (wasDragging || !this.ready) return;
+
+    const hit = this.hitTest(pt);
+    if (hit) {
+      if (!this.session.progress.reducedMotion) {
+        this.tapPulseId = hit.id;
+        this.tapPulseTtl = this.tapPulseDuration;
+      }
+      hit.onTap();
+    }
+  }
+
+  handleScroll(deltaY: number): void {
+    if (!this.ready) return;
+    if (this.session.screen === 'levels' || this.session.overlay === 'skins' || this.session.overlay === 'progress' || this.session.overlay === 'tech' || (this.session.overlay === 'daily' && this.dailyOrderTab === 'log')) {
+      this.applyScroll(deltaY * 0.45);
+    }
+  }
+
+  private applyScroll(delta: number): void {
+    if (this.session.overlay === 'progress') {
+      this.progressScrollY = Math.max(0, Math.min(this.progressMaxScrollY, this.progressScrollY + delta));
+    } else if (this.session.overlay === 'skins') {
+      this.workshopScrollY = Math.max(0, Math.min(this.workshopMaxScrollY, this.workshopScrollY + delta));
+    } else if (this.session.overlay === 'tech') {
+      this.techScrollY = Math.max(0, Math.min(this.techMaxScrollY, this.techScrollY + delta));
+    } else if (this.session.overlay === 'daily' && this.dailyOrderTab === 'log') {
+      this.dailyLogScrollY = Math.max(0, Math.min(this.dailyLogMaxScrollY, this.dailyLogScrollY + delta));
+    } else if (this.session.screen === 'levels') {
+      this.levelScrollY = Math.max(0, Math.min(this.levelMaxScrollY, this.levelScrollY + delta));
+    }
+  }
+
+  handleKeyDown(key: string): void {
+    if (!this.ready) return;
+    if (key === 'Escape') {
+      if (this.armedTool) {
+        this.armedTool = null;
+        return;
+      }
+      if (this.session.overlay === 'result' || this.session.overlay === 'fail') {
+        if (this.session.running) {
+          this.dailyStageWeather = null;
+          this.session.endRun(true);
+        } else {
+          this.session.openLevels();
+        }
+      } else if (this.session.overlay) {
+        this.session.setOverlay(null);
+      } else if (this.session.screen === 'levels') {
+        this.session.goBack();
+      } else if (this.session.screen === 'game') {
+        if (this.session.running) {
+          this.dailyStageWeather = null;
+          this.session.endRun(true);
+        } else {
+          this.session.openHome();
+        }
+      }
+    }
+  }
+
+  // User Actions
+  openHome(): void {
+    this.play('select');
+    this.settleEventReward();
+    if (this.session.screen === 'game' && this.session.phase === 'playing') {
+      this.track('level_quit', {
+        mode: this.session.mode,
+        stage: this.session.running && this.session.run ? this.session.run.stage + 1 : this.session.levelIndex + 1,
+        moves: this.session.moves,
+      });
+    }
+    this.armedTool = null;
+    this.toolSequence = null;
+    this.dailyStageWeather = null;
+    this.dailyBoxClaimReward = null;
+    if (this.session.running) this.session.endRun(true);
+    else this.session.openHome();
+    this.checkStarterPowerGrant();
+    if (this.pendingStarterPowerBubble && this.session.screen === 'home' && this.session.overlay === null) {
+      this.pendingStarterPowerBubble = false;
+      this.showCatSpeech(this.t('starterPowerBubble'), 'celebrate', 5.0);
+    }
+    if (this.pendingOrderEnergyTransfer && this.session.screen === 'home' && this.session.overlay === null) {
+      this.triggerOrderToTechTransfer('home');
+    }
+  }
+
+  openLevels(): void {
+    this.play('select');
+    this.armedTool = null;
+    this.toolSequence = null;
+    this.dailyStageWeather = null;
+    this.levelScrollY = Math.max(0, this.session.level.region * 195);
+    this.session.openLevels();
+  }
+
+  goBackFromLevels(): void {
+    this.play('select');
+    this.session.goBack();
+  }
+
+  private eventAnchorDay(): string {
+    return this.session.progress.installDay || this.adapter.getDayKey();
+  }
+
+  getActiveEvent() {
+    return activeEvent(this.adapter.getDayKey(), this.eventAnchorDay());
+  }
+
+  getEventSchedule() {
+    const today = this.adapter.getDayKey();
+    const anchor = this.eventAnchorDay();
+    const current = eventWindow(today, anchor);
+    const next = nextEventWindow(today, anchor);
+    return {
+      active: current?.event ?? null,
+      current,
+      next: next?.event ?? null,
+      nextWindow: next,
+      upcoming: upcomingEvents(today, anchor, 3),
+      daysUntil: next ? Math.max(0, calendarDayDiff(today, next.startDay)) : 0,
+    };
+  }
+
+  getEventState(): {
+    event: ReturnType<typeof activeEvent>;
+    cleared: number;
+    badgeOwned: boolean;
+    canStart: boolean;
+    stageLabel: string;
+    window: ReturnType<typeof eventWindow>;
+  } {
+    const today = this.adapter.getDayKey();
+    const event = activeEvent(today, this.eventAnchorDay());
+    this.session.refreshEvent(today);
+    const cleared = event ? Math.max(0, Math.min(3, this.session.progress.eventCleared)) : 0;
+    return {
+      event,
+      cleared,
+      badgeOwned: Boolean(event && this.session.progress.eventBadges.includes(event.badgeId)),
+      canStart: Boolean(event) && cleared < 3,
+      stageLabel: this.t('eventStages', { stage: Math.min(3, cleared + 1) }),
+      window: eventWindow(today, this.eventAnchorDay()),
+    };
+  }
+
+  private settleEventReward(): void {
+    const event = this.getActiveEvent();
+    if (!event) return;
+    const today = this.adapter.getDayKey();
+    this.session.refreshEvent(today);
+    if (this.session.progress.eventCleared < 3) return;
+    const reward = this.session.completeEvent(event.badgeId, today);
+    if (reward.power > 0 || reward.shards > 0 || reward.badgeNew) {
+      this.showToast(this.t('eventReward', { power: reward.power, shards: reward.shards }));
+      this.track('event_clear', { id: event.id });
+      if (reward.badgeNew) {
+        this.showCatSpeech(this.t('eventBadgeEarned', { badge: this.t(event.badgeKey) }), 'celebrate', 4.6);
+      }
+    }
+  }
+
+  openEvent(): void {
+    this.play('select');
+    this.settleEventReward();
+    const today = this.adapter.getDayKey();
+    this.session.refreshEvent(today);
+    this.session.setOverlay('event');
+  }
+
+  startEventPatrol(): void {
+    const event = this.getActiveEvent();
+    if (!event) {
+      this.showToast(this.t('eventEnded'));
+      return;
+    }
+    this.session.refreshEvent(this.adapter.getDayKey());
+    if (this.session.progress.eventCleared >= 3) {
+      this.showToast(this.t('eventNoReward'));
+      return;
+    }
+    this.startEventRun(event);
+  }
+
+  private startEventRun(event: NonNullable<ReturnType<typeof activeEvent>>): void {
+    this.play('select');
+    this.armedTool = null;
+    this.runUpgradeState = createRunUpgradeState();
+    this.upgradeChoices = [];
+    this.runFreeReviveUsed = false;
+    this.dailyStageWeather = null;
+    const today = this.adapter.getDayKey();
+    const stage = Math.min(2, this.session.progress.eventCleared);
+    this.runSeed = hashStr(`event-${event.id}-${today}`);
+    this.runModifier = 'none';
+    const plan = this.stagePlan('event', stage);
+    this.session.startRun('event', plan.level, { steps: plan.steps, time: plan.time }, 3, stage);
+    this.track('event_start', { id: event.id });
+    this.trackLevelStart();
+    const activeBuffs = this.getActiveLevelTechBuffLabels();
+    const eventIntro = this.t('eventIntro');
+    const speech = activeBuffs.length > 0
+      ? `${eventIntro}｜${this.t('stageBuffBubble', { buffs: activeBuffs.join(' · ') })}`
+      : eventIntro;
+    this.showCatSpeech(speech, 'celebrate', 4.4);
+  }
+
+  private finishEventRun(): void {
+    const event = this.getActiveEvent();
+    if (!event) {
+      this.session.endRun(true);
+      return;
+    }
+    const today = this.adapter.getDayKey();
+    const reward = this.session.completeEvent(event.badgeId, today);
+    this.session.endRun(true);
+    this.play('complete');
+    this.track('event_clear', { id: event.id });
+    this.showToast(this.t('eventReward', { power: reward.power, shards: reward.shards }));
+    if (reward.badgeNew) {
+      this.showCatSpeech(this.t('eventBadgeEarned', { badge: this.t(event.badgeKey) }), 'celebrate', 4.6);
+    }
+    this.openEvent();
+  }
+
+  openProgress(tab: 'quests' | 'achievements' | 'collection' = 'quests'): void {
+    this.play('select');
+    this.progressTab = tab;
+    this.progressScrollY = 0;
+    this.session.setOverlay('progress');
+  }
+
+  setProgressTab(tab: 'quests' | 'achievements' | 'collection'): void {
+    this.play('select');
+    this.progressTab = tab;
+    this.progressScrollY = 0;
+  }
+
+  getWeekDay(): number {
+    const today = this.adapter.getDayKey();
+    const install = this.session.progress.installDay || today;
+    return Math.max(1, Math.min(7, calendarDayDiff(install, today) + 1));
+  }
+
+  private prestigePowerMultiplier(): number {
+    return 1 + this.session.prestigeLevel * (PRESTIGE.powerPctPerLevel / 100);
+  }
+
+  hasClaimableGoals(): boolean {
+    return claimableGoals(this.session.progress, this.getWeekDay());
+  }
+
+  private goalRewardLabel(reward: GoalReward): string {
+    const parts = [`+${reward.power}电量`];
+    if (reward.shards) parts.push(`+${reward.shards}齿轮碎片`);
+    if (reward.tool) {
+      const key = reward.tool === 'drill' ? 'toolDrill' : reward.tool === 'patch' ? 'toolPatch' : 'toolWrench';
+      parts.push(`+1 ${this.t(key)}`);
+    }
+    return parts.join(' · ');
+  }
+
+  getGoalRows(kind: 'quests' | 'achievements'): {
+    id: string;
+    title: string;
+    desc: string;
+    value: number;
+    target: number;
+    complete: boolean;
+    claimed: boolean;
+    locked: boolean;
+    unlockDay: number;
+    reward: string;
+    rewardSpec: GoalReward;
+  }[] {
+    const defs = kind === 'quests' ? FIRST_WEEK_QUESTS : ACHIEVEMENTS;
+    const claimedIds = kind === 'quests' ? this.session.progress.questClaimed : this.session.progress.achievementClaimed;
+    return defs.map((def) => {
+      const state = goalState(this.session.progress, def, claimedIds);
+      const unlockDay = def.unlockDay ?? 1;
+      return {
+        id: def.id,
+        title: this.t(def.titleKey),
+        desc: this.t(def.descKey),
+        value: state.value,
+        target: def.target,
+        complete: state.complete,
+        claimed: state.claimed,
+        locked: kind === 'quests' && this.getWeekDay() < unlockDay,
+        unlockDay,
+        reward: this.goalRewardLabel(def.reward),
+        rewardSpec: def.reward,
+      };
+    });
+  }
+
+  tapGoalCard(kind: 'quests' | 'achievements', id: string): void {
+    const row = this.getGoalRows(kind).find((entry) => entry.id === id);
+    if (!row) return;
+    if (row.locked) {
+      this.play('locked');
+      this.showToast(this.t('goalUnlockDay', { day: row.unlockDay }));
+      return;
+    }
+    if (row.complete && !row.claimed) {
+      this.claimGoal(kind, id);
+      return;
+    }
+    this.play('select');
+  }
+
+  claimGoal(kind: 'quests' | 'achievements', id: string): boolean {
+    if (kind === 'quests') {
+      const def = FIRST_WEEK_QUESTS.find((entry) => entry.id === id);
+      if (def && (def.unlockDay ?? 1) > this.getWeekDay()) {
+        this.play('locked');
+        this.showToast(this.t('goalUnlockDay', { day: def.unlockDay ?? 1 }));
+        return false;
+      }
+    }
+    const reward = kind === 'quests'
+      ? this.session.claimQuest(id, this.getWeekDay())
+      : this.session.claimAchievement(id);
+    if (!reward) {
+      this.play('locked');
+      return false;
+    }
+    this.play('complete');
+    this.track(kind === 'quests' ? 'quest_claim' : 'achievement_claim', { id });
+    this.showToast(this.t('goalClaimToast', { reward: this.goalRewardLabel(reward) }));
+    return true;
+  }
+
+  getCollectionGroups(): {
+    title: string;
+    icon: string;
+    items: { name: string; owned: boolean }[];
+  }[] {
+    const p = this.session.progress;
+    return [
+      {
+        title: this.t('collectionSkins'), icon: 'shard',
+        items: SKINS.map((skin) => ({ name: this.skinName(skin.id), owned: isSkinUnlocked(p, skin) })),
+      },
+      {
+        title: this.t('collectionOutfits'), icon: 'shirt',
+        items: CAT_OUTFITS.map((outfit) => ({
+          name: this.outfitName(outfit.id),
+          owned: isItemUnlocked(p, `outfit:${outfit.id}`, outfit.costCoins, outfit.exclusive),
+        })),
+      },
+      {
+        title: this.t('collectionAccessories'), icon: 'hat',
+        items: CAT_ACCESSORIES.map((accessory) => ({
+          name: this.accessoryName(accessory.id),
+          owned: isItemUnlocked(p, `acc:${accessory.id}`, accessory.costCoins),
+        })),
+      },
+      {
+        title: this.t('collectionPoses'), icon: 'sparkle',
+        items: CAT_POSES.map((pose) => ({
+          name: this.poseName(pose.id),
+          owned: isItemUnlocked(p, `pose:${pose.id}`, pose.costCoins),
+        })),
+      },
+      {
+        title: this.t('collectionHouse'), icon: 'chair',
+        items: HOUSE_ITEMS.map((item) => ({ name: this.houseItemName(item.id), owned: p.house.includes(item.id) })),
+      },
+      {
+        title: this.t('collectionBadges'), icon: 'medal',
+        items: SEASONAL_EVENTS.map((event) => ({
+          name: this.t(event.badgeKey),
+          owned: p.eventBadges.includes(event.badgeId),
+        })),
+      },
+    ];
+  }
+
+  isWorkshopUnlocked(): boolean {
+    return this.session.progress.stars.filter((s) => s > 0).length >= WORKSHOP_UNLOCK_LEVEL;
+  }
+
+  openWorkshop(tab?: 'house' | 'gear' | 'poses' | 'bulbs' | 'tools'): void {
+    if (!this.isWorkshopUnlocked()) {
+      this.play('locked');
+      this.showToast(this.t('unlockHint', { level: WORKSHOP_UNLOCK_LEVEL }));
+      return;
+    }
+    this.play('select');
+    this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier, this.adapter.getDayKey());
+    if (tab) this.workshopTab = tab;
+    this.workshopScrollY = 0;
+    this.session.setOverlay('skins');
+  }
+
+  openTechTree(): void {
+    if (!this.isWorkshopUnlocked()) {
+      this.play('locked');
+      this.showToast(this.t('unlockHint', { level: WORKSHOP_UNLOCK_LEVEL }));
+      return;
+    }
+    this.play('select');
+    this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier, this.adapter.getDayKey());
+    this.techScrollY = 0;
+    this.session.setOverlay('tech');
+  }
+
+  openSettings(): void {
+    this.play('select');
+    this.session.setOverlay('settings');
+  }
+
+  toggleMuted(): void {
+    const next = !this.session.progress.muted;
+    this.session.setMuted(next);
+    if (!next) this.play('select');
+    this.track('settings_change', { key: 'muted', value: next });
+  }
+
+  toggleReducedMotion(): void {
+    const next = !this.session.progress.reducedMotion;
+    this.session.setReducedMotion(next);
+    this.play('select');
+    this.track('settings_change', { key: 'motion', value: next });
+  }
+
+  /** Catch-up work after WeChat brings the game back from the background. */
+  handleAppShow(): void {
+    const today = this.adapter.getDayKey();
+    refreshAdDay(this.session.progress, today);
+    this.session.refreshDailyHints(today);
+    this.session.refreshDailyChallenge(today);
+    this.session.refreshDailyBox(today);
+    this.session.refreshEvent(today);
+    this.session.syncHouseProduction(
+      this.adapter.now(),
+      this.getWeatherEffects().efficiencyMultiplier,
+      today,
+    );
+  }
+
+  private shareStats() {
+    const p = this.session.progress;
+    return {
+      totalStars: p.stars.reduce((sum, stars) => sum + stars, 0),
+      cleared: p.stars.filter((stars) => stars > 0).length,
+      total: p.stars.length,
+      coins: p.coins,
+      streak: Math.max(p.bestEndless, this.session.run?.streak ?? 0),
+    };
+  }
+
+  async shareResult(): Promise<void> {
+    const stats = this.shareStats();
+    const stars = this.session.earned || this.getAttemptStars();
+    const level = this.localizedLevel();
+    const levelNumber = String(this.session.level.id).padStart(2, '0');
+    const subline = `${this.regionName(this.session.level.region)} · ${this.t('levelNumber', { level: levelNumber })}`;
+    const title = this.t('shareTitle', { level, stars });
+    const data = {
+      brand: this.t('gameTitle'),
+      headline: level,
+      level: subline,
+      stars,
+      totalStars: stats.totalStars,
+      streak: stats.streak,
+      cleared: stats.cleared,
+      total: stats.total,
+      coins: stats.coins,
+      accessory: this.session.progress.catAccessory,
+      outfit: this.session.progress.catOutfit,
+      pose: this.session.progress.catVictoryPose,
+    };
+    this.track('share', {
+      mode: this.session.mode,
+      stage: this.session.running && this.session.run ? this.session.run.stage + 1 : this.session.levelIndex + 1,
+      stars,
+    });
+    const ok = await this.adapter.shareScoreCard(
+      title,
+      (ctx, width, height) => drawShareCard(ctx, data, width, height),
+    );
+    if (!ok) this.showToast(this.t('shareUnavailable'));
+  }
+
+  openHelp(): void {
+    this.play('select');
+    this.session.setOverlay('help');
+  }
+
+  closeOverlay(): void {
+    this.play('select');
+    this.session.setOverlay(null);
+    if (this.session.screen === 'home' && this.pendingStarterPowerBubble) {
+      this.pendingStarterPowerBubble = false;
+      this.showCatSpeech(this.t('starterPowerBubble'), 'celebrate', 5.0);
+    }
+  }
+
+  playCampaign(): void {
+    this.play('select');
+    this.armedTool = null;
+    this.dailyStageWeather = null;
+    this.session.load(this.session.progress.lastLevel);
+    this.trackLevelStart();
+  }
+
+  loadLevel(index: number): void {
+    this.play('select');
+    this.armedTool = null;
+    this.dailyStageWeather = null;
+    const wasWon = this.session.phase === 'won';
+    this.session.load(index);
+    if (wasWon) this.maybeInterstitial(index + 1);
+    this.trackLevelStart();
+  }
+
+  startRun(kind: RunKind): void {
+    this.play('select');
+    this.armedTool = null;
+    this.runFreeReviveUsed = false;
+    this.runUpgradeRerollUsed = false;
+    this.bulbStepRefundedThisStage = 0;
+    this.runUpgradeState = createRunUpgradeState();
+    this.upgradeChoices = [];
+    this.dailyBoxClaimReward = null;
+    const today = this.adapter.getDayKey();
+    if (kind === 'daily') {
+      this.session.refreshDailyChallenge(today);
+      const cleared = this.getDailyClearedCount();
+      if (cleared >= 3) {
+        if (this.session.canOpenDailyBox) {
+          this.openDailyBox();
+        } else {
+          this.showToast(this.t('dailyCompletedToast'));
+        }
+        return;
+      }
+      const resumeStage = Math.min(2, cleared);
+      // Fixed daily seed: every player gets the same three boards today, and
+      // leaving/re-entering the order cannot reroll it.
+      this.runSeed = hashStr(`daily-${today}`);
+      this.dailyStageWeather = this.pickDailyStageWeather(resumeStage, this.runSeed);
+      const plan = this.stagePlan('daily', resumeStage);
+      this.runModifier = plan.modifier;
+      this.session.startRun('daily', plan.level, { steps: plan.steps, time: plan.time }, 3, resumeStage);
+    } else {
+      this.dailyStageWeather = null;
+      this.runSeed = hashStr(`${today}-${this.adapter.now()}`);
+      const plan = this.stagePlan('endless', 0);
+      this.runModifier = plan.modifier;
+      this.session.startRun('endless', plan.level, { steps: plan.steps, time: plan.time }, 0);
+    }
+    this.trackLevelStart();
+  }
+
+  private trackLevelStart(): void {
+    const run = this.session.run;
+    this.levelStartedAt = this.adapter.now();
+    this.track('level_start', {
+      mode: this.session.mode,
+      stage: run ? run.stage + 1 : this.session.levelIndex + 1,
+      size: this.session.level.size,
+      bulbs: this.session.level.goals.length,
+      limit: run?.steps ?? 0,
+      time: run?.time ?? 0,
+    });
+  }
+
+  private maybeInterstitial(levelNumber: number): void {
+    const now = this.adapter.now();
+    if (!interstitialDue(this.session.progress, now, levelNumber)) return;
+    markInterstitial(this.session.progress, now);
+    this.session.persistNow();
+    this.adapter.showInterstitial();
+  }
+
+  openLeaderboard(): void {
+    this.play('select');
+    this.session.setOverlay('leaderboard' as any);
+  }
+
+  advanceRunStage(): void {
+    if (!this.session.run) return;
+    if (this.session.overlay === 'upgrade') return;
+    this.play('select');
+    if (this.session.run.kind === 'event' && this.session.run.stage + 1 >= this.session.run.total) {
+      this.finishEventRun();
+      return;
+    }
+    if (this.session.run.kind === 'endless' && (this.session.run.stage + 1) % 3 === 0) {
+      this.openRunUpgrade();
+      return;
+    }
+    this.advanceRunStageNow();
+  }
+
+  private advanceRunStageNow(): void {
+    if (!this.session.run) return;
+    if (this.session.run.kind === 'daily' && this.session.run.stage + 1 >= this.session.run.total) {
+      this.dailyStageWeather = null;
+      this.session.endRun(true);
+      return;
+    }
+    const nextStage = this.session.run.stage + 1;
+    if (this.session.run.kind === 'daily') {
+      this.dailyStageWeather = this.pickDailyStageWeather(nextStage, this.runSeed);
+    }
+    const earnedStars = this.getAttemptStars();
+    const bonusTime = this.session.run.kind === 'endless' ? (earnedStars >= 3 ? 15 : earnedStars === 2 ? 10 : 6) : 0;
+    const plan = this.stagePlan(this.session.run.kind, nextStage);
+    this.runModifier = plan.modifier;
+    const nextTime = plan.time !== null ? Math.min(99, plan.time + bonusTime) : null;
+    this.session.nextRunStage(plan.level, { steps: plan.steps, time: nextTime });
+    this.trackLevelStart();
+  }
+
+  private ownedOneTimeUpgrades(): RunUpgradeId[] {
+    const owned: RunUpgradeId[] = [];
+    if (this.runUpgradeState.bulbStep) owned.push('bulbStep');
+    if (this.runUpgradeState.noHintPower) owned.push('noHintPower');
+    return owned;
+  }
+
+  private openRunUpgrade(): void {
+    this.upgradeChoices = rollRunUpgrades(3, this.ownedOneTimeUpgrades());
+    this.session.setOverlay('upgrade');
+  }
+
+  canRerollRunUpgrade(): boolean {
+    return this.session.run?.kind === 'endless'
+      && this.session.overlay === 'upgrade'
+      && !this.runUpgradeRerollUsed
+      && this.canWatchRewarded();
+  }
+
+  async rerollRunUpgrades(): Promise<boolean> {
+    if (!this.canRerollRunUpgrade()) return false;
+    this.play('select');
+    const ok = await this.showRewarded('upgrade-reroll');
+    if (!ok) {
+      this.showToast(this.t('adUnavailable'));
+      return false;
+    }
+    this.runUpgradeRerollUsed = true;
+    const owned = this.ownedOneTimeUpgrades();
+    const avoid = [...new Set<RunUpgradeId>([...this.upgradeChoices, ...owned])];
+    let nextChoices = rollRunUpgrades(3, avoid);
+    if (nextChoices.length < 3) {
+      nextChoices = rollRunUpgrades(3, owned);
+    }
+    this.upgradeChoices = nextChoices;
+    this.showToast(this.t('upgradeRerolled'));
+    this.track('upgrade_reroll', { stage: (this.session.run?.stage ?? 0) + 1 });
+    return true;
+  }
+
+  getRunUpgradeChoices(): { id: RunUpgradeId; icon: string; title: string; desc: string }[] {
+    return this.upgradeChoices.map((id) => {
+      const def = upgradeDefinition(id);
+      return { id, icon: def.icon, title: this.t(def.titleKey), desc: this.t(def.descKey) };
+    });
+  }
+
+  chooseRunUpgrade(id: RunUpgradeId): void {
+    if (!this.upgradeChoices.includes(id) || !this.session.run) return;
+    this.play('complete');
+    const def = upgradeDefinition(id);
+    this.runUpgradeState = applyRunUpgrade(this.runUpgradeState, id);
+    if (id === 'tool') {
+      const pool: ToolKind[] = ['drill', 'patch', 'wrench'];
+      const tool = pool[Math.floor(Math.random() * pool.length)];
+      this.session.addTool(tool, 1);
+    } else if (id === 'hint') {
+      this.session.addDailyHint(1);
+    }
+    this.showToast(this.t('upgradePickToast', { name: this.t(def.titleKey) }));
+    this.track('upgrade_pick', { upgrade: id, stage: this.session.run.stage + 1 });
+    this.upgradeChoices = [];
+    this.session.setOverlay(null);
+    this.advanceRunStageNow();
+  }
+
+  private stagePlan(kind: RunKind, index: number): { level: Level; steps: number; time: number | null; modifier: string } {
+    let size: number;
+    let bulbs: number;
+    let obstacles: number;
+    let locked = 0;
+    let bridges = 0;
+    let links = 0;
+    let rocks = 0;
+    let pits = 0;
+    let oneWay = 0;
+    let color = false;
+    let seed: number;
+    let modifier = 'none';
+
+    if (kind === 'event') {
+      const stage = Math.min(index, 2);
+      seed = this.runSeed + index * 7919;
+      size = 5 + stage;
+      bulbs = 2 + stage;
+      obstacles = 1 + stage;
+      locked = 1;
+      bridges = stage >= 1 ? 1 : 0;
+      links = stage >= 2 ? 1 : 0;
+      rocks = stage >= 1 ? 1 : 0;
+      pits = stage >= 2 ? 1 : 0;
+      modifier = 'none';
+    } else if (kind === 'daily') {
+      const stage = Math.min(index, 2);
+      seed = this.runSeed + index * 1337;
+      size = 5 + (seed % 3);
+      bulbs = 2 + ((seed >> 2) % 3);
+      obstacles = 1 + ((seed >> 4) % 2);
+      locked = (seed % 2 === 0 || stage >= 1) ? 1 : 0;
+      bridges = stage >= 1 ? 1 : 0;
+      links = stage >= 2 ? 1 : 0;
+      rocks = stage >= 1 ? 1 : 0;
+      pits = stage >= 2 ? 1 : 0;
+      const pool = ['none', 'tight', 'crowded'];
+      modifier = pool[seed % pool.length] ?? 'none';
+    } else {
+      const profile = endlessStageProfile(index, this.runSeed);
+      size = profile.size;
+      bulbs = profile.bulbs;
+      obstacles = profile.obstacles;
+      locked = profile.locked;
+      bridges = profile.bridges;
+      links = profile.links;
+      rocks = profile.rocks;
+      pits = profile.pits;
+      oneWay = profile.oneWay;
+      color = profile.color;
+      seed = profile.seed;
+      modifier = profile.modifier;
+    }
+
+    if (modifier === 'crowded') {
+      obstacles += 1;
+      if (kind === 'endless' && size >= 5) rocks = Math.max(1, rocks);
+    }
+
+    // Cat House Tech Tree softens generated runs: cushion removes one obstacle and
+    // the automatic feeder adds one extra move per stage.
+    const preStageMods = this.session.computeStageModifiers({
+      steps: null,
+      obstacles,
+      powerReward: 0,
+    });
+    obstacles = preStageMods.obstacles;
+
+    // Dynamic weather terrain & time effects
+    const eff = this.getWeatherEffects();
+    obstacles = Math.max(0, obstacles + eff.obstacleDelta);
+    pits = Math.max(0, Math.min(3, pits + eff.pitDelta));
+    rocks = Math.max(0, Math.min(4, rocks + eff.rockDelta));
+    locked = Math.max(0, Math.min(4, locked + eff.lockedDelta));
+
+    const dailyReq = kind === 'daily' ? this.getDailyTownRequests()[Math.max(0, Math.min(2, index))] : null;
+    const name = dailyReq
+      ? `${dailyReq.resident} · ${dailyReq.title}`
+      : kind === 'event'
+        ? `${this.t(this.getActiveEvent()?.nameKey ?? 'event')} ${index + 1}`
+        : `${this.t('endless')} ${index + 1}`;
+    const backdrop = this.getWeatherBackdrop();
+    const region = kind === 'daily'
+      ? (backdrop.matchedRegions[(seed + index) % backdrop.matchedRegions.length] ?? 0)
+      : kind === 'event'
+        ? Math.min(3, 1 + index)
+        : Math.min(3, Math.max(0, size - 4));
+    const level = generateLevel(seed, { size, bulbs, obstacles, rocks, pits, bridges, locked, links, oneWay, color, name, region });
+    const baseSteps = kind === 'event'
+      ? Math.max(level.reference + 10, Math.ceil(level.reference * 1.9))
+      : modifier === 'tight'
+        ? Math.max(level.reference + 4, Math.ceil(level.reference * 1.45))
+        : Math.max(level.reference + 8, Math.ceil(level.reference * 1.9));
+    const stepMods = this.session.computeStageModifiers({
+      steps: baseSteps,
+      obstacles,
+      powerReward: 0,
+    });
+    const steps = (stepMods.steps ?? baseSteps) + (kind === 'endless' ? this.runUpgradeState.stepBonus : 0);
+    const baseTime = kind === 'endless'
+      ? Math.max(20, (modifier === 'timed' ? 42 : modifier === 'tactical' ? 52 : 48) - index * 2)
+      : modifier === 'timed' ? Math.max(35, level.reference * 4 + 18) : null;
+    const rawTime = baseTime !== null ? Math.max(15, Math.min(99, baseTime + eff.timeDeltaSec)) : null;
+    const time = rawTime !== null
+      ? Math.min(99, rawTime + (kind === 'endless' ? this.runUpgradeState.timeBonus : 0))
+      : null;
+    return { level, steps, time, modifier };
+  }
+
+  tapTile(index: number): void {
+    if (!this.session.active) return;
+    if (this.toolSequence && !this.toolSequence.applied) return;
+    this.selectedCell = index;
+    const tile = this.session.level.tiles[index];
+    if (!tile) return;
+
+    if (this.armedTool) {
+      if (!this.session.canUseTool(this.armedTool, index)) {
+        this.play('locked');
+        this.showToast(this.t('selectToolTarget'));
+        return;
+      }
+      const tool = this.armedTool;
+      this.armedTool = null;
+      this.pulseToolHint = null;
+      if (this.session.progress.reducedMotion) {
+        if (this.session.useTool(tool, index)) {
+          this.play(tool);
+        }
+      } else {
+        this.play('select');
+        const speedScale = this.getWeatherEffects().toolSpeedScale;
+        this.toolSequence = {
+          tool,
+          cell: index,
+          elapsed: 0,
+          duration: Math.max(0.42, Math.round((0.68 / speedScale) * 100) / 100),
+          applied: false,
+        };
+        this.catPose = 'salute';
+        this.catPoseTtl = 0.9;
+      }
+      return;
+    }
+
+    if (!this.session.rotate(index) && tile.kind !== 'empty') {
+      this.play('locked');
+      const canUseToolsHere = (this.session.mode === 'campaign' || this.session.mode === 'endless')
+        && this.session.toolsRemainingThisLevel > 0;
+      if (tile.locked || (tile.linkGroup ?? 0) > 0) {
+        this.showCatSpeech(this.t('ruleCampus'), 'salute', 2.8);
+        if (canUseToolsHere) {
+          this.pulseToolHint = 'wrench';
+          this.pulseToolHintTtl = 1.8;
+        }
+      } else if (tile.kind === 'rock') {
+        this.showCatSpeech(this.t('toolDrillTip'), 'salute', 2.8);
+        if (canUseToolsHere) {
+          this.pulseToolHint = 'drill';
+          this.pulseToolHintTtl = 1.8;
+        }
+      } else if (tile.kind === 'pit') {
+        this.showCatSpeech(this.t('toolPatchTip'), 'salute', 2.8);
+        if (canUseToolsHere) {
+          this.pulseToolHint = 'patch';
+          this.pulseToolHintTtl = 1.8;
+        }
+      }
+    }
+  }
+
+  toggleTool(tool: ToolKind): void {
+    this.play('select');
+    if (this.session.mode !== 'campaign' && this.session.mode !== 'endless' && this.session.mode !== 'event') {
+      this.armedTool = null;
+      this.showToast(this.t('toolOnlyEndless'));
+      return;
+    }
+    if (this.session.toolsRemainingThisLevel <= 0) {
+      this.armedTool = null;
+      this.play('locked');
+      this.showToast(this.t('toolStageLimitReached', { max: this.session.maxToolsPerLevel }));
+      return;
+    }
+    const label = this.t(tool === 'drill' ? 'toolDrill' : tool === 'patch' ? 'toolPatch' : 'toolWrench');
+    if (this.session.progress.tools[tool] <= 0) {
+      this.armedTool = null;
+      this.showToast(this.t('noToolLeft', { tool: label }));
+      if (this.isWorkshopUnlocked()) {
+        this.openWorkshop('tools');
+      }
+      return;
+    }
+    const hasTarget = this.session.level.tiles.some((_t, idx) => this.session.canUseTool(tool, idx));
+    if (!hasTarget) {
+      this.armedTool = null;
+      this.showToast(this.t('toolNoTarget', { tool: label }));
+      return;
+    }
+    if (this.armedTool === tool) {
+      this.armedTool = null;
+    } else {
+      this.armedTool = tool;
+      this.armedGrabElapsed = 0;
+      this.pulseToolHint = null;
+      const tipKey: TextKey = tool === 'drill' ? 'toolDrillTip' : tool === 'patch' ? 'toolPatchTip' : 'toolWrenchTip';
+      this.showCatSpeech(this.t(tipKey), 'salute', 3.0);
+    }
+  }
+
+  undo(): void {
+    if (!this.session.active || !this.session.history.length) return;
+    this.armedTool = null;
+    if (this.session.undo()) {
+      this.play('select');
+      this.showToast(this.t('undoToast'));
+    }
+  }
+
+  get hintFreeLeft(): number {
+    return Math.max(0, this.session.progress.dailyHints);
+  }
+
+  get hintFreeMax(): number {
+    return DAILY_HINTS;
+  }
+
+  get hintAdReward(): number {
+    return AD_CONFIG.hintAdReward;
+  }
+
+  canWatchRewarded(): boolean {
+    return this.rewardedReadyNow();
+  }
+
+  private rewardedReadyNow(): boolean {
+    const day = this.adapter.getDayKey();
+    refreshAdDay(this.session.progress, day);
+    return this.adapter.rewardedAvailable()
+      && rewardedReady(this.session.progress, this.adapter.now(), day);
+  }
+
+  private async showRewarded(reason: string): Promise<boolean> {
+    if (!this.rewardedReadyNow()) return false;
+    this.track('ad_request', { reason, mode: this.session.mode });
+    let ok = false;
+    try {
+      ok = await this.adapter.showRewardedAd();
+    } catch {
+      ok = false;
+    }
+    this.track('ad_result', { reason, ok });
+    if (ok) {
+      markRewarded(this.session.progress, this.adapter.now(), this.adapter.getDayKey());
+      this.session.persistNow();
+    }
+    return ok;
+  }
+
+  requestHint(): void {
+    if (!this.session.active || this.session.hintBusy) return;
+    if (this.session.mode !== 'campaign' && this.session.mode !== 'endless' && this.session.mode !== 'event') {
+      this.showToast(this.t('hintDailyUnavailable'));
+      return;
+    }
+    this.session.refreshDailyHints(this.adapter.getDayKey());
+    if (this.hintFreeLeft <= 0) {
+      this.openHintAsk();
+      return;
+    }
+    this.performHint('free');
+  }
+
+  private performHint(source: 'free' | 'ad'): void {
+    this.armedTool = null;
+    this.session.hintBusy = true;
+    const rev = this.session.revision;
+    try {
+      const hint = findHint(this.session.level, this.session.rotations);
+      this.session.hintBusy = false;
+      if (this.session.applyHint(hint, rev)) {
+        this.session.takeHint();
+        this.track('hint_use', { source, mode: this.session.mode });
+        this.play('hint');
+        this.catPose = 'salute';
+        if (hint) {
+          this.spawnRing(hint.cell, '#38e8d8', 0.55);
+          this.showCatSpeech(this.t('hintGuideTip', { turns: hint.turns }), 'salute', 3.4);
+        }
+      } else {
+        this.showToast(this.t('hintError'));
+      }
+    } catch {
+      this.session.hintBusy = false;
+      this.showToast(this.t('hintError'));
+    }
+  }
+
+  openHintAsk(): void {
+    this.play('select');
+    this.session.setOverlay('hintAsk');
+  }
+
+  async watchHintAd(): Promise<void> {
+    if (this.session.overlay !== 'hintAsk') return;
+    if (!this.canWatchRewarded()) {
+      this.showToast(this.t('adUnavailable'));
+      return;
+    }
+    const ok = await this.showRewarded('hint');
+    if (!ok) {
+      this.showToast(this.t('adUnavailable'));
+      return;
+    }
+    this.session.addDailyHint(AD_CONFIG.hintAdReward);
+    this.session.setOverlay(null);
+    this.performHint('ad');
+  }
+
+  doubleClaimLabel(): string {
+    return this.canWatchRewarded()
+      ? this.t('doubleAdBtn')
+      : this.t('doubleCoinsBtn', { count: AD_CONFIG.doubleCoinCost });
+  }
+
+  reviveLabel(kind: 'run' | 'steps'): string {
+    if (this.runUpgradeState.shields > 0) return this.t('upgradeShieldReady');
+    if (this.canAdRevive()) return this.t(kind === 'steps' ? 'reviveStepsAdBtn' : 'reviveAdBtn');
+    return this.t(kind === 'steps' ? 'reviveStepsCost' : 'reviveCost', {
+      count: AD_CONFIG.reviveCoinCost,
+    });
+  }
+
+  private canAdRevive(): boolean {
+    return !this.runFreeReviveUsed && this.canWatchRewarded();
+  }
+
+  async reviveRun(): Promise<void> {
+    if (!this.session.run) return;
+    if (this.useShieldRevive('run')) return;
+    if (this.canAdRevive()) {
+      const ok = await this.showRewarded('revive');
+      if (!ok) {
+        this.showToast(this.t('adUnavailable'));
+        return;
+      }
+    } else {
+      if (!this.spendReviveCoins()) return;
+    }
+    this.runFreeReviveUsed = true;
+    this.play('revive');
+    this.track('revive', { mode: this.session.mode });
+    this.session.extendRun({ steps: 8, time: this.session.run?.time ? 25 : undefined });
+  }
+
+  async reviveSteps(): Promise<void> {
+    if (this.useShieldRevive('steps')) return;
+    if (this.canAdRevive()) {
+      const ok = await this.showRewarded('revive-steps');
+      if (!ok) {
+        this.showToast(this.t('adUnavailable'));
+        return;
+      }
+    } else {
+      if (!this.spendReviveCoins()) return;
+    }
+    this.runFreeReviveUsed = true;
+    this.play('revive');
+    this.track('revive', { mode: this.session.mode });
+    this.session.extendRun({ steps: 5 });
+    this.showToast(this.t('reviveSuccess'));
+  }
+
+  private useShieldRevive(kind: 'run' | 'steps'): boolean {
+    if (this.runUpgradeState.shields <= 0) return false;
+    this.runUpgradeState = { ...this.runUpgradeState, shields: this.runUpgradeState.shields - 1 };
+    this.play('revive');
+    this.track('revive', { mode: this.session.mode, shield: 1 });
+    if (kind === 'run') this.session.extendRun({ steps: 8, time: this.session.run?.time ? 25 : undefined });
+    else this.session.extendRun({ steps: 5 });
+    this.showToast(this.t('upgradeShieldReady'));
+    return true;
+  }
+
+  private spendReviveCoins(): boolean {
+    const cost = AD_CONFIG.reviveCoinCost;
+    if (!this.session.spendCoins(cost)) {
+      this.showToast(this.t('needCoins', { count: Math.max(0, cost - this.session.progress.coins) }));
+      return false;
+    }
+    this.track('coin_spend', { amount: cost, source: 'revive' });
+    return true;
+  }
+
+  async claimDoubleCoins(): Promise<void> {
+    if (this.doubleClaimed || this.runCoinsEarned <= 0) return;
+    this.doubleClaimed = true;
+    this.play('select');
+    if (this.canWatchRewarded()) {
+      const ok = await this.showRewarded('double-coins');
+      if (!ok) {
+        this.doubleClaimed = false;
+        this.showToast(this.t('adUnavailable'));
+        return;
+      }
+    } else {
+      const cost = AD_CONFIG.doubleCoinCost;
+      if (!this.session.spendCoins(cost)) {
+        this.doubleClaimed = false;
+        this.showToast(this.t('needCoins', { count: Math.max(0, cost - this.session.progress.coins) }));
+        return;
+      }
+      this.track('coin_spend', { amount: cost, source: 'double' });
+    }
+    const bonus = Math.round(this.runCoinsEarned * (ECONOMY_WEIGHTS.power.doubleClaimMultiplier - 1));
+    this.session.addCoins(bonus);
+    this.track('coin_gain', { amount: bonus, source: 'double' });
+    this.runCoinsEarned += bonus;
+  }
+
+  getAttemptStars(): number {
+    return score(this.session.moves, this.session.level.par, this.session.usedHint);
+  }
+
+  getLevelSubtitle(): string {
+    const level = this.session.level;
+    if (this.session.running && this.session.run) {
+      if (this.session.run.kind === 'daily') {
+        return '';
+      }
+      if (this.session.run.kind === 'event') {
+        return `${this.t('event')} · ${this.t('eventStages', { stage: this.session.run.stage + 1 })}`;
+      }
+      const modKey: TextKey | null = this.runModifier === 'tight'
+        ? 'modTight'
+        : this.runModifier === 'timed'
+          ? 'modTimed'
+          : this.runModifier === 'crowded'
+            ? 'modCrowded'
+            : this.runModifier === 'tactical'
+              ? 'modTactical'
+              : null;
+      const modTag = modKey ? ` · ${this.t(modKey)}` : '';
+      return `${this.t(this.session.run.kind)} · ${this.t('streak')} ${this.session.run.streak}${modTag}`;
+    }
+    const slot = level.id - level.region * LEVELS_PER_REGION;
+    return `${this.regionName(level.region)} / ${String(slot).padStart(2, '0')}`;
+  }
+
+  getBoardHintGuideCell(): number | null {
+    if (this.session.phase === 'won') return null;
+    if (this.session.hint) return this.session.hint.cell;
+    return null;
+  }
+
+  getDailyClearedCount(): number {
+    return this.session.progress.dailyDay === this.adapter.getDayKey()
+      ? this.session.progress.dailyCleared
+      : 0;
+  }
+
+  getMetaSummary(): { stars: number; maxStars: number; cleared: number; total: number; coins: number; gearShards: number; tools: Progress['tools']; regions: typeof REGIONS; skins: typeof SKINS; accessories: typeof CAT_ACCESSORIES; outfits: typeof CAT_OUTFITS; poses: typeof CAT_POSES; toolsCatalog: typeof TOOLS } {
+    return {
+      stars: totalStars(this.session.progress),
+      maxStars: LEVELS.length * 3,
+      cleared: this.session.progress.stars.filter((s) => s > 0).length,
+      total: LEVELS.length,
+      coins: this.session.progress.coins,
+      gearShards: this.session.progress.gearShards,
+      tools: this.session.progress.tools,
+      regions: REGIONS,
+      skins: SKINS,
+      accessories: CAT_ACCESSORIES,
+      outfits: CAT_OUTFITS,
+      poses: CAT_POSES,
+      toolsCatalog: TOOLS,
+    };
+  }
+
+  getSmelterState(): {
+    shards: number;
+    lockedRecipes: SmelterRecipe[];
+    activeRecipe: SmelterRecipe | null;
+    recipeIndex: number;
+    totalLocked: number;
+    required: number;
+    progressRatio: number;
+    canForge: boolean;
+    isSupplyMode: boolean;
+  } {
+    const shards = this.session.progress.gearShards;
+    const lockedRecipes = this.session.getLockedSmelterRecipes();
+    const totalLocked = lockedRecipes.length;
+    const recipeIndex = totalLocked > 0 ? ((this.smelterIndex % totalLocked) + totalLocked) % totalLocked : 0;
+    const activeRecipe = totalLocked > 0 ? lockedRecipes[recipeIndex] : null;
+    const required = activeRecipe ? activeRecipe.shardCost : SMELTER_FALLBACK_SHARD_COST;
+    const progressRatio = Math.max(0, Math.min(1, shards / required));
+    return {
+      shards,
+      lockedRecipes,
+      activeRecipe,
+      recipeIndex,
+      totalLocked,
+      required,
+      progressRatio,
+      canForge: shards >= required,
+      isSupplyMode: activeRecipe === null,
+    };
+  }
+
+  getRecipeShardCost(key: string): number | null {
+    return SMELTER_RECIPES.find((r) => r.key === key)?.shardCost ?? null;
+  }
+
+  cycleSmelterRecipe(delta: number): void {
+    const state = this.getSmelterState();
+    if (state.totalLocked <= 1) return;
+    this.play('select');
+    this.smelterIndex = ((this.smelterIndex + delta) % state.totalLocked + state.totalLocked) % state.totalLocked;
+  }
+
+  forgeSmelter(): boolean {
+    const state = this.getSmelterState();
+    if (!state.canForge) {
+      this.play('locked');
+      this.showToast(this.t('smelterNeedMore', { need: Math.max(1, state.required - state.shards) }));
+      return false;
+    }
+    const res = this.session.forgeFromSmelter(state.activeRecipe?.key ?? 'supply');
+    if (!res) return false;
+    this.play('complete');
+    this.smelterFlashTtl = 1.4;
+    this.boxFlashTtl = 1.0;
+    this.catPose = 'celebrate';
+    this.catPoseTtl = 2.6;
+    this.smelterIndex = 0;
+    if (res.kind === 'supply') {
+      const toolKey = res.bonusTool === 'drill' ? 'toolDrill' : res.bonusTool === 'patch' ? 'toolPatch' : 'toolWrench';
+      this.showToast(this.t('smelterForgedSupply', { coins: res.bonusCoins, tool: this.t(toolKey) }));
+    } else {
+      const itemName = res.kind === 'outfit' ? this.outfitName(res.itemId) : this.accessoryName(res.itemId);
+      this.showToast(this.t('smelterForgedGear', { item: itemName }));
+    }
+    return true;
+  }
+
+  evaluateSolvedSnapshot(): boolean {
+    return evaluate(this.session.level, this.session.rotations).solved;
+  }
+
+  hasUnlockedAccessory(id: string, cost: number): boolean {
+    return isItemUnlocked(this.session.progress, `acc:${id}`, cost);
+  }
+
+  hasUnlockedOutfit(id: string, cost: number, exclusive?: string): boolean {
+    return isItemUnlocked(this.session.progress, `outfit:${id}`, cost, exclusive);
+  }
+
+  hasUnlockedPose(id: string, cost: number): boolean {
+    return isItemUnlocked(this.session.progress, `pose:${id}`, cost);
+  }
+
+  hasUnlockedSkin(id: string): boolean {
+    const skin = SKINS.find((entry) => entry.id === id);
+    return skin ? isSkinUnlocked(this.session.progress, skin) : false;
+  }
+}

@@ -1,0 +1,1653 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { buildCatRenderPipeline } from '../apps/web/src/CatVectorRenderer';
+import type { CatToolId } from '../apps/web/src/CatVectorRenderer';
+import { CanvasRenderer } from '../apps/web/src/CanvasRenderer';
+import { GameCore } from '../apps/web/src/GameCore';
+import type { PlatformAdapter, SoundName } from '../apps/web/src/PlatformAdapter';
+import { ResourceManager } from '../apps/web/src/ResourceManager';
+import { ECONOMY_WEIGHTS } from '../packages/core/src/economy';
+import type { CatPoseId } from '../packages/core/src/save';
+
+const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+
+const html = read('apps/web/index.html');
+const main = read('apps/web/src/main.ts');
+const adapter = read('apps/web/src/PlatformAdapter.ts');
+const resources = read('apps/web/src/ResourceManager.ts');
+const core = read('apps/web/src/GameCore.ts');
+const renderer = read('apps/web/src/CanvasRenderer.ts');
+const catVector = read('apps/web/src/CatVectorRenderer.ts');
+
+test('web entry enforces single-canvas zero-DOM rendering and portrait mobile metrics', () => {
+  assert(html.includes('<canvas id="game-canvas"></canvas>'));
+  for (const tag of ['<div', '<button', '<span', '<dialog']) {
+    assert(!html.includes(tag), `index.html omits DOM UI tag ${tag}`);
+    assert(!main.includes(tag), `main.ts omits DOM UI tag ${tag}`);
+    assert(!renderer.includes(tag), `CanvasRenderer.ts omits DOM UI tag ${tag}`);
+    assert(!catVector.includes(tag), `CatVectorRenderer.ts omits DOM UI tag ${tag}`);
+  }
+  assert(adapter.includes('export const LOGICAL_WIDTH = 375'));
+  assert(adapter.includes('export const LOGICAL_HEIGHT = 667'));
+  assert(adapter.includes('export const SAFE_TOP = 34'));
+  assert(adapter.includes('devicePixelRatio'));
+});
+
+test('GameCore, ResourceManager, CatVectorRenderer and CanvasRenderer are strictly isolated from platform globals', () => {
+  for (const [name, source] of [
+    ['GameCore.ts', core],
+    ['ResourceManager.ts', resources],
+    ['CanvasRenderer.ts', renderer],
+    ['CatVectorRenderer.ts', catVector],
+  ]) {
+    for (const forbidden of ['window.', 'document.', 'localStorage', 'new Audio(', 'fetch(', 'HTMLImageElement']) {
+      assert(!source.includes(forbidden), `${name} must not reference ${forbidden}`);
+    }
+  }
+  assert(core.includes("this.showToast(this.t('storageError'))"), 'Storage failures still notify the player');
+});
+
+test('CanvasRenderer renders all core screens, portrait controls, layered vector cat hero and tactical tools', () => {
+  for (const regionId of ['home-help', 'home-campaign', 'home-daily-cta', 'home-daily-sub', 'home-levels', 'home-endless', 'home-daily', 'home-workshop', 'home-weather', 'home-skylight', 'home-settings', 'res-share', 'res-home', 'house-expansion', 'house-prestige', 'home-progress', 'home-event', 'event-start', 'intro-next', 'top-home', 'act-hint', 'tool-wrench', 'tool-drill', 'tool-patch']) {
+    assert(renderer.includes(regionId), `Canvas hit-region ${regionId} is rendered`);
+  }
+  assert(!renderer.includes("id: 'hdr-home'"));
+  assert(!renderer.includes("id: 'top-shop'"));
+  assert(renderer.includes('drawSafeTopBar'));
+  assert(renderer.includes('drawHomeScreen'));
+  assert(renderer.includes('drawHomeWeatherParticles'));
+  assert(renderer.includes('drawHelpModal'));
+  assert(renderer.includes('drawSettingsModal'));
+  assert(renderer.includes('drawUpgradeModal'));
+  assert(renderer.includes('drawProgressModal'));
+  assert(renderer.includes('drawEventModal'));
+  assert(renderer.includes('drawIntroModal'));
+  assert(renderer.includes("id: `upgrade-${choice.id}`"));
+  assert(renderer.includes('drawGameScreen'));
+  assert(renderer.includes('drawLevelsScreen'));
+  assert(renderer.includes('drawHomeVectorIcon('));
+  assert(renderer.includes('buyOrEquipSkin('));
+  assert(renderer.includes('buyOrEquipPose('));
+  assert(renderer.includes('buyTool('));
+  assert(renderer.includes('drawVectorCat('));
+  for (const outfit of ['overalls', 'hoodie', 'tuxedo', 'astronaut', 'engineer']) {
+    assert(catVector.includes(`'${outfit}'`), `CatVectorRenderer supports ${outfit} outfit`);
+  }
+  for (const acc of ['cape', 'scarf', 'goggles', 'crown']) {
+    assert(catVector.includes(`'${acc}'`), `CatVectorRenderer supports ${acc} accessory`);
+  }
+  for (const pose of ['wave', 'salute', 'celebrate']) {
+    assert(catVector.includes(`'${pose}'`), `CatVectorRenderer supports ${pose} pose`);
+  }
+});
+
+test('CatVectorRenderer separates body/clothing/accessory/prop layers with pose-driven dynamic Z-index', () => {
+  const poses: CatPoseId[] = ['idle', 'wave', 'salute', 'celebrate'];
+  const outfits = ['default', 'overalls', 'hoodie', 'tuxedo', 'astronaut', 'engineer'];
+  const accessories = ['none', 'cape', 'scarf', 'goggles', 'crown'];
+
+  for (const pose of poses) {
+    for (const outfit of outfits) {
+      for (const accessory of accessories) {
+        const layers = buildCatRenderPipeline({ pose, outfit, accessory, x: 0, y: 0, size: 200, timeMs: 1200 });
+        const z = new Map(layers.map((layer) => [layer.id, layer.zIndex]));
+
+        // Strictly sorted ascending Z-index
+        for (let i = 1; i < layers.length; i++) {
+          assert(layers[i].zIndex >= layers[i - 1].zIndex, `${pose}/${outfit}/${accessory} pipeline must be Z-sorted`);
+        }
+
+        // Clothing & headgear always layer above their underlying body parts
+        assert(z.get('clothing:outfit-torso')! > z.get('body:lower-torso')!);
+        assert(z.get('accessory:helmet')! > z.get('body:head')!);
+
+        if (accessory === 'cape') {
+          assert(z.get('accessory:cape')! < z.get('body:tail')!);
+        }
+        if (accessory === 'scarf') {
+          assert(z.get('accessory:scarf')! > z.get('clothing:outfit-torso')!);
+          assert(z.get('accessory:scarf')! < z.get('body:head')!);
+        }
+        if (accessory === 'goggles') {
+          assert(z.get('accessory:goggles')! > z.get('accessory:helmet')!);
+        }
+        if (accessory === 'crown') {
+          assert(z.get('accessory:crown')! > z.get('accessory:helmet')!);
+        }
+
+        // Handheld electrician tool ALWAYS renders strictly above the cat's paw/hand layer
+        assert(z.get('prop:tool-drill')! > z.get('body:right-paw')!);
+        assert(z.get('body:right-paw')! > z.get('body:right-arm')!);
+        if (z.has('clothing:right-sleeve')) {
+          assert(z.get('clothing:right-sleeve')! > z.get('body:right-arm')!);
+          assert(z.get('body:right-paw')! > z.get('clothing:right-sleeve')!);
+        }
+
+        // Pose-driven dynamic Z-index checks (zero unintended occlusion)
+        if (pose === 'idle') {
+          assert(z.get('body:left-paw')! < z.get('body:head')!);
+          assert(z.get('body:right-paw')! < z.get('body:head')!);
+        } else if (pose === 'wave') {
+          assert(z.get('body:left-arm')! > z.get('accessory:helmet')!);
+          assert(z.get('body:left-paw')! > z.get('accessory:helmet')!);
+          assert(z.get('body:right-paw')! < z.get('body:head')!);
+        } else if (pose === 'salute') {
+          assert(z.get('body:salute-upper-arm')! < z.get('body:head')!);
+          assert(z.get('body:salute-forearm')! > z.get('accessory:helmet')!);
+          assert(z.get('body:salute-paw')! > z.get('accessory:helmet')!);
+          if (z.has('clothing:salute-forearm-sleeve')) {
+            assert(z.get('clothing:salute-forearm-sleeve')! > z.get('body:salute-forearm')!);
+          }
+        } else if (pose === 'celebrate') {
+          assert(z.get('body:left-paw')! > z.get('accessory:helmet')!);
+          assert(z.get('body:right-paw')! > z.get('accessory:helmet')!);
+          assert(z.get('prop:tool-drill')! > z.get('body:right-paw')!);
+        }
+      }
+    }
+  }
+});
+
+test('Dedicated drill, wrench, and screwdriver tool sequences keep tools above hand and sync with circuit interaction', () => {
+  const tools: CatToolId[] = ['drill', 'wrench', 'screwdriver'];
+  for (const tool of tools) {
+    // 1. Grab from toolbox phase (progress < 0.38)
+    const grabLayers = buildCatRenderPipeline({
+      pose: 'salute',
+      outfit: 'hoodie',
+      accessory: 'scarf',
+      x: 0,
+      y: 0,
+      size: 200,
+      timeMs: 900,
+      toolAction: { tool, progress: 0.25 },
+    });
+    const gz = new Map(grabLayers.map((l) => [l.id, l.zIndex]));
+    assert(gz.has('prop:toolbox'), `${tool} grab shows open toolbox`);
+    assert(gz.get(`prop:tool-${tool}`)! > gz.get('body:right-paw')!, `${tool} stays strictly above paw during grab`);
+
+    // 2. Operate tool phase (progress >= 0.38)
+    const opLayers = buildCatRenderPipeline({
+      pose: 'idle',
+      outfit: 'astronaut',
+      accessory: 'crown',
+      x: 0,
+      y: 0,
+      size: 200,
+      timeMs: 1400,
+      toolAction: { tool, progress: 0.72 },
+    });
+    const oz = new Map(opLayers.map((l) => [l.id, l.zIndex]));
+    assert(!oz.has('prop:toolbox'), 'toolbox fades away by peak operate phase');
+    assert(oz.get('body:right-paw')! > oz.get('accessory:helmet')!, `${tool} working hand promotes above helmet`);
+    assert(oz.get(`prop:tool-${tool}`)! > oz.get('body:right-paw')!, `${tool} stays strictly above hand during operate`);
+  }
+
+  // 3. Synchronized GameCore flow: toggleTool -> tapTile -> grab -> operate impact -> board mutation
+  const sounds: SoundName[] = [];
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: (s) => { sounds.push(s); },
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1000000,
+    getDayKey: () => '2026-12-02',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.startRun('endless', {
+    id: 901,
+    name: 'Test Tactical',
+    region: 1,
+    size: 4,
+    source: 0,
+    goals: [3],
+    reference: 3,
+    par: 3,
+    tiles: [
+      { kind: 'power', initial: 0, solution: 0, required: true },
+      { kind: 'rock', initial: 0, solution: 0, required: false },
+      { kind: 'pit', initial: 0, solution: 0, required: false },
+      { kind: 'bulb', initial: 0, solution: 0, required: true },
+      ...Array.from({ length: 12 }, () => ({ kind: 'empty' as const, initial: 0, solution: 0, required: false })),
+    ],
+  }, { steps: 10, time: 30 }, 0);
+
+  // Use drill on rock cell (1)
+  game.toggleTool('drill');
+  assert.equal(game.armedTool, 'drill');
+  assert.equal(game.getCatToolAction()?.tool, 'drill');
+
+  game.tapTile(1);
+  assert.equal(game.armedTool, null);
+  assert(game.toolSequence, 'tapping valid target launches synchronized tool sequence');
+  assert.equal(game.toolSequence.applied, false);
+  assert.equal(game.session.level.tiles[1].kind, 'rock', 'board stays intact during toolbox grab');
+
+  // Advance through grab phase (0.20s -> progress ~0.29)
+  game.update(0.2);
+  assert.equal(game.toolSequence?.applied, false);
+  assert(game.getCatToolAction()!.progress < 0.38);
+
+  // Advance across strike frame (total 0.42s -> progress ~0.62 >= 0.56)
+  game.update(0.22);
+  assert.equal(game.toolSequence?.applied, true);
+  assert.equal(game.session.level.tiles[1].kind, 'cross', 'rock shatters into 4-way wire synchronously on strike frame');
+  assert(sounds.includes('drill'), 'tool sound fires right on synchronized strike frame');
+
+  // Use patch (screwdriver action) on pit cell (2)
+  game.update(0.4); // finish follow-through
+  assert.equal(game.toolSequence, null);
+  game.toggleTool('patch');
+  assert.equal(game.getCatToolAction()?.tool, 'screwdriver');
+  game.tapTile(2);
+  game.update(0.42);
+  assert.equal(game.session.level.tiles[2].kind, 'cross', 'pit repairs synchronously with screwdriver strike');
+  assert(sounds.includes('patch'));
+});
+
+test('Dynamic weather equips raincoat, activates lamp warming mood, scales tool speed, and affects run timer', () => {
+  // 1. CatVectorRenderer raincoat + lamp warming layer ordering
+  const rainWarmLayers = buildCatRenderPipeline({
+    pose: 'idle',
+    outfit: 'overalls',
+    accessory: 'goggles',
+    x: 0,
+    y: 0,
+    size: 200,
+    timeMs: 1200,
+    weatherMood: { weather: 'rain', timeOfDay: 'night', warmingByLamp: true },
+  });
+  for (let i = 1; i < rainWarmLayers.length; i++) {
+    assert(rainWarmLayers[i].zIndex >= rainWarmLayers[i - 1].zIndex, 'rain warm layers strictly Z-sorted');
+  }
+  const rwz = new Map(rainWarmLayers.map((l) => [l.id, l.zIndex]));
+  assert(rwz.has('clothing:weather-raincoat'), 'rain adds waterproof raincoat torso');
+  assert(rwz.has('clothing:weather-rainhood'), 'rain adds waterproof rainhood');
+  assert(rwz.has('fx:weather-mood'), 'lamp warming emits warmth mood particles');
+  assert(rwz.get('clothing:weather-raincoat')! > rwz.get('clothing:outfit-torso')!);
+  assert(rwz.get('clothing:weather-rainhood')! > rwz.get('accessory:helmet')!);
+  assert(rwz.get('accessory:goggles')! > rwz.get('clothing:weather-rainhood')!);
+  assert(rwz.get('body:right-paw')! > rwz.get('clothing:right-raincoat-sleeve')!);
+  assert(rwz.get('prop:tool-drill')! > rwz.get('body:right-paw')!);
+
+  const saluteRainLayers = buildCatRenderPipeline({
+    pose: 'salute',
+    outfit: 'hoodie',
+    accessory: 'none',
+    x: 0,
+    y: 0,
+    size: 200,
+    timeMs: 1200,
+    weatherMood: { weather: 'rain', timeOfDay: 'night', warmingByLamp: false },
+  });
+  const srz = new Map(saluteRainLayers.map((l) => [l.id, l.zIndex]));
+  assert(srz.get('clothing:salute-upper-raincoat')! > srz.get('clothing:salute-upper-sleeve')!);
+  assert(srz.get('clothing:salute-forearm-raincoat')! > srz.get('clothing:salute-forearm-sleeve')!);
+  assert(srz.get('body:salute-paw')! > srz.get('clothing:salute-forearm-raincoat')!);
+  assert(!renderer.includes('stageCx - 48'), 'Home cat stays centered on golden cushion during weather warming');
+
+  // 2. GameCore weather cycling, lamp warming state, faster tools in rain, slower timer in snow
+  const store = new Map<string, string>();
+  let clock = new Date(2026, 6, 4, 14, 0, 0).getTime();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => clock,
+    getDayKey: () => '2026-07-04',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.addCoins(1000);
+  // Build feeder -> post -> lamp so Warm Floor Lamp is lit
+  game.session.buyHouseItem('feeder');
+  game.session.buyHouseItem('post');
+  game.session.buyHouseItem('lamp');
+
+  // Weather is locked to the real clock (no manual buff selection)
+  game.session.setWeatherPreset('snow');
+  assert.equal(game.getWeatherState().timeOfDay, 'day', 'saved preset cannot override the real clock');
+  assert.equal(game.getWeatherState().weather, 'clear');
+  assert.equal(game.isCatWarmingByLamp(), false);
+
+  clock = new Date(2026, 6, 4, 22, 0, 0).getTime(); // summer night -> rain
+  assert.equal(game.getWeatherState().timeOfDay, 'night');
+  assert.equal(game.getWeatherState().weather, 'rain');
+  assert.equal(game.isCatWarmingByLamp(), true);
+  assert.equal(game.getCatWeatherMood().warmingByLamp, true);
+  assert.equal(game.getWeatherEffects().efficiencyMultiplier, 1.25);
+
+  // Rain boosts tool strike speed (shorter duration than baseline 0.68s)
+  game.session.startRun('endless', {
+    id: 902,
+    name: 'Rain Speed',
+    region: 1,
+    size: 4,
+    source: 0,
+    goals: [3],
+    reference: 3,
+    par: 3,
+    tiles: [
+      { kind: 'power', initial: 0, solution: 0, required: true },
+      { kind: 'rock', initial: 0, solution: 0, required: false },
+      { kind: 'empty', initial: 0, solution: 0, required: false },
+      { kind: 'bulb', initial: 0, solution: 0, required: true },
+      ...Array.from({ length: 12 }, () => ({ kind: 'empty' as const, initial: 0, solution: 0, required: false })),
+    ],
+  }, { steps: 10, time: 30 }, 0);
+  game.toggleTool('drill');
+  game.tapTile(1);
+  assert(game.toolSequence && game.toolSequence.duration < 0.65, 'rain speeds up tactical tool animation');
+
+  // Winter night resolves to snow, which slows the countdown via timeTickScale (0.85)
+  clock = new Date(2026, 11, 1, 22, 0, 0).getTime();
+  assert.equal(game.getWeatherState().weather, 'snow');
+  const beforeTime = game.session.timeLeft!;
+  game.update(1.0);
+  const elapsed = beforeTime - game.session.timeLeft!;
+  assert(Math.abs(elapsed - 0.85) < 0.01, `snow scales 1s tick down to ${elapsed}`);
+});
+
+test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap, and daily work order consistency', () => {
+  // 1. Structural UI & weather consistency invariants
+  assert(!renderer.includes("id: 'home-chest'"), 'top home daily chest icon removed in favor of bottom dock entry');
+  assert(!renderer.includes("id: 'home-house-collect'"), 'cluttered daily cap/rate bar removed from Home');
+  assert(renderer.includes('drawHomePickupOrb('), 'Home renders interactive aura orbs at cat house');
+  assert(renderer.includes("id: 'home-collect-power'") && renderer.includes("id: 'home-collect-shards'"), 'Home registers separate power and shard pickup orbs');
+  const dailyIdx = renderer.indexOf("id: 'home-daily'");
+  const helpIdx = renderer.indexOf("id: 'home-help'");
+  const workshopIdx = renderer.indexOf("id: 'home-workshop'");
+  assert(dailyIdx > 0 && helpIdx > 0 && workshopIdx > 0 && renderer.includes("id: 'home-daily', x: dailyX") && renderer.includes("id: 'home-help', x: left1X") && renderer.includes("id: 'home-settings', x: right2X"), 'Daily is a visible pill, Guide sits top-left, Settings sits top-right, and Workshop stays in the dock');
+  assert(!renderer.includes("if (core.session.run?.kind === 'daily') return;"), 'top-home remains visible in daily mode');
+  assert(renderer.includes('drawSupplyChestIcon('), 'daily header renders supply chest icon (closed/open)');
+  assert(renderer.includes("core.t('dailyOrderHeader'"), 'daily header renders work order progress');
+  assert(renderer.includes("core.t('claimSupplyBox')"), 'daily completion modal and dock show claim supply box');
+  assert(renderer.includes('// Completed state: button removed, directly represented by a clean checkmark'), 'daily supply box completed state renders checkmark without button');
+  assert(renderer.includes('drawDailyOrderModal('), 'renders dedicated daily work order task list modal');
+  assert(renderer.includes("id: 'overlay-backdrop'"), 'overlay blocks clicks from leaking through to Home buttons underneath');
+  assert(renderer.includes("id: `daily-week-day-${day}`"), 'weekly day checkpoints register explicit non-launching hit regions');
+  assert(renderer.includes("id: 'daily-start-or-claim'") && renderer.includes("id: 'daily-claim-weekly'") && renderer.includes("id: 'daily-makeup'"), 'daily modal exposes task action, weekly claim and make-up hit regions');
+  assert(renderer.includes("core.t('weeklyTitle')"), 'daily modal renders weekly full-attendance progress bar section');
+  assert(renderer.includes('weekly.displayRatio') && renderer.includes('core.weeklyParticles'), 'daily modal renders animated bar growth and golden 7-day unlock particles');
+  assert(renderer.includes('const gameMode = core.session.mode;'), 'HUD checks GameMode state');
+  assert(renderer.includes("const toolsAllowed = gameMode === 'campaign' || gameMode === 'endless' || gameMode === 'event';"), 'tactical tools & hint HUD enabled for Campaign, Endless and Event modes');
+  assert(renderer.includes('if (toolsAllowed) {'), 'HUD renders tools container for Campaign & Endless and hides in Daily mode');
+  assert(!renderer.includes("if (weatherKind === 'rain' || theme === 'station'"), 'station no longer forces rain/lightning during sunny weather');
+  assert(!renderer.includes('frameY + 6, 319, 32'), 'cat speech bubble no longer overlaps top of puzzle board');
+  assert(renderer.includes('const bubbleY = this.vh - 146;'), 'cat speech bubble sits between board and bottom buttons');
+  assert(renderer.includes("const ty = core.session.screen === 'game' ? this.vh - 146 : this.vh - 206;"), 'toast sits cleanly below board in game view');
+
+  // 2. Behavioral verification in GameCore
+  const store = new Map<string, string>();
+  let clock = new Date(2026, 11, 3, 12, 0, 0).getTime();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => clock,
+    getDayKey: () => '2026-12-03',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+
+  // Home selective pickup orbs (power orb vs shard orb)
+  game.session.addCoins(500);
+  assert.equal(game.session.buyHouseItem('feeder', clock), true);
+  assert.equal(game.session.buyHouseItem('post', clock), true);
+  clock += 3 * 3_600_000;
+  assert.equal(game.session.syncHouseProduction(clock, 1, '2026-12-03'), true);
+  const summaryBefore = game.getAtticSummary();
+  assert(summaryBefore.vaultCoins > 0 && summaryBefore.vaultShards > 0, 'attic produces both power and shards');
+  const expectedPower = summaryBefore.vaultCoins;
+  const expectedShards = summaryBefore.vaultShards;
+
+  // Tap power orb -> collects only power and displays gained amount, leaves shards intact
+  game.collectHouseOutput('coins');
+  assert.equal(game.toastText, game.t('atticCollect', { coins: expectedPower }));
+  assert.equal(game.getAtticSummary().vaultCoins, 0);
+  assert.equal(game.getAtticSummary().vaultShards, expectedShards);
+
+  // Tap shard orb -> collects only shards and displays gained shard amount
+  game.collectHouseOutput('shards');
+  assert.equal(game.toastText, game.t('atticCollectShards', { shards: expectedShards }));
+  assert.equal(game.getAtticSummary().vaultShards, 0);
+
+  // Campaign allows tools & hint and enforces 2-use per-level cap
+  game.session.progress.unlocked = 120;
+  const rockCellIdx = (tiles: typeof game.session.level.tiles) =>
+    tiles.map((t, i) => (t.locked || (t.linkGroup ?? 0) > 0 ? { tool: 'wrench' as const, i } : t.kind === 'rock' ? { tool: 'drill' as const, i } : t.kind === 'pit' ? { tool: 'patch' as const, i } : null))
+      .filter((x): x is { tool: 'wrench' | 'drill' | 'patch'; i: number } => x !== null);
+  let targetLevelIdx = -1;
+  for (let i = 0; i < 120; i++) {
+    game.loadLevel(i);
+    if (rockCellIdx(game.session.level.tiles).length >= 2) {
+      targetLevelIdx = i;
+      break;
+    }
+  }
+  assert(targetLevelIdx >= 0, 'campaign has a level with at least 2 tool targets');
+  assert.equal(game.session.mode, 'campaign');
+  assert.equal(game.session.toolsRemainingThisLevel, 3, 'scratching post adds a third tool use');
+  game.requestHint();
+  assert.equal(game.session.usedHint, true);
+
+  // Use two tools on a campaign level, then exhaust the third slot + verify the cap toast
+  game.session.progress.tools.drill += 5;
+  game.session.progress.tools.wrench += 5;
+  game.session.progress.tools.patch += 5;
+  const targets = rockCellIdx(game.session.level.tiles);
+  game.toggleTool(targets[0].tool);
+  assert.equal(game.armedTool, targets[0].tool);
+  game.tapTile(targets[0].i);
+  game.update(1.0);
+  assert.equal(game.session.toolsRemainingThisLevel, 2);
+
+  game.toggleTool(targets[1].tool);
+  assert.equal(game.armedTool, targets[1].tool);
+  game.tapTile(targets[1].i);
+  game.update(1.0);
+  assert.equal(game.session.toolsRemainingThisLevel, 1);
+
+  // Simulate the third use being spent, then the cap blocks the fourth.
+  game.session.toolsUsedThisLevel = game.session.maxToolsPerLevel;
+  game.toggleTool('patch');
+  assert.equal(game.armedTool, null);
+  assert.equal(game.toastText, game.t('toolStageLimitReached', { max: 3 }));
+
+  // Restarting resets the per-level tool cap back to 3 with the post owned
+  game.session.restart();
+  assert.equal(game.session.toolsRemainingThisLevel, 3);
+
+  // Daily mode still rejects tools and hint, keeps a deterministic stage
+  // weather, clears the subtitle, and claims the supply box once
+  game.startRun('daily');
+  assert.equal(game.session.mode, 'daily');
+  assert.equal(game.getLevelSubtitle(), '');
+  const req0 = game.getDailyTownRequests()[0];
+  assert.equal(game.session.level.name, `${req0.resident} · ${req0.title}`, 'daily stage adopts neighbor cat telegram title');
+  assert(renderer.includes('core.getDailyTownRequests()') && renderer.includes('core.getTechTreeState()') && renderer.includes('core.getTownBlessingKey('), 'UI renders neighbor cat requests and town blessings');
+  assert(game.dailyStageWeather !== null, 'daily stage assigns deterministic weather');
+  const stage1Weather = game.dailyStageWeather;
+  game.toggleTool('wrench');
+  assert.equal(game.armedTool, null);
+  assert.equal(game.toastText, game.t('toolOnlyEndless'));
+  game.requestHint();
+  assert.equal(game.session.usedHint, false);
+  assert.equal(game.toastText, game.t('hintDailyUnavailable'));
+
+  assert(renderer.includes('core.getWeatherBackdrop('), 'CanvasRenderer drives backdrop visuals from WeatherBackdropSpec');
+  assert(renderer.includes('core.weatherBackdropDesc('), 'CanvasRenderer renders weather-matched backdrop description');
+  assert(renderer.includes('core.weatherSettlementDesc('), 'CanvasRenderer renders weather-matched settlement copy');
+
+  // Daily stage matches region and copy to resolved stage weather
+  const stage1Spec = game.getWeatherBackdrop();
+  assert(stage1Spec.matchedRegions.includes(game.session.level.region), 'daily stage 1 background region matches stage weather');
+  assert(game.weatherBackdropDesc().length > 0 && game.weatherSettlementDesc().length > 0);
+
+  // Leaving and re-entering the daily order must not reroll the boards/theme.
+  game.openHome();
+  game.startRun('daily');
+  assert.equal(game.dailyStageWeather, stage1Weather, 'daily theme is stable for the whole day');
+
+  game.advanceRunStage();
+  assert.notEqual(game.dailyStageWeather, stage1Weather, 'daily stage weather varies across stages');
+  const stage2Spec = game.getWeatherBackdrop();
+  assert(stage2Spec.matchedRegions.includes(game.session.level.region), 'daily stage 2 background region matches stage weather');
+  assert.notEqual(game.weatherBackdropDesc(), game.t(stage1Spec.backdropDescKey), 'backdrop description updates to match new stage weather');
+
+  // Claim supply box on completion
+  game.session.markDailyClear(2);
+  assert.equal(game.getDailyClearedCount(), 3);
+  assert.equal(game.session.canOpenDailyBox, true);
+  game.claimDailySupplyBox();
+  assert(game.dailyBoxClaimReward !== null && game.dailyBoxClaimReward.power >= ECONOMY_WEIGHTS.coins.dailyBoxMinPower);
+  assert.equal(game.session.canOpenDailyBox, false);
+  assert(renderer.includes('ECONOMY_CONFIG'), 'CanvasRenderer reads pricing and weights from ECONOMY_CONFIG');
+
+  // Tapping home daily entry opens the daily work order task list modal (with weekly bar); starting again or tapping any day node never enters a level
+  game.openHome();
+  assert.equal(game.dailyStageWeather, null);
+  game.openDailyFeature();
+  assert.equal(game.session.screen, 'home');
+  assert.equal(game.session.overlay, 'daily');
+  // Smooth fill animation runs on opening daily modal after completing day 1 (0 -> 1/5)
+  const animMid = game.getWeeklyAttendanceState();
+  assert.equal(animMid.weeklyStreak, 1);
+  assert.equal(animMid.isAnimating, true);
+  assert(animMid.displayRatio < animMid.progressRatio);
+  game.update(1.0);
+  const animEnd = game.getWeeklyAttendanceState();
+  assert.equal(animEnd.isAnimating, false);
+  assert.equal(animEnd.displayRatio, animEnd.progressRatio);
+  assert.equal(animEnd.canClaim, false);
+
+  // Tapping completed Day 1 or future Days 2..7 must never start a level
+  game.inspectWeeklyDay(1);
+  assert.equal(game.session.screen, 'home');
+  assert.equal(game.session.running, false);
+  assert.equal(game.toastText, game.t('weeklyDayDoneToast', { day: 1, done: 1, max: 5 }));
+  game.inspectWeeklyDay(4);
+  assert.equal(game.session.screen, 'home');
+  assert.equal(game.session.running, false);
+  assert.equal(game.toastText, game.t('weeklyDayLockedToast', { day: 4, done: 1, max: 5 }));
+
+  // Completed daily order cannot enter a level via startDailyPatrol() or startRun('daily')
+  game.startDailyPatrol();
+  assert.equal(game.session.screen, 'home');
+  assert.equal(game.toastText, game.t('dailyCompletedToast'));
+  game.startRun('daily');
+  assert.equal(game.session.screen, 'home');
+  assert.equal(game.session.running, false);
+
+  // Workshop Shard Smelter (in Tools tab) & dedicated Tech Tree panel UI regions & GameCore crafting flow
+  for (const id of ['ws-smelter-forge', 'ws-smelter-prev', 'ws-smelter-next', 'ws-sub-${st.id}', 'tech-buy-', 'tech-open-workshop', 'tech-close', 'ws-goto-tools']) {
+    assert(renderer.includes(id), `CanvasRenderer includes workshop/tech hit-region ${id}`);
+  }
+  assert(renderer.includes('drawTechTreeModal(') && renderer.includes('drawCatTechTreeDiagram('), 'CanvasRenderer renders dedicated Cat House Tech Tree modal and diagram');
+  assert(renderer.includes('core.getTechNodeMeta('), 'CanvasRenderer renders clear numerical bonus tags and scopes per tech node');
+  const gearIdx = renderer.indexOf("else if (core.workshopTab === 'gear')");
+  const posesIdx = renderer.indexOf("else if (core.workshopTab === 'poses')");
+  const smelterIdx = renderer.indexOf('id: \'ws-smelter-forge\'');
+  assert(gearIdx > 0 && posesIdx > gearIdx && smelterIdx > posesIdx, 'Shard Smelter is placed in the Tools tab rather than the Gear tab');
+  assert(renderer.includes("core.t('smelterProgressLabel'"), 'CanvasRenderer renders shard progress bar label');
+  assert(renderer.includes('drawSmelterProgressBar('), 'CanvasRenderer uses ratio-driven gradient progress bar');
+  assert(renderer.includes('drawSmelterForgeButton('), 'CanvasRenderer uses 100% breathing light forge button');
+
+  for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
+  game.openWorkshop('tools');
+  const initialSmelter = game.getSmelterState();
+  assert(initialSmelter.activeRecipe !== null);
+  assert.equal(initialSmelter.activeRecipe.itemId, 'goggles');
+  assert.equal(initialSmelter.required, 4);
+  // Earned expectedShards (1) from house orb + 1 from markDailyClear(2) + 2 from claimDailySupplyBox() = 4
+  assert.equal(initialSmelter.shards, expectedShards + 3);
+  assert.equal(initialSmelter.canForge, true);
+  assert.equal(initialSmelter.progressRatio, 1);
+
+  // Cycle to next recipe (overalls, cost 5 -> 4/5 cannot forge yet) and back to goggles
+  game.cycleSmelterRecipe(1);
+  assert.equal(game.getSmelterState().activeRecipe?.itemId, 'overalls');
+  assert.equal(game.getSmelterState().canForge, false);
+  assert.equal(game.getSmelterState().progressRatio, 0.8);
+  assert.equal(game.forgeSmelter(), false, 'cannot forge before progress bar reaches 100%');
+
+  game.cycleSmelterRecipe(-1);
+  assert.equal(game.getSmelterState().activeRecipe?.itemId, 'goggles');
+  assert.equal(game.forgeSmelter(), true);
+  assert.equal(game.session.progress.catAccessory, 'goggles');
+  assert.equal(game.getSmelterState().shards, 0);
+  assert.equal(game.getSmelterState().activeRecipe?.itemId, 'overalls');
+
+  // Simulate completing Day 5 -> smooth growth to 5/5 triggers golden unlock FX & particles
+  game.openDailyFeature();
+  game.session.progress.weeklyStreak = 4;
+  game.weeklyPendingGrowthFrom = 4;
+  game.session.progress.weeklyStreak = 5;
+  game.triggerWeeklyProgressAnimation();
+  assert.equal(game.getWeeklyAttendanceState().isAnimating, true);
+  game.update(0.45);
+  const mid5 = game.getWeeklyAttendanceState();
+  assert(mid5.displayRatio > 4 / 5 && mid5.displayRatio < 1, `smooth growth interpolates (${mid5.displayRatio})`);
+  game.update(0.6);
+  const done5 = game.getWeeklyAttendanceState();
+  assert.equal(done5.isAnimating, false);
+  assert.equal(done5.displayRatio, 1);
+  assert(done5.goldenBurstRatio > 0, 'reaching 5-day full attendance triggers golden burst FX');
+  assert(game.weeklyParticles.length > 0, 'reaching 5-day full attendance spawns golden particles');
+  assert.equal(game.claimWeeklyAttendance(), true);
+  assert.equal(game.session.progress.catOutfit, 'engineer');
+});
+
+test('GameCore workshop sub-tabs and tech tree state integrate with cat house upgrades', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-03',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+  const game = new GameCore(mockAdapter);
+  for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
+  assert.equal(game.houseSubTab, 'station');
+
+  game.openWorkshop('house');
+  assert.equal(game.workshopTab, 'house');
+  game.setHouseSubTab('tech');
+  assert.equal(game.houseSubTab, 'tech');
+
+  const initialTech = game.getTechTreeState();
+  assert.equal(initialTech.nodes.length, 6);
+  assert.equal(initialTech.buffs.extraSteps, 0);
+  assert.equal(initialTech.buffs.powerPct, 0);
+  const feederNode = initialTech.nodes.find((n) => n.item.id === 'feeder');
+  const postNode = initialTech.nodes.find((n) => n.item.id === 'post');
+  assert(feederNode && feederNode.available === true && feederNode.unlocked === false);
+  assert(postNode && postNode.prereqMet === false && postNode.available === false);
+
+  // Unlocking feeder enables post and activates +1 extraSteps buff
+  game.session.addCoins(1000);
+  game.buyHouseItem('feeder');
+  const afterFeeder = game.getTechTreeState();
+  assert.equal(afterFeeder.buffs.extraSteps, 1);
+  assert.equal(afterFeeder.nodes.find((n) => n.item.id === 'feeder')?.unlocked, true);
+  assert.equal(afterFeeder.nodes.find((n) => n.item.id === 'post')?.prereqMet, true);
+  assert.equal(afterFeeder.nodes.find((n) => n.item.id === 'post')?.available, true);
+
+  // Core order prevents buying lamp before post
+  game.buyHouseItem('lamp');
+  assert.equal(game.session.progress.house.includes('lamp'), false);
+
+  // Switching to upgrade sub-tab works cleanly
+  game.setHouseSubTab('upgrade');
+  assert.equal(game.houseSubTab, 'upgrade');
+
+  // Dedicated Tech Tree modal & metadata
+  game.openTechTree();
+  assert.equal(game.session.overlay, 'tech');
+  assert.equal(game.hasUnlockableTech(), true);
+  assert.equal(game.t(game.getTechNodeMeta('feeder').bonusKey), '初始步数 +1');
+  assert.equal(game.t(game.getTechNodeMeta('pinwheel').bonusKey), '三星奖励齿轮碎片 +1');
+  assert.equal(game.t(game.getTechNodeMeta('shelf').bonusKey), '关卡收益 +15%');
+});
+
+test('Cat House Tech Tree injects +1 step, +15% energy, weather shield, obstacle reduction, and 3-star shards into GameCore', () => {
+  const createGame = () => {
+    const store = new Map<string, string>();
+    const mockAdapter: PlatformAdapter = {
+      getCanvas: () => ({} as never),
+      onTouchStart: () => () => {},
+      onTouchMove: () => () => {},
+      onTouchEnd: () => () => {},
+      onScroll: () => () => {},
+      onKeyDown: () => () => {},
+      saveData: (k, v) => { store.set(k, v); return true; },
+      loadData: (k) => store.get(k) ?? null,
+      playSound: () => {},
+      setMuted: () => {},
+      requestFrame: () => 0,
+      loadImage: async () => ({} as never),
+      createOffscreenCanvas: () => null,
+      now: () => 1_700_000_000_000,
+      getDayKey: () => '2026-12-05',
+      setTitle: () => {},
+      setCursor: () => {},
+      track: () => {},
+      rewardedAvailable: () => false,
+      showRewardedAd: async () => false,
+      showInterstitial: () => {},
+      onShow: () => () => {},
+      shareScoreCard: async () => false,
+    };
+    const g = new GameCore(mockAdapter);
+    g.ready = true;
+    return g;
+  };
+
+  // Compare daily stage step limits with and without 'feeder' (+1 step)
+  const baselineGame = createGame();
+  const feederGame = createGame();
+  feederGame.session.addCoins(500);
+  feederGame.buyHouseItem('feeder');
+  assert.equal(feederGame.session.techProgress.unlockedCount, 1);
+
+  baselineGame.startRun('daily');
+  feederGame.startRun('daily');
+  assert.equal(
+    feederGame.session.stepLimit,
+    (baselineGame.session.stepLimit ?? 0) + 1,
+    'feeder injects +1 initial step into generated daily/endless stages',
+  );
+
+  // Compare campaign clear power reward with and without 'shelf' (+15% energy)
+  const solveActiveCampaign = (g: GameCore) => {
+    g.loadLevel(0);
+    const lvl = g.session.level;
+    lvl.tiles.forEach((tile, idx) => {
+      if (!tile.required) return;
+      let guard = 0;
+      while (g.session.rotations[idx] !== tile.solution && guard++ < 4) {
+        g.session.rotate(idx);
+      }
+    });
+  };
+
+  const baseWinGame = createGame();
+  solveActiveCampaign(baseWinGame);
+  const baseCoinsEarned = baseWinGame.runCoinsEarned;
+  assert(baseCoinsEarned > 0);
+
+  const shelfWinGame = createGame();
+  shelfWinGame.session.addCoins(5000);
+  shelfWinGame.buyHouseItem('shelf');
+  solveActiveCampaign(shelfWinGame);
+  assert.equal(
+    shelfWinGame.runCoinsEarned,
+    Math.round(baseCoinsEarned * 1.15),
+    'shelf injects +15% energy reward on level win',
+  );
+
+  // Unlock full core chain (feeder -> post -> lamp -> pinwheel) and cushion:
+  // verifies +1 tool, weather shield on rain/snow, and +1 shard on first 3-star win
+  const fullGame = createGame();
+  fullGame.session.addCoins(10000);
+  for (const id of ['feeder', 'post', 'lamp', 'pinwheel', 'cushion']) {
+    fullGame.buyHouseItem(id);
+  }
+  assert.equal(fullGame.session.techProgress.unlockedCount, 5);
+  assert.equal(fullGame.session.maxToolsPerLevel, 3, 'post injects +1 tool slot');
+  fullGame.dailyStageWeather = 'rain';
+  const rainWithLamp = fullGame.getWeatherEffects();
+  baseWinGame.dailyStageWeather = 'rain';
+  const rainCold = baseWinGame.getWeatherEffects();
+  assert(rainWithLamp.efficiencyMultiplier > rainCold.efficiencyMultiplier, 'lamp weatherShieldPct protects efficiency in rain');
+  assert(rainWithLamp.timeDeltaSec > rainCold.timeDeltaSec, 'lamp weatherShieldPct prevents time penalty');
+
+  const shardsBefore = fullGame.session.progress.gearShards;
+  solveActiveCampaign(fullGame);
+  assert.equal(fullGame.session.earned, 3);
+  assert.equal(fullGame.runShardsEarned, 1, 'pinwheel injects +1 shard on first 3-star campaign win');
+  assert.equal(fullGame.session.progress.gearShards, shardsBefore + 1);
+});
+
+test('Cat House particle system triggers themed glows & sparkles on tech upgrades and renders cleanly across all Cat House UIs', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.addCoins(10000);
+
+  // 1. Upgrading Automatic Feeder emits glowing halos & orbs + glow aura around feeder node
+  assert.equal(game.houseParticles.length, 0);
+  game.buyHouseItem('feeder', { x: 110, y: 240 });
+  assert(game.houseParticles.length >= 20, 'feeder upgrade spawns burst + glow particles');
+  assert(game.houseParticles.some((p) => p.itemId === 'feeder' && p.kind === 'glow'), 'feeder spawns glowing aura halos');
+  assert(game.houseParticles.some((p) => p.itemId === 'feeder' && p.kind === 'ring'), 'feeder spawns expanding ring');
+  assert(game.getHouseNodeGlowAlpha('feeder') > 0.9, 'feeder activates node glow aura');
+  for (const p of game.houseParticles) {
+    assert(Math.abs(p.x - 110) <= 25 && Math.abs(p.y - 240) <= 25, 'particles spawn around tapped UI origin');
+  }
+
+  // Physics simulation steps positions and decays particles + glow TTLs cleanly
+  const sampleBefore = { x: game.houseParticles[10].x, y: game.houseParticles[10].y };
+  game.update(0.25);
+  assert(
+    game.houseParticles.some((p) => p.x !== sampleBefore.x || p.y !== sampleBefore.y),
+    'update(dt) advances particle motion',
+  );
+  for (let i = 0; i < 30; i++) game.update(0.15);
+  assert.equal(game.houseParticles.length, 0, 'expired particles clean up completely');
+  assert.equal(game.getHouseNodeGlowAlpha('feeder'), 0, 'expired node glow clears cleanly');
+
+  // 2. Progress through post -> lamp -> pinwheel (Star Windmill spawns star + sparkle particles)
+  game.buyHouseItem('post');
+  game.buyHouseItem('lamp');
+  game.houseParticles = [];
+  game.buyHouseItem('pinwheel');
+  assert(game.houseParticles.some((p) => p.itemId === 'pinwheel' && p.kind === 'star'), 'pinwheel spawns starry sparkles');
+  assert(game.houseParticles.some((p) => p.itemId === 'pinwheel' && p.kind === 'sparkle'), 'pinwheel spawns 4-point sparkles');
+  assert(game.getHouseNodeGlowAlpha('pinwheel') > 0.9);
+  const pinAnchor = game.getHouseAtticAnchor('pinwheel');
+  assert(
+    game.houseParticles.some((p) => Math.abs(p.x - pinAnchor.x) <= 15 && Math.abs(p.y - pinAnchor.y) <= 15),
+    'omitting tap origin defaults particles to attic furniture anchor',
+  );
+
+  // 3. Tapping owned furniture on Home triggers lighter interaction sparkles; Expansion & Prestige trigger bursts
+  game.houseParticles = [];
+  game.interactFurniture('feeder');
+  assert(game.houseParticles.length >= 6 && game.houseParticles.length <= 12, 'tapping owned furniture triggers subtle mini burst');
+  game.houseParticles = [];
+  game.buyHouseExpansion({ x: 260, y: 290 });
+  assert(game.houseParticles.some((p) => p.itemId === 'expansion'));
+  game.houseParticles = [];
+  game.buyPrestige({ x: 260, y: 410 });
+  assert(game.houseParticles.some((p) => p.itemId === 'prestige'));
+
+  // 4. CanvasRenderer draws Home, Workshop (station/tech/upgrade), and Tech Tree modal cleanly with particles & glows
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 28 });
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2500));
+
+  for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
+  game.openWorkshop('house');
+  game.setHouseSubTab('station');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2600));
+  game.setHouseSubTab('tech');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2700));
+  game.setHouseSubTab('upgrade');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2800));
+
+  game.openTechTree();
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2900));
+
+  // 5. Reduced motion restricts bursts to a calm stationary glow halo
+  game.houseParticles = [];
+  game.session.progress.reducedMotion = true;
+  game.buyHouseItem('shelf');
+  assert.equal(game.houseParticles.length, 1);
+  assert.equal(game.houseParticles[0].kind, 'glow');
+  assert.equal(game.houseParticles[0].vx, 0);
+  assert.equal(game.houseParticles[0].vy, 0);
+});
+
+test('Town Order Log records completed daily orders in GameCore and renders log tab cleanly', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 28 });
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  // Empty log state renders cleanly with Go Today CTA
+  game.openDailyFeature();
+  assert.equal(game.dailyOrderTab, 'today');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 1000));
+  game.setDailyOrderTab('log');
+  assert.equal(game.dailyOrderTab, 'log');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 1100));
+  assert(renderer.includes('daily-tab-${tab.id}'));
+  assert(renderer.includes('drawDailyOrderLogBody'));
+  assert(renderer.includes('daily-log-go-today'));
+
+  // Complete daily stage 0 and confirm GameCore logs the neighbor order with power & weather
+  game.startRun('daily');
+  const lvl = game.session.level;
+  lvl.tiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+      game.session.rotate(idx);
+    }
+  });
+  assert.equal(game.session.phase, 'won');
+  const logView = game.getTownOrderLogView();
+  assert.equal(logView.summary.totalOrders, 1);
+  assert.equal(logView.entries[0].entry.day, '2026-12-05');
+  assert.equal(logView.entries[0].entry.stage, 0);
+  assert.equal(logView.entries[0].entry.power, game.runCoinsEarned);
+  assert(logView.entries[0].request && logView.entries[0].request.thankYou.length > 0);
+
+  // Add enough entries to test scroll bounds and populated rendering
+  for (let d = 1; d <= 6; d++) {
+    game.session.recordTownOrderLog({
+      day: `2026-11-0${d}`,
+      stage: d % 3,
+      requestId: game.getDailyTownRequests()[d % 3].id,
+      power: 30 + d,
+      shards: d % 3 === 2 ? 1 : 0,
+      weather: d % 2 === 0 ? 'rain' : 'snow',
+    });
+  }
+  game.openDailyFeature();
+  game.setDailyOrderTab('log');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 1200));
+  assert(game.dailyLogMaxScrollY > 0, 'multiple order log entries enable scrolling');
+  game.handleScroll(120);
+  assert(game.dailyLogScrollY > 0, 'mouse/touch scroll advances dailyLogScrollY cleanly');
+});
+
+test('Town Order completion triggers flying energy particles to Cat House Tech Tree and mild screen shake', () => {
+  const store = new Map<string, string>();
+  let vibrateCount = 0;
+  const sounds: string[] = [];
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: (name) => { sounds.push(name); },
+    vibrateLight: () => { vibrateCount += 1; },
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 28 });
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  // 1. Completing a daily Town Order queues transfer and triggers mild screen shake + haptic
+  game.startRun('daily');
+  const lvl = game.session.level;
+  lvl.tiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+      game.session.rotate(idx);
+    }
+  });
+  assert.equal(game.session.phase, 'won');
+  assert.equal(game.pendingOrderEnergyTransfer, true);
+  assert(game.shakeTtl > 0 && game.shakeTtl <= 0.2, 'mild screen shake triggers on order completion');
+  assert(vibrateCount >= 1, 'light haptic triggers on order completion');
+
+  // 2. Returning Home launches flying energy particles from Daily Order pill to Cat House Tech Tree icon
+  game.shakeTtl = 0;
+  game.openHome();
+  assert.equal(game.session.screen, 'home');
+  assert.equal(game.pendingOrderEnergyTransfer, false);
+  assert(game.orderEnergyParticles.length >= 10, 'energy particle stream spawns on Home return');
+  assert(game.shakeTtl > 0, 'mild screen shake triggers as energy launches to Tech Tree');
+
+  const homeDaily = game.getHomeDailyPillAnchor();
+  const homeTech = game.getHomeTechButtonAnchor();
+  assert.equal(game.orderEnergyParticles[0].targetKind, 'home-tech');
+  assert(Math.abs(game.orderEnergyParticles[0].sx - homeDaily.x) <= 20);
+  assert(Math.abs(game.orderEnergyParticles[0].tx - homeTech.x) <= 1);
+  assert(Math.abs(game.orderEnergyParticles[0].ty - homeTech.y) <= 1);
+
+  // Advance mid-flight & render both active comet trails and arrival sparks
+  for (let i = 0; i < 6; i++) {
+    game.update(0.06);
+    assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 1000 + i * 60));
+  }
+  assert(game.orderEnergyParticles.some((p) => p.trail.length >= 2), 'energy particles leave luminous comet trails');
+
+  let sawArrivalSparks = false;
+  for (let i = 0; i < 20; i++) {
+    game.update(0.06);
+    if (game.orderArrivalSparks.length > 0) {
+      sawArrivalSparks = true;
+      assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 1400 + i * 60));
+    }
+  }
+  assert(game.techButtonGlowTtl > 0, 'Cat House Tech Tree glows on particle arrival');
+  assert(sawArrivalSparks, 'arrival burst sparks trigger on Tech Tree impact');
+  assert(sounds.includes('spark'), 'spark arrival SFX plays when energy reaches Tech Tree');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2600));
+
+  // 3. Opening Town Order Log while a transfer is pending launches modal energy flight into daily-open-tech
+  game.pendingOrderEnergyTransfer = true;
+  game.shakeTtl = 0;
+  game.openDailyFeature();
+  game.setDailyOrderTab('log');
+  assert.equal(game.pendingOrderEnergyTransfer, false);
+  assert(game.orderEnergyParticles.some((p) => p.targetKind === 'modal-tech'));
+  assert(game.shakeTtl > 0, 'mild screen shake triggers inside Town Order Log view');
+  game.update(0.15);
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2900));
+  assert(renderer.includes('daily-open-tech'));
+  assert(renderer.includes('drawOrderEnergyParticles'));
+
+  // 4. Reduced motion suppresses screen shake while preserving subtle arrival glow
+  game.session.setReducedMotion(true);
+  game.orderEnergyParticles = [];
+  game.orderArrivalSparks = [];
+  game.shakeTtl = 0;
+  game.triggerOrderToTechTransfer('home');
+  assert.equal(game.shakeTtl, 0, 'reducedMotion disables screen shake');
+  assert.equal(game.orderEnergyParticles.length, 0, 'reducedMotion skips intense flight particles');
+  assert(game.techButtonGlowTtl > 0 && game.orderArrivalSparks.length === 1, 'reducedMotion keeps soft arrival pulse');
+});
+
+test('Workshop and Tech Tree remain locked from Daily Order and Tech Tree modals until 5 levels are cleared', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 28 });
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  // With fewer than 5 levels cleared, neither Tech Tree nor Workshop can be opened
+  for (let i = 0; i < 4; i++) game.session.progress.stars[i] = 3;
+  assert.equal(game.isWorkshopUnlocked(), false);
+
+  const capturedRegions = new Map<string, { x: number; y: number; w: number; h: number }>();
+  const origAddRegion = game.addRegion.bind(game);
+  game.addRegion = (region) => {
+    capturedRegions.set(region.id, { x: region.x, y: region.y, w: region.w, h: region.h });
+    origAddRegion(region);
+  };
+  const tapRegion = (id: string) => {
+    const r = capturedRegions.get(id);
+    assert(r, `modal registers ${id} region`);
+    const pt = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    game.handleTouchStart(pt);
+    game.handleTouchEnd(pt);
+  };
+
+  game.openDailyFeature();
+  assert.equal(game.session.overlay, 'daily');
+  capturedRegions.clear();
+  uiRenderer.render(ctx, game, res, 1000);
+  tapRegion('daily-open-tech');
+  assert.equal(game.session.overlay, 'daily', 'daily-open-tech cannot open tech tree before 5 cleared levels');
+  assert.equal(game.toastText, game.t('unlockHint', { level: 5 }));
+
+  game.openWorkshop('house');
+  assert.equal(game.session.overlay, 'daily', 'openWorkshop is blocked before 5 cleared levels');
+  assert.equal(game.toastText, game.t('unlockHint', { level: 5 }));
+
+  // Even if tech overlay were somehow inspected, tech-open-workshop also stays locked
+  game.session.setOverlay('tech');
+  capturedRegions.clear();
+  uiRenderer.render(ctx, game, res, 1100);
+  tapRegion('tech-open-workshop');
+  assert.equal(game.session.overlay, 'tech', 'tech-open-workshop cannot open workshop before 5 cleared levels');
+  assert.equal(game.toastText, game.t('unlockHint', { level: 5 }));
+
+  // Clearing the 5th level unlocks both Tech Tree and Workshop
+  game.session.progress.stars[4] = 2;
+  assert.equal(game.isWorkshopUnlocked(), true);
+  game.openDailyFeature();
+  capturedRegions.clear();
+  uiRenderer.render(ctx, game, res, 1200);
+  tapRegion('daily-open-tech');
+  assert.equal(game.session.overlay, 'tech', 'daily-open-tech opens tech tree after 5 cleared levels');
+
+  capturedRegions.clear();
+  uiRenderer.render(ctx, game, res, 1300);
+  tapRegion('tech-open-workshop');
+  assert.equal(game.session.overlay, 'skins', 'tech-open-workshop opens workshop after 5 cleared levels');
+});
+
+test('Home Town Status Bar reports electrification pct, 4 district lights, current powering district, and honors reducedMotion', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.setOverlay(null);
+
+  const s0 = game.getTownStatus();
+  assert.equal(s0.pct, 0);
+  assert.equal(s0.districts.length, 4);
+  assert.deepEqual(s0.districts.map((d) => d.name), ['街角', '校园', '车站', '广场']);
+  assert.equal(s0.districts.every((d) => !d.lit), true);
+  assert.equal(s0.currentDistrict.index, 0);
+  assert.equal(s0.districts[0].active, true);
+  assert.equal(s0.allLit, false);
+  assert.equal(s0.houseLitCount, 0);
+  assert.equal(s0.houseTotal, 6);
+
+  // Clear first 30 levels (District 0: 街角) + 1 furniture item -> District 0 lit, District 1 becomes active
+  for (let i = 0; i < 30; i++) game.session.progress.stars[i] = 3;
+  game.session.addCoins(5000);
+  game.buyHouseItem('feeder');
+  const s30 = game.getTownStatus();
+  assert.equal(s30.pct, game.getCityElectrificationPct());
+  assert(s30.pct > 0 && s30.pct < 100);
+  assert.equal(s30.districts[0].lit, true);
+  assert.equal(s30.districts[1].lit, false);
+  assert.equal(s30.currentDistrict.index, 1);
+  assert.equal(s30.districts[1].active, true);
+  assert.equal(s30.houseLitCount, 1);
+
+  // Clear all 120 levels and all 6 furniture items -> 100% all lit
+  for (let i = 0; i < 120; i++) game.session.progress.stars[i] = 3;
+  for (const id of ['post', 'lamp', 'pinwheel', 'cushion', 'shelf']) game.buyHouseItem(id);
+  const sAll = game.getTownStatus();
+  assert.equal(sAll.pct, 100);
+  assert.equal(sAll.allLit, true);
+  assert.equal(sAll.districts.every((d) => d.lit), true);
+  assert.equal(sAll.houseLitCount, 6);
+
+  // Verify CanvasRenderer draws Town Status text & works with reducedMotion enabled
+  const drawnText: string[] = [];
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 28 });
+      if (key === 'fillText' || key === 'strokeText') {
+        return (text: string) => { drawnText.push(text); };
+      }
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  game.session.setReducedMotion(true);
+  uiRenderer.render(ctx, game, res, 1500);
+  assert(drawnText.some((t) => t.includes('全城亮灯率 100%')), 'Home displays town electrification percentage');
+  assert(drawnText.some((t) => t.includes('全城 4 街区 · 已点亮')), 'Home displays all-lit summary when complete');
+});
+
+test('Home CTA prioritizes Daily Work Orders while keeping Campaign and 4-item Dock always accessible', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.setOverlay(null);
+
+  const regions = new Map<string, { x: number; y: number; w: number; h: number }>();
+  const origAdd = game.addRegion.bind(game);
+  game.addRegion = (region) => {
+    regions.set(region.id, { x: region.x, y: region.y, w: region.w, h: region.h });
+    origAdd(region);
+  };
+  const tap = (id: string) => {
+    const r = regions.get(id);
+    assert(r, `Home registers region ${id}`);
+    const pt = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    game.handleTouchStart(pt);
+    game.handleTouchEnd(pt);
+  };
+
+  const drawnText: string[] = [];
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 28 });
+      if (key === 'fillText' || key === 'strokeText') {
+        return (text: string) => { drawnText.push(text); };
+      }
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  // 1. Daily incomplete (0/3): primary CTA is home-daily-cta ("今日工单 0/3"), secondary is home-campaign ("主线第 1 关")
+  uiRenderer.render(ctx, game, res, 1000);
+  assert(drawnText.some((t) => t === '今日工单 0/3'));
+  assert(drawnText.some((t) => t === '主线第 1 关'));
+  for (const dockId of ['home-levels', 'home-endless', 'home-workshop', 'home-event']) {
+    assert(regions.has(dockId), `4-item dock preserves ${dockId}`);
+  }
+  assert(regions.get('home-daily-cta')!.h > regions.get('home-campaign')!.h, 'Daily CTA is primary button before 3/3');
+
+  // Tapping primary CTA opens daily overlay
+  tap('home-daily-cta');
+  assert.equal(game.session.overlay, 'daily');
+  game.closeOverlay();
+
+  // Tapping top home-daily pill also opens daily overlay
+  regions.clear();
+  uiRenderer.render(ctx, game, res, 1050);
+  tap('home-daily');
+  assert.equal(game.session.overlay, 'daily');
+  game.closeOverlay();
+
+  // Tapping secondary home-campaign enters campaign immediately
+  regions.clear();
+  uiRenderer.render(ctx, game, res, 1100);
+  tap('home-campaign');
+  assert.equal(game.session.screen, 'game');
+  assert.equal(game.session.mode, 'campaign');
+
+  // 2. Daily completed (3/3): primary CTA switches to home-campaign ("继续主线"), secondary becomes home-daily-sub ("今日补给" -> "明日再来")
+  game.openHome();
+  game.session.markDailyClear(0, '2026-12-05');
+  game.session.markDailyClear(1, '2026-12-05');
+  game.session.markDailyClear(2, '2026-12-05');
+  regions.clear();
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 1200);
+  assert(drawnText.some((t) => t === '继续主线'));
+  assert(drawnText.some((t) => t === '今日补给'));
+  assert(regions.get('home-campaign')!.h > regions.get('home-daily-sub')!.h, 'Campaign CTA promotes to primary once daily 3/3 done');
+
+  // Tapping secondary home-daily-sub claims supply box, then label switches to "明日再来"
+  tap('home-daily-sub');
+  assert(game.dailyBoxClaimReward !== null);
+  regions.clear();
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 1300);
+  assert(drawnText.some((t) => t === '明日再来'));
+
+  // Tapping primary home-campaign enters campaign
+  tap('home-campaign');
+  assert.equal(game.session.screen, 'game');
+  assert.equal(game.session.mode, 'campaign');
+});
+
+test('Cat House Feed buffs render only when owned on Home and display active stage buffs on level entry', () => {
+  const store = new Map<string, string>();
+  let clock = new Date(2026, 6, 4, 22, 0, 0).getTime(); // Summer night -> rain
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => clock,
+    getDayKey: () => '2026-07-04',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.setOverlay(null);
+
+  const drawnText: string[] = [];
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 28 });
+      if (key === 'fillText' || key === 'strokeText') {
+        return (text: string) => { drawnText.push(text); };
+      }
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  // No furniture owned -> Cat House Feed bar is hidden
+  assert.deepEqual(game.getOwnedTechBuffLabels(), []);
+  uiRenderer.render(ctx, game, res, 1000);
+  assert(!drawnText.some((t) => t.includes('猫窝馈电')), 'Cat House Feed bar stays hidden when no buffs are owned');
+
+  // Unlock all 6 tech tree items
+  game.session.addCoins(10000);
+  for (const id of ['feeder', 'post', 'lamp', 'pinwheel', 'cushion', 'shelf']) {
+    assert.equal(game.session.unlockTechNode(id, clock), true);
+  }
+  const owned = game.getOwnedTechBuffLabels();
+  assert.deepEqual(owned, [
+    '初始步数 +1',
+    '每关道具 +1',
+    '关卡电量 +15%',
+    '天气防护 10%',
+    '障碍减免 1',
+    '首次三星齿轮碎片 +1',
+  ]);
+
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 1100);
+  assert(
+    drawnText.some((t) => t.includes('猫窝馈电') && t.includes('初始步数 +1') && t.includes('关卡电量 +15%')),
+    'Home renders owned Cat House Feed bar above CTA',
+  );
+
+  // Campaign level 2 (sunny daytime, first clear): excludes steps/obstacles/weather shield, includes tools/power/3-star shard
+  clock = new Date(2026, 6, 4, 14, 0, 0).getTime();
+  game.session.progress.unlocked = 10;
+  game.loadLevel(1);
+  assert.deepEqual(game.getActiveLevelTechBuffLabels(), [
+    '每关道具 +1',
+    '关卡电量 +15%',
+    '首次三星齿轮碎片 +1',
+  ]);
+  assert(game.catBubbleText.includes('猫窝加持：每关道具 +1 · 关卡电量 +15% · 首次三星齿轮碎片 +1'));
+
+  // Daily stage during rain night: includes extraSteps, powerPct, weatherShieldPct, obstacleReduction; excludes extraTools & 3-star shard
+  clock = new Date(2026, 6, 4, 22, 0, 0).getTime();
+  game.startRun('daily');
+  game.dailyStageWeather = 'rain';
+  const dailyBuffs = game.getActiveLevelTechBuffLabels();
+  assert(dailyBuffs.includes('初始步数 +1'));
+  assert(dailyBuffs.includes('关卡电量 +15%'));
+  assert(dailyBuffs.includes('天气防护 10%'));
+  assert(dailyBuffs.includes('障碍减免 1'));
+  assert(!dailyBuffs.includes('每关道具 +1'));
+  assert(!dailyBuffs.includes('首次三星齿轮碎片 +1'));
+  game.loadLevel(1);
+  clock = new Date(2026, 6, 4, 22, 0, 0).getTime();
+  game.startRun('daily');
+  assert(game.catBubbleText.includes('猫窝加持：'));
+});
+
+test('Starter power grants +20 coins once after 5 campaign clears without feeder and enables purchasing feeder within 5-8 levels', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.progress.onboarded = true;
+  game.session.setOverlay(null);
+
+  const solveLevel = (idx: number) => {
+    game.loadLevel(idx);
+    const lvl = game.session.level;
+    lvl.tiles.forEach((tile, cellIdx) => {
+      if (!tile.required) return;
+      let guard = 0;
+      while (game.session.rotations[cellIdx] !== tile.solution && guard++ < 4) {
+        game.session.rotate(cellIdx);
+      }
+    });
+  };
+
+  // Clear levels 1..4 -> starterPowerGranted remains false
+  for (let i = 0; i < 4; i++) {
+    solveLevel(i);
+    assert.equal(game.session.progress.starterPowerGranted, false);
+  }
+  const coinsAfter4 = game.session.progress.coins;
+
+  // Clear level 5 -> starterPowerGranted flips true, +20 bonus granted on top of stage reward, cat bubble guides to feeder
+  solveLevel(4);
+  assert.equal(game.session.progress.starterPowerGranted, true);
+  assert.equal(game.catBubbleText, '猫窝启动资金 +20 电量，去点亮自动喂食器吧！');
+  assert.equal(game.session.progress.coins, coinsAfter4 + game.runCoinsEarned + 20);
+  assert(game.session.progress.coins >= 60, `After 5 clears + starter power (${game.session.progress.coins}), player can afford feeder (60)`);
+
+  // Returning Home displays the starter bubble and allows unlocking feeder immediately
+  game.openHome();
+  assert.equal(game.catBubbleText, '猫窝启动资金 +20 电量，去点亮自动喂食器吧！');
+  game.buyHouseItem('feeder');
+  assert.equal(game.session.progress.house.includes('feeder'), true);
+
+  // Reloading from persisted storage preserves starterPowerGranted and never grants +20 twice
+  const coinsAfterBuy = game.session.progress.coins;
+  const reloaded = new GameCore(mockAdapter);
+  assert.equal(reloaded.session.progress.starterPowerGranted, true);
+  assert.equal(reloaded.checkStarterPowerGrant(), false);
+  assert.equal(reloaded.session.progress.coins, coinsAfterBuy);
+
+  // Clearing 6th level never triggers duplicate +20 grant
+  solveLevel(5);
+  assert.equal(game.checkStarterPowerGrant(), false);
+
+  // If feeder was already owned before reaching 5 clears, starter power does not grant
+  const store2 = new Map<string, string>();
+  const adapter2: PlatformAdapter = {
+    ...mockAdapter,
+    saveData: (k, v) => { store2.set(k, v); return true; },
+    loadData: (k) => store2.get(k) ?? null,
+  };
+  const gameWithFeeder = new GameCore(adapter2);
+  gameWithFeeder.ready = true;
+  gameWithFeeder.session.addCoins(100);
+  assert.equal(gameWithFeeder.session.buyHouseItem('feeder'), true);
+  for (let i = 0; i < 5; i++) gameWithFeeder.session.progress.stars[i] = 3;
+  assert.equal(gameWithFeeder.checkStarterPowerGrant(), false);
+  assert.equal(gameWithFeeder.session.progress.starterPowerGranted, false);
+});
+
+
+

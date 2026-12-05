@@ -1,0 +1,441 @@
+import Logic from 'logic-solver';
+import {
+  BASE_MASK, canRotateTile, DIRECTIONS, evaluate, neighbor, rotateMask, tilePorts, turnsToMask, turnsToTileRotation,
+} from './rules';
+import type { Level } from './rules';
+import type { Hint } from './hint';
+
+export type { Hint } from './hint';
+
+export interface OptimalSolution {
+  rotations: number[];
+  moves: number;
+}
+
+export interface OptimalSolveOptions {
+  timeoutMs?: number;
+}
+
+interface TileChoice {
+  mask: number;
+  inMask: number;
+  outMask: number;
+  turns: number;
+  symbol: string;
+}
+
+interface CircuitSatModel {
+  solver: any;
+  groupSymbols: Map<number, string[]>;
+  options: TileChoice[][];
+}
+
+function buildCircuitModel(level: Level, current: readonly number[]): CircuitSatModel {
+  const solver = new Logic.Solver();
+  const groupSymbols = new Map<number, string[]>();
+  for (const tile of level.tiles) {
+    if (tile.linkGroup && canRotateTile(tile) && !groupSymbols.has(tile.linkGroup)) {
+      const syms = [0, 1, 2, 3].map((turns) => `group_${tile.linkGroup}_${turns}`);
+      solver.require(Logic.exactlyOne(syms));
+      groupSymbols.set(tile.linkGroup, syms);
+    }
+  }
+
+  const options: TileChoice[][] = level.tiles.map((tile, index) => {
+    if (!canRotateTile(tile)) {
+      const p = tilePorts(tile, tile.initial);
+      return [{ mask: p.inMask | p.outMask, inMask: p.inMask, outMask: p.outMask, turns: 0, symbol: Logic.TRUE }];
+    }
+    const baseRot = ((current[index] ?? tile.initial) % 4 + 4) % 4;
+    if (tile.linkGroup) {
+      const syms = groupSymbols.get(tile.linkGroup)!;
+      return [0, 1, 2, 3].map((turns) => {
+        const p = tilePorts(tile, baseRot + turns);
+        return {
+          mask: p.inMask | p.outMask,
+          inMask: p.inMask,
+          outMask: p.outMask,
+          turns,
+          symbol: syms[turns],
+        };
+      });
+    }
+    if (tile.kind === 'oneWay') {
+      const choices = [0, 1, 2, 3].map((turns) => {
+        const p = tilePorts(tile, baseRot + turns);
+        return {
+          mask: p.inMask | p.outMask,
+          inMask: p.inMask,
+          outMask: p.outMask,
+          turns,
+          symbol: `tile_${index}_${turns}`,
+        };
+      });
+      solver.require(Logic.exactlyOne(choices.map((choice) => choice.symbol)));
+      return choices;
+    }
+    const masks = [...new Set([0, 1, 2, 3].map((rotation) => rotateMask(BASE_MASK[tile.kind], rotation)))];
+    const choices = masks.map((mask, choice) => ({
+      mask,
+      inMask: mask,
+      outMask: mask,
+      turns: turnsToMask(tile.kind, baseRot, mask),
+      symbol: `tile_${index}_${choice}`,
+    }));
+    solver.require(Logic.exactlyOne(choices.map((choice) => choice.symbol)));
+    return choices;
+  });
+
+  const supportsOut = (index: number, bit: number) =>
+    Logic.or(options[index].filter((choice) => choice.outMask & bit).map((choice) => choice.symbol));
+  const supportsIn = (index: number, bit: number) =>
+    Logic.or(options[index].filter((choice) => choice.inMask & bit).map((choice) => choice.symbol));
+
+  const nodeIds: string[] = [];
+  const nodeIndex = new Map<string, number>();
+  const addNode = (key: string) => {
+    if (nodeIndex.has(key)) return nodeIndex.get(key)!;
+    const id = nodeIds.length;
+    nodeIds.push(key);
+    nodeIndex.set(key, id);
+    return id;
+  };
+
+  level.tiles.forEach((tile, index) => {
+    if (!options[index].some((choice) => choice.mask !== 0)) return;
+    if (tile.kind === 'bridge') {
+      addNode(`${index}:h`);
+      addNode(`${index}:v`);
+    } else {
+      addNode(`${index}:all`);
+    }
+  });
+
+  // Directed incoming adjacency: incoming[v] holds { prev: u, edge: u->v }
+  const incoming: { prev: number; edge: string }[][] = nodeIds.map(() => []);
+  level.tiles.forEach((tile, index) => {
+    for (let direction = 0; direction < 4; direction++) {
+      const next = neighbor(index, direction, level.size);
+      if (next === null) continue;
+      const d = DIRECTIONS[direction];
+      if (!options[index].some((choice) => choice.outMask & d.bit) || !options[next].some((choice) => choice.inMask & d.opposite)) continue;
+      const isHoriz = direction === 1 || direction === 3;
+      const uKey = tile.kind === 'bridge' ? `${index}:${isHoriz ? 'h' : 'v'}` : `${index}:all`;
+      const vKey = level.tiles[next].kind === 'bridge' ? `${next}:${isHoriz ? 'h' : 'v'}` : `${next}:all`;
+      const u = nodeIndex.get(uKey);
+      const v = nodeIndex.get(vKey);
+      if (u === undefined || v === undefined) continue;
+      const edge = `edge_${index}_to_${next}`;
+      solver.require(Logic.equiv(edge, Logic.and(supportsOut(index, d.bit), supportsIn(next, d.opposite))));
+      incoming[v].push({ prev: u, edge });
+    }
+  });
+
+  if (!level.sources || level.sources.length === 0) {
+    const sourceNode = nodeIndex.get(`${level.source}:all`);
+    if (sourceNode === undefined) throw new Error(`Invalid source in level ${level.id}`);
+
+    let previous: string[] = nodeIds.map((_key, id) => (id === sourceNode ? Logic.TRUE : Logic.FALSE));
+    for (let depth = 1; depth < nodeIds.length; depth++) {
+      const nextLayer = [...previous];
+      for (let id = 0; id < nodeIds.length; id++) {
+        if (id === sourceNode) continue;
+        const reached = `reach_${depth}_${id}`;
+        solver.require(Logic.equiv(
+          reached,
+          Logic.or(previous[id], incoming[id].map(({ prev, edge }) => Logic.and(edge, previous[prev]))),
+        ));
+        nextLayer[id] = reached;
+      }
+      previous = nextLayer;
+    }
+
+    for (const goal of level.goals) {
+      const goalNode = nodeIndex.get(`${goal}:all`);
+      if (goalNode === undefined) throw new Error(`Invalid goal in level ${level.id}`);
+      solver.require(previous[goalNode]);
+    }
+
+    return { solver, groupSymbols, options };
+  }
+
+  const redSourceNodes = new Set(
+    level.sources.filter((s) => s.color === 'red').map((s) => nodeIndex.get(`${s.cell}:all`)).filter((id): id is number => id !== undefined),
+  );
+  const blueSourceNodes = new Set(
+    level.sources.filter((s) => s.color === 'blue').map((s) => nodeIndex.get(`${s.cell}:all`)).filter((id): id is number => id !== undefined),
+  );
+  if (redSourceNodes.size === 0 || blueSourceNodes.size === 0) {
+    throw new Error(`Colored circuit requires both red and blue sources in level ${level.id}`);
+  }
+
+  let redPrev: string[] = nodeIds.map((_key, id) => (redSourceNodes.has(id) ? Logic.TRUE : Logic.FALSE));
+  let bluePrev: string[] = nodeIds.map((_key, id) => (blueSourceNodes.has(id) ? Logic.TRUE : Logic.FALSE));
+  for (let depth = 1; depth < nodeIds.length; depth++) {
+    const nextRed = [...redPrev];
+    const nextBlue = [...bluePrev];
+    for (let id = 0; id < nodeIds.length; id++) {
+      if (!redSourceNodes.has(id)) {
+        const r = `red_${depth}_${id}`;
+        solver.require(Logic.equiv(
+          r,
+          Logic.or(redPrev[id], incoming[id].map(({ prev, edge }) => Logic.and(edge, redPrev[prev]))),
+        ));
+        nextRed[id] = r;
+      }
+      if (!blueSourceNodes.has(id)) {
+        const b = `blue_${depth}_${id}`;
+        solver.require(Logic.equiv(
+          b,
+          Logic.or(bluePrev[id], incoming[id].map(({ prev, edge }) => Logic.and(edge, bluePrev[prev]))),
+        ));
+        nextBlue[id] = b;
+      }
+    }
+    redPrev = nextRed;
+    bluePrev = nextBlue;
+  }
+
+  // Strictly forbid red & blue sharing any conductor node (bridges keep :h and :v nodes isolated)
+  for (let id = 0; id < nodeIds.length; id++) {
+    solver.require(Logic.not(Logic.and(redPrev[id], bluePrev[id])));
+  }
+
+  level.goals.forEach((goal, idx) => {
+    const goalNode = nodeIndex.get(`${goal}:all`);
+    if (goalNode === undefined) throw new Error(`Invalid goal in level ${level.id}`);
+    const want = level.goalColors?.[idx] ?? 'red';
+    solver.require(want === 'red' ? redPrev[goalNode] : bluePrev[goalNode]);
+  });
+
+  return { solver, groupSymbols, options };
+}
+
+export function solveCircuit(level: Level, current: number[], preserve = true): number[] {
+  const circuit = evaluate(level, current);
+  if (circuit.solved) return [...current];
+
+  const baseCurrent = level.tiles.map((tile, index) => (((current[index] ?? tile.initial) % 4) + 4) % 4);
+  const { solver, groupSymbols, options } = buildCircuitModel(level, baseCurrent);
+
+  let solution = solver.solve();
+  if (!solution) throw new Error(`No feasible solution for level ${level.id}`);
+
+  if (preserve) {
+    const seenGroups = new Set<number>();
+    const candidates = level.tiles
+      .map((_tile, index) => index)
+      .filter((index) => canRotateTile(level.tiles[index]))
+      .sort((a, b) => Number(circuit.powered.has(b)) - Number(circuit.powered.has(a)) || a - b);
+
+    for (const index of candidates) {
+      const tile = level.tiles[index];
+      let preferred: string;
+      if (tile.linkGroup) {
+        if (seenGroups.has(tile.linkGroup)) continue;
+        seenGroups.add(tile.linkGroup);
+        preferred = groupSymbols.get(tile.linkGroup)![0];
+      } else {
+        const curPorts = tilePorts(tile, baseCurrent[index]);
+        preferred = options[index].find((choice) => choice.inMask === curPorts.inMask && choice.outMask === curPorts.outMask)!.symbol;
+      }
+      if (solution.evaluate(preferred)) {
+        solver.require(preferred);
+      } else {
+        const candidate = solver.solveAssuming(preferred);
+        if (candidate) {
+          solver.require(preferred);
+          solution = candidate;
+        }
+      }
+    }
+  }
+
+  const rotations = level.tiles.map((tile, index) => {
+    if (!canRotateTile(tile)) return tile.initial;
+    if (tile.linkGroup) {
+      const syms = groupSymbols.get(tile.linkGroup)!;
+      const turns = syms.findIndex((sym) => solution.evaluate(sym));
+      return (baseCurrent[index] + Math.max(0, turns)) % 4;
+    }
+    const chosen = options[index].find((choice) => solution.evaluate(choice.symbol))!;
+    return (baseCurrent[index] + chosen.turns) % 4;
+  });
+
+  if (!evaluate(level, rotations).solved) throw new Error('Solver returned a disconnected answer');
+  return rotations;
+}
+
+export function solveOptimal(
+  level: Level,
+  current: readonly number[] = level.tiles.map((tile) => tile.initial),
+  solveOptions: OptimalSolveOptions = {},
+): OptimalSolution {
+  const baseCurrent = level.tiles.map((tile, index) => (((current[index] ?? tile.initial) % 4) + 4) % 4);
+  if (evaluate(level, baseCurrent).solved) {
+    return {
+      rotations: level.tiles.map((tile, index) => (canRotateTile(tile) ? baseCurrent[index] : tile.initial)),
+      moves: 0,
+    };
+  }
+
+  const startedAt = Date.now();
+  const { timeoutMs } = solveOptions;
+  const checkTimeout = () => {
+    if (timeoutMs !== undefined && Date.now() - startedAt > timeoutMs) {
+      throw new Error(`Optimal solver timed out after ${timeoutMs}ms for level ${level.id}`);
+    }
+  };
+
+  const { solver, groupSymbols, options } = buildCircuitModel(level, baseCurrent);
+  const costTerms: string[] = [];
+  const costWeights: number[] = [];
+  const seenGroups = new Set<number>();
+
+  level.tiles.forEach((tile, index) => {
+    if (!canRotateTile(tile)) return;
+    if (tile.linkGroup) {
+      if (seenGroups.has(tile.linkGroup)) return;
+      seenGroups.add(tile.linkGroup);
+      const syms = groupSymbols.get(tile.linkGroup)!;
+      for (let turns = 1; turns <= 3; turns++) {
+        costTerms.push(syms[turns]);
+        costWeights.push(turns);
+      }
+      return;
+    }
+    for (const choice of options[index]) {
+      if (choice.turns > 0) {
+        costTerms.push(choice.symbol);
+        costWeights.push(choice.turns);
+      }
+    }
+  });
+
+  const feasible = solver.solve();
+  if (!feasible) throw new Error(`No feasible solution for level ${level.id}`);
+  checkTimeout();
+
+  const optimal = costTerms.length > 0
+    ? solver.minimizeWeightedSum(feasible, costTerms, costWeights, { progress: checkTimeout })
+    : feasible;
+  if (!optimal) throw new Error(`Optimal solver failed for level ${level.id}`);
+  checkTimeout();
+
+  const rotations = level.tiles.map((tile, index) => {
+    if (!canRotateTile(tile)) return tile.initial;
+    if (tile.linkGroup) {
+      const syms = groupSymbols.get(tile.linkGroup)!;
+      const turns = syms.findIndex((sym) => optimal.evaluate(sym));
+      if (turns < 0) throw new Error(`Missing linkGroup assignment for level ${level.id}`);
+      return (baseCurrent[index] + turns) % 4;
+    }
+    const chosen = options[index].find((choice) => optimal.evaluate(choice.symbol));
+    if (!chosen) throw new Error(`Missing tile assignment for level ${level.id}`);
+    return (baseCurrent[index] + chosen.turns) % 4;
+  });
+
+  if (!evaluate(level, rotations).solved) {
+    throw new Error(`Optimal solver returned a disconnected answer for level ${level.id}`);
+  }
+
+  const moves = costTerms.length > 0 ? Number(optimal.getWeightedSum(costTerms, costWeights)) : 0;
+  return { rotations, moves };
+}
+
+export function findHint(level: Level, current: number[]): Hint | null {
+  const existing = evaluate(level, current);
+  if (existing.solved) return null;
+  const solution = solveCircuit(level, current);
+  const solPorts = level.tiles.map((tile, index) => tilePorts(tile, solution[index]));
+  const curPorts = level.tiles.map((tile, index) => tilePorts(tile, current[index] ?? tile.initial));
+
+  type State = { index: number; channel: 'all' | 'h' | 'v' };
+  const bfsFrom = (starts: readonly number[]) => {
+    const parents = new Map<string, string | null>();
+    const stateMap = new Map<string, State>();
+    const queue: string[] = [];
+    for (const s of starts) {
+      const k = `${s}:all`;
+      if (parents.has(k)) continue;
+      parents.set(k, null);
+      stateMap.set(k, { index: s, channel: 'all' });
+      queue.push(k);
+    }
+    for (let head = 0; head < queue.length; head++) {
+      const key = queue[head];
+      const { index, channel } = stateMap.get(key)!;
+      DIRECTIONS.forEach((d, direction) => {
+        if (channel === 'v' && (direction === 1 || direction === 3)) return;
+        if (channel === 'h' && (direction === 0 || direction === 2)) return;
+        if (!(solPorts[index].outMask & d.bit)) return;
+        const next = neighbor(index, direction, level.size);
+        if (next === null || !(solPorts[next].inMask & d.opposite)) return;
+        const nextChannel: 'all' | 'h' | 'v' = level.tiles[next].kind === 'bridge'
+          ? (direction === 0 || direction === 2 ? 'v' : 'h')
+          : 'all';
+        const nextKey = `${next}:${nextChannel}`;
+        if (parents.has(nextKey)) return;
+        parents.set(nextKey, key);
+        stateMap.set(nextKey, { index: next, channel: nextChannel });
+        queue.push(nextKey);
+      });
+    }
+    return { parents, stateMap };
+  };
+
+  const traceHintForGoal = (bulb: number, tree: { parents: Map<string, string | null>; stateMap: Map<string, State> }): Hint | null => {
+    const path: number[] = [];
+    let cursor: string | null = `${bulb}:all`;
+    while (cursor) {
+      const st = tree.stateMap.get(cursor);
+      if (!st) break;
+      path.unshift(st.index);
+      cursor = tree.parents.get(cursor) ?? null;
+    }
+    const cell = path.find((index) =>
+      canRotateTile(level.tiles[index])
+      && (curPorts[index].inMask !== solPorts[index].inMask || curPorts[index].outMask !== solPorts[index].outMask));
+    if (cell === undefined) return null;
+    return {
+      cell,
+      bulb,
+      solution,
+      turns: turnsToTileRotation(level.tiles[cell], current[cell], solution[cell]),
+      path,
+    };
+  };
+
+  if (!level.sources || level.sources.length === 0) {
+    const tree = bfsFrom([level.source]);
+    for (const bulb of level.goals.filter((goal) => !existing.lit.has(goal))) {
+      const hint = traceHintForGoal(bulb, tree);
+      if (hint) return hint;
+    }
+    return null;
+  }
+
+  const redTree = bfsFrom(level.sources.filter((s) => s.color === 'red').map((s) => s.cell));
+  const blueTree = bfsFrom(level.sources.filter((s) => s.color === 'blue').map((s) => s.cell));
+
+  // Prioritize unlit goals first; if all goals look right-colored yet a side branch mixes, find any rotatable tile differing from solution
+  for (let i = 0; i < level.goals.length; i++) {
+    const bulb = level.goals[i];
+    if (existing.lit.has(bulb)) continue;
+    const want = level.goalColors?.[i] ?? 'red';
+    const hint = traceHintForGoal(bulb, want === 'red' ? redTree : blueTree);
+    if (hint) return hint;
+  }
+
+  const anyChanged = level.tiles.findIndex((tile, index) =>
+    canRotateTile(tile) && (curPorts[index].inMask !== solPorts[index].inMask || curPorts[index].outMask !== solPorts[index].outMask));
+  if (anyChanged >= 0) {
+    return {
+      cell: anyChanged,
+      bulb: level.goals[0],
+      solution,
+      turns: turnsToTileRotation(level.tiles[anyChanged], current[anyChanged], solution[anyChanged]),
+    };
+  }
+  return null;
+}
