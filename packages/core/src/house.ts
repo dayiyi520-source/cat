@@ -1,4 +1,5 @@
 import { HOUSE_ECONOMY_TABLE } from './economy';
+import type { TownOrderLogEntry } from './save';
 
 // Cat-house meta loop ("橘师傅的猫窝 / 喵喵发电站"):
 // Light up attic furniture with power; each of the 1-6 decorations grants 橘师傅
@@ -87,6 +88,41 @@ export function nextHouseItem(house: readonly string[]): HouseItem | null {
   return HOUSE_ITEMS.find((item) => !house.includes(item.id)) ?? null;
 }
 
+export type TechTreeBuffStat =
+  | 'extraSteps'
+  | 'extraTools'
+  | 'weatherShieldPct'
+  | 'shardOn3Star'
+  | 'obstacleReduction'
+  | 'powerPct';
+
+export interface TechTreeNode {
+  readonly id: string;
+  readonly tier: number;
+  readonly prereqId: string | null;
+  readonly stat: TechTreeBuffStat;
+  readonly value: number;
+  readonly buffKey: 'buffFeeder' | 'buffPost' | 'buffLamp' | 'buffPinwheel' | 'buffCushion' | 'buffShelf';
+  readonly branch: 'core' | 'grid';
+}
+
+export const CAT_HOUSE_TECH_TREE: readonly TechTreeNode[] = [
+  { id: 'feeder', tier: 1, prereqId: null, stat: 'extraSteps', value: 1, buffKey: 'buffFeeder', branch: 'core' },
+  { id: 'post', tier: 2, prereqId: 'feeder', stat: 'extraTools', value: 1, buffKey: 'buffPost', branch: 'core' },
+  { id: 'lamp', tier: 3, prereqId: 'post', stat: 'weatherShieldPct', value: 10, buffKey: 'buffLamp', branch: 'core' },
+  { id: 'pinwheel', tier: 4, prereqId: 'lamp', stat: 'shardOn3Star', value: 1, buffKey: 'buffPinwheel', branch: 'core' },
+  { id: 'cushion', tier: 5, prereqId: null, stat: 'obstacleReduction', value: 1, buffKey: 'buffCushion', branch: 'grid' },
+  { id: 'shelf', tier: 6, prereqId: null, stat: 'powerPct', value: 15, buffKey: 'buffShelf', branch: 'grid' },
+] as const;
+
+export interface TechTreeNodeState {
+  readonly node: TechTreeNode;
+  readonly item: HouseItem;
+  readonly unlocked: boolean;
+  readonly prereqMet: boolean;
+  readonly available: boolean;
+}
+
 export interface HouseBuffs {
   /** Extra moves added to every daily/endless stage. */
   extraSteps: number;
@@ -100,24 +136,138 @@ export interface HouseBuffs {
   obstacleReduction: number;
 }
 
+export interface CatHouseTechTreeBuffs extends HouseBuffs {
+  /** Percentage weather resilience granted by Warm Floor Lamp. */
+  weatherShieldPct: number;
+}
+
+export function computeTechTreeBuffs(house: readonly string[]): CatHouseTechTreeBuffs {
+  const owned = new Set(house);
+  let extraSteps = 0;
+  let extraTools = 0;
+  let powerPct = 0;
+  let shardOn3Star = false;
+  let obstacleReduction = 0;
+  let weatherShieldPct = 0;
+
+  for (const node of CAT_HOUSE_TECH_TREE) {
+    if (!owned.has(node.id)) continue;
+    switch (node.stat) {
+      case 'extraSteps': extraSteps += node.value; break;
+      case 'extraTools': extraTools += node.value; break;
+      case 'powerPct': powerPct += node.value; break;
+      case 'shardOn3Star': shardOn3Star = shardOn3Star || node.value > 0; break;
+      case 'obstacleReduction': obstacleReduction += node.value; break;
+      case 'weatherShieldPct': weatherShieldPct += node.value; break;
+    }
+  }
+
+  return {
+    extraSteps,
+    extraTools,
+    powerPct,
+    shardOn3Star,
+    obstacleReduction,
+    weatherShieldPct,
+  };
+}
+
+export function getCatHouseTechTree(house: readonly string[]): TechTreeNodeState[] {
+  const owned = new Set(house);
+  const itemById = new Map(HOUSE_ITEMS.map((item) => [item.id, item]));
+  return CAT_HOUSE_TECH_TREE.map((node) => {
+    const item = itemById.get(node.id)!;
+    const unlocked = owned.has(node.id);
+    const prereqMet = node.prereqId === null || owned.has(node.prereqId);
+    return {
+      node,
+      item,
+      unlocked,
+      prereqMet,
+      available: !unlocked && prereqMet,
+    };
+  });
+}
+
+export interface TechTreeProgress {
+  readonly unlockedIds: readonly string[];
+  readonly unlockedCount: number;
+  readonly totalCount: number;
+  readonly completionRatio: number;
+  readonly nextCoreNode: TechTreeNodeState | null;
+  readonly buffs: CatHouseTechTreeBuffs;
+  readonly nodes: TechTreeNodeState[];
+}
+
+export interface StageAttributeModifiers {
+  readonly steps: number | null;
+  readonly obstacles: number;
+  readonly powerReward: number;
+  readonly bonusShards: number;
+  readonly extraTools: number;
+  readonly weatherShieldPct: number;
+}
+
+export function getTechTreeProgress(house: readonly string[]): TechTreeProgress {
+  const nodes = getCatHouseTechTree(house);
+  const unlockedIds = nodes.filter((n) => n.unlocked).map((n) => n.node.id);
+  const totalCount = nodes.length;
+  const unlockedCount = unlockedIds.length;
+  const nextCoreNode = nodes.find((n) => n.node.branch === 'core' && !n.unlocked) ?? null;
+  return {
+    unlockedIds,
+    unlockedCount,
+    totalCount,
+    completionRatio: totalCount > 0 ? unlockedCount / totalCount : 0,
+    nextCoreNode,
+    buffs: computeTechTreeBuffs(house),
+    nodes,
+  };
+}
+
+export function canUnlockTechNode(house: readonly string[], id: string): boolean {
+  const state = getCatHouseTechTree(house).find((n) => n.node.id === id);
+  return Boolean(state && state.available);
+}
+
 /**
  * Attic furniture must change how the next level plays, not only how many
  * coins the idle vault produces. Keep the buffs small and readable.
  */
 export function houseBuffs(house: readonly string[]): HouseBuffs {
-  const owned = new Set(house);
+  const buffs = computeTechTreeBuffs(house);
   return {
-    extraSteps: owned.has('feeder') ? 1 : 0,
-    extraTools: owned.has('post') ? 1 : 0,
-    powerPct: owned.has('shelf') ? 10 : 0,
-    shardOn3Star: owned.has('pinwheel'),
-    obstacleReduction: owned.has('cushion') ? 1 : 0,
+    extraSteps: buffs.extraSteps,
+    extraTools: buffs.extraTools,
+    powerPct: buffs.powerPct,
+    shardOn3Star: buffs.shardOn3Star,
+    obstacleReduction: buffs.obstacleReduction,
   };
 }
 
 export function applyHousePowerBonus(base: number, house: readonly string[]): number {
-  const pct = houseBuffs(house).powerPct;
+  const pct = computeTechTreeBuffs(house).powerPct;
   return Math.max(1, Math.round(base * (1 + pct / 100)));
+}
+
+export function computeStageModifiers(
+  base: {
+    steps: number | null;
+    obstacles: number;
+    powerReward: number;
+    firstClear3Star?: boolean;
+  },
+  house: readonly string[],
+): StageAttributeModifiers {
+  const buffs = computeTechTreeBuffs(house);
+  return {
+    steps: base.steps === null ? null : Math.max(1, base.steps + buffs.extraSteps),
+    obstacles: Math.max(0, base.obstacles - buffs.obstacleReduction),
+    powerReward: base.powerReward > 0 ? applyHousePowerBonus(base.powerReward, house) : 0,
+    bonusShards: base.firstClear3Star && buffs.shardOn3Star ? 1 : 0,
+    extraTools: buffs.extraTools,
+    weatherShieldPct: buffs.weatherShieldPct,
+  };
 }
 
 export function nextCoreAtticItem(house: readonly string[]): HouseItem | null {
@@ -126,3 +276,140 @@ export function nextCoreAtticItem(house: readonly string[]): HouseItem | null {
   }
   return null;
 }
+
+export function calculateCityElectrificationPct(clearedLevelsCount: number, house: readonly string[]): number {
+  const levelProgress = Math.min(70, (Math.max(0, clearedLevelsCount) / 120) * 70);
+  const houseProgress = Math.min(30, (house.length / Math.max(1, HOUSE_ITEMS.length)) * 30);
+  return Math.min(100, Math.round(levelProgress + houseProgress));
+}
+
+export interface TownRequest {
+  readonly id: string;
+  readonly catEmoji: string;
+  readonly resident: string;
+  readonly title: string;
+  readonly telegram: string;
+  readonly thankYou: string;
+}
+
+export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
+  {
+    id: 'cafe-neon',
+    catEmoji: '☕',
+    resident: '咖啡厅波斯猫',
+    title: '修复招牌霓虹灯',
+    telegram: '“咖啡刚烘好，招牌熄灯客人找不到门喵！”',
+    thankYou: '“霓虹招牌重新亮起来了！留了一杯热拿铁给橘师傅～”',
+  },
+  {
+    id: 'alley-lamp',
+    catEmoji: '🏮',
+    resident: '街角小橘子',
+    title: '点亮深夜小巷路灯',
+    telegram: '“夜归的小猫怕黑，麻烦把拐角路灯接亮～”',
+    thankYou: '“拐角路灯暖洋洋的，晚上巡逻再也不用眯眼找路啦！”',
+  },
+  {
+    id: 'bakery-oven',
+    catEmoji: '🥐',
+    resident: '面包坊三花猫',
+    title: '抢修烤箱温控电路',
+    telegram: '“黄油可颂快烤焦啦，急需稳定供电！”',
+    thankYou: '“叮！刚出炉的酥脆可颂完美金黄，分你一半喵～”',
+  },
+  {
+    id: 'bookshop-desk',
+    catEmoji: '📚',
+    resident: '旧书店暹罗猫',
+    title: '接通阅览室台灯',
+    telegram: '“雨夜看画册太暗了，请帮我送一束暖光！”',
+    thankYou: '“书桌台灯好柔和，今晚又能安静读完一整本电路图鉴了。”',
+  },
+  {
+    id: 'station-signal',
+    catEmoji: '🚉',
+    resident: '车站布偶猫',
+    title: '修复月台到站信号灯',
+    telegram: '“末班猫猫列车快进站了，信号灯闪烁不停！”',
+    thankYou: '“绿灯准时亮起，末班列车平安进站！全车乘客向你敬礼～”',
+  },
+  {
+    id: 'rooftop-stars',
+    catEmoji: '✨',
+    resident: '天台奶牛猫',
+    title: '点亮天台星光灯串',
+    telegram: '“今晚大家要在天台聚会，灯串就差这一条线！”',
+    thankYou: '“整片天台像落满了星星！风一吹一闪一闪超梦幻～”',
+  },
+  {
+    id: 'florist-warm',
+    catEmoji: '🌸',
+    resident: '花房虎斑猫',
+    title: '恢复温室补光电路',
+    telegram: '“寒潮要来了，小花苗需要暖灯过夜喵～”',
+    thankYou: '“温室温度回升啦，铃兰花苞舒展开来，送你一朵小花！”',
+  },
+  {
+    id: 'oden-stall',
+    catEmoji: '🍢',
+    resident: '夜宵摊狸花猫',
+    title: '接通关东煮暖锅灯',
+    telegram: '“汤底咕嘟响着呢，摊位灯泡突然罢工啦！”',
+    thankYou: '“暖灯一开热气腾腾的，萝卜和鱼豆腐都替橘师傅留着呢！”',
+  },
+  {
+    id: 'clock-tower',
+    catEmoji: '🕰️',
+    resident: '钟楼长毛白猫',
+    title: '校准街区报时钟楼',
+    telegram: '“钟楼指针停在了八点半，全镇都在等报时！”',
+    thankYou: '“当——清脆的报时钟声重新响彻小镇，太靠谱啦！”',
+  },
+] as const;
+
+export function getDailyTownRequests(dayKey: string): readonly [TownRequest, TownRequest, TownRequest] {
+  let hash = 2166136261;
+  for (let i = 0; i < dayKey.length; i++) {
+    hash ^= dayKey.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  const n = TOWN_REQUEST_POOL.length;
+  const i0 = hash % n;
+  const i1 = (i0 + 1 + ((hash >>> 4) % (n - 1))) % n;
+  let i2 = (i1 + 1 + ((hash >>> 9) % (n - 2))) % n;
+  if (i2 === i0) i2 = (i2 + 1) % n;
+  if (i2 === i1) i2 = (i2 + 1) % n;
+  return [TOWN_REQUEST_POOL[i0], TOWN_REQUEST_POOL[i1], TOWN_REQUEST_POOL[i2]];
+}
+
+export function getTownRequestById(id: string): TownRequest | null {
+  return TOWN_REQUEST_POOL.find((entry) => entry.id === id) ?? null;
+}
+
+export interface TownOrderSummary {
+  readonly totalOrders: number;
+  readonly uniqueResidents: number;
+  readonly totalResidents: number;
+  readonly countsByRequestId: Readonly<Record<string, number>>;
+  readonly recentEntries: readonly TownOrderLogEntry[];
+}
+
+export function summarizeTownOrderLog(log: readonly TownOrderLogEntry[]): TownOrderSummary {
+  const counts: Record<string, number> = {};
+  for (const entry of log) {
+    counts[entry.requestId] = (counts[entry.requestId] ?? 0) + 1;
+  }
+  const recentEntries = [...log].sort((a, b) => {
+    if (a.day !== b.day) return a.day < b.day ? 1 : -1;
+    return b.stage - a.stage;
+  });
+  return {
+    totalOrders: log.length,
+    uniqueResidents: Object.keys(counts).length,
+    totalResidents: TOWN_REQUEST_POOL.length,
+    countsByRequestId: counts,
+    recentEntries,
+  };
+}
+
+

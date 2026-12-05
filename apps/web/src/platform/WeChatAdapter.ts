@@ -265,6 +265,12 @@ export class WeChatAdapter implements PlatformAdapter {
     }
   }
 
+  vibrateLight(): void {
+    if (wx.vibrateShort) {
+      try { wx.vibrateShort({ type: 'light' }); } catch { /* optional */ }
+    }
+  }
+
   requestFrame(callback: (timeMs: number) => void): number {
     return requestAnimationFrame(callback);
   }

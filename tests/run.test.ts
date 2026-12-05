@@ -10,7 +10,9 @@ import {
 } from '../packages/core/src/economy';
 import { CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, defaultProgress, parseProgress, SKINS } from '../packages/core/src/save';
 import {
-  HOUSE_ITEMS, applyHousePowerBonus, houseBuffs, houseDailyCaps, houseProductionRates, nextCoreAtticItem,
+  CAT_HOUSE_TECH_TREE, HOUSE_ITEMS, TOWN_REQUEST_POOL, applyHousePowerBonus, calculateCityElectrificationPct,
+  canUnlockTechNode, computeStageModifiers, computeTechTreeBuffs, getCatHouseTechTree, getDailyTownRequests,
+  getTechTreeProgress, houseBuffs, houseDailyCaps, houseProductionRates, nextCoreAtticItem,
 } from '../packages/core/src/house';
 import { computeWeatherEffects, cycleWeatherPreset, getWeatherBackdrop, resolveWeather, WEATHER_BACKDROP_MAP } from '../packages/core/src/weather';
 
@@ -258,10 +260,10 @@ test('attic furniture grants readable in-level buffs and a third tool slot', () 
   const feeder = houseBuffs(['feeder']);
   assert.equal(feeder.extraSteps, 1);
   assert.equal(houseBuffs(['post']).extraTools, 1);
-  assert.equal(houseBuffs(['shelf']).powerPct, 10);
+  assert.equal(houseBuffs(['shelf']).powerPct, 15);
   assert.equal(houseBuffs(['pinwheel']).shardOn3Star, true);
   assert.equal(houseBuffs(['cushion']).obstacleReduction, 1);
-  assert.equal(applyHousePowerBonus(10, ['shelf']), 11);
+  assert.equal(applyHousePowerBonus(100, ['shelf']), 115);
   assert.equal(applyHousePowerBonus(10, []), 10);
 
   const plain = new GameSession(defaultProgress(), () => {});
@@ -611,3 +613,131 @@ test('weekly make-up stamp fills one missed day and is consumed once per week', 
   assert.equal(session.progress.weeklyMidClaimed, true, 'make-up can reach the day-3 milestone');
 });
 
+test('daily town requests rotate deterministically by day with 3 distinct neighbor telegrams and city electrification tracks progress', () => {
+  assert(TOWN_REQUEST_POOL.length >= 6);
+  const a1 = getDailyTownRequests('2026-12-05');
+  const a2 = getDailyTownRequests('2026-12-05');
+  assert.deepEqual(a1, a2, 'same day produces identical neighbor telegrams');
+  assert.equal(new Set(a1.map((r) => r.id)).size, 3, 'all 3 daily neighbor requests are distinct');
+  for (const req of a1) {
+    assert(req.resident.length > 0 && req.title.length > 0 && req.telegram.length > 0 && req.thankYou.length > 0);
+  }
+
+  const b = getDailyTownRequests('2026-12-06');
+  assert.notDeepEqual(a1.map((r) => r.id), b.map((r) => r.id), 'different days rotate neighbor requests');
+
+  assert.equal(calculateCityElectrificationPct(0, []), 0);
+  assert.equal(calculateCityElectrificationPct(120, HOUSE_ITEMS.map((h) => h.id)), 100);
+
+  // Town Order Log records completions per day+stage, deduplicates, summarizes residents, and persists cleanly
+  const logSession = new GameSession(defaultProgress(), () => {});
+  logSession.refreshDailyChallenge('2026-12-04');
+  logSession.markDailyClear(0, '2026-12-04');
+  logSession.refreshDailyChallenge('2026-12-05');
+  logSession.markDailyClear(0, '2026-12-05');
+  logSession.markDailyClear(2, '2026-12-05');
+  logSession.recordTownOrderLog({
+    day: '2026-12-05',
+    stage: 0,
+    requestId: a1[0].id,
+    power: 42,
+    shards: 0,
+    weather: 'rain',
+  });
+
+  const summary = logSession.townOrderSummary;
+  assert.equal(summary.totalOrders, 3, 'logs 1 order on 12-04 + 2 orders on 12-05 without duplicate for upserted entry');
+  assert.equal(summary.totalResidents, TOWN_REQUEST_POOL.length);
+  assert(summary.uniqueResidents >= 2);
+  assert.equal(summary.recentEntries[0].day, '2026-12-05');
+  assert.equal(summary.recentEntries[0].stage, 2);
+  assert.equal(summary.recentEntries[1].power, 42);
+  assert.equal(summary.recentEntries[1].weather, 'rain');
+
+  const restored = parseProgress(JSON.stringify({
+    ...logSession.progress,
+    townOrderLog: [
+      ...logSession.progress.townOrderLog,
+      { day: 'bad-date', stage: 0, requestId: 'cafe-neon', power: 10, shards: 0, weather: 'clear' },
+      { day: '2026-12-05', stage: 9, requestId: 'cafe-neon', power: 10, shards: 0, weather: 'clear' },
+    ],
+  }));
+  assert.equal(restored.townOrderLog.length, 3, 'invalid log entries are filtered during save parsing');
+  assert.equal(restored.townOrderLog[1].power, 42);
+});
+
+test('cat house tech tree defines numerical buffs, prerequisite chain, and session integration', () => {
+  assert.equal(CAT_HOUSE_TECH_TREE.length, 6);
+  assert.deepEqual(computeTechTreeBuffs([]), {
+    extraSteps: 0,
+    extraTools: 0,
+    powerPct: 0,
+    shardOn3Star: false,
+    obstacleReduction: 0,
+    weatherShieldPct: 0,
+  });
+
+  const allBuffs = computeTechTreeBuffs(['feeder', 'post', 'lamp', 'pinwheel', 'cushion', 'shelf']);
+  assert.deepEqual(allBuffs, {
+    extraSteps: 1,
+    extraTools: 1,
+    powerPct: 15,
+    shardOn3Star: true,
+    obstacleReduction: 1,
+    weatherShieldPct: 10,
+  });
+
+  const emptyTree = getCatHouseTechTree([]);
+  assert.equal(emptyTree.find((n) => n.node.id === 'feeder')?.available, true);
+  assert.equal(emptyTree.find((n) => n.node.id === 'post')?.prereqMet, false);
+  assert.equal(emptyTree.find((n) => n.node.id === 'post')?.available, false);
+  assert.equal(emptyTree.find((n) => n.node.id === 'shelf')?.available, true);
+
+  const session = new GameSession(defaultProgress(), () => {});
+  session.addCoins(5000);
+  assert.equal(session.buyHouseItem('feeder'), true);
+  assert.equal(session.techBuffs.extraSteps, 1);
+  assert.equal(session.techTree.find((n) => n.node.id === 'post')?.available, true);
+  assert.equal(session.buyHouseItem('lamp'), true);
+  assert.equal(session.techBuffs.weatherShieldPct, 10);
+  assert.equal(session.buyHouseItem('shelf'), true);
+  assert.equal(session.techBuffs.powerPct, 15);
+  assert.equal(applyHousePowerBonus(100, session.progress.house), 115);
+
+  // Tech Tree progress, prerequisite enforcement via unlockTechNode, and stage modifier injection
+  const gated = new GameSession(defaultProgress(), () => {});
+  gated.addCoins(5000);
+  assert.equal(gated.techProgress.unlockedCount, 0);
+  assert.equal(gated.techProgress.totalCount, 6);
+  assert.equal(gated.techProgress.completionRatio, 0);
+  assert.equal(gated.techProgress.nextCoreNode?.node.id, 'feeder');
+  assert.equal(canUnlockTechNode(gated.progress.house, 'post'), false);
+  assert.equal(gated.unlockTechNode('post'), false, 'core node post requires feeder first');
+  assert.equal(gated.unlockTechNode('lamp'), false, 'core node lamp requires post first');
+  assert.equal(gated.unlockTechNode('shelf'), true, 'independent grid branch node unlocks anytime');
+  assert.equal(gated.unlockTechNode('feeder'), true);
+  assert.equal(canUnlockTechNode(gated.progress.house, 'post'), true);
+  assert.equal(gated.unlockTechNode('post'), true);
+  assert.equal(gated.techProgress.unlockedCount, 3);
+  assert.equal(gated.techProgress.completionRatio, 0.5);
+  assert.equal(gated.techProgress.nextCoreNode?.node.id, 'lamp');
+
+  const mods = computeStageModifiers(
+    { steps: 12, obstacles: 2, powerReward: 100, firstClear3Star: true },
+    ['feeder', 'post', 'lamp', 'pinwheel', 'cushion', 'shelf'],
+  );
+  assert.deepEqual(mods, {
+    steps: 13,
+    obstacles: 1,
+    powerReward: 115,
+    bonusShards: 1,
+    extraTools: 1,
+    weatherShieldPct: 10,
+  });
+
+  // weatherShieldPct alone shields rain/snow weather penalties cleanly
+  const unshieldedRain = computeWeatherEffects({ timeOfDay: 'night', weather: 'rain' }, false, 0);
+  const shieldedRain = computeWeatherEffects({ timeOfDay: 'night', weather: 'rain' }, false, 10);
+  assert(shieldedRain.efficiencyMultiplier > unshieldedRain.efficiencyMultiplier);
+  assert(shieldedRain.timeDeltaSec > unshieldedRain.timeDeltaSec);
+});

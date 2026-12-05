@@ -5,9 +5,14 @@ import {
   calendarDayDiff, CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, isItemUnlocked, isSkinUnlocked, refreshDaily,
   refreshDailyChallenge, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, totalStars,
 } from './save';
-import type { CatPoseId, HistoryEntry, Progress, SmelterRecipe } from './save';
+import type { CatPoseId, HistoryEntry, Progress, SmelterRecipe, TownOrderLogEntry } from './save';
 import type { Hint } from './hint';
-import { HOUSE_ITEMS, houseDailyCaps, housePowerBonus, houseProductionRates } from './house';
+import {
+  HOUSE_ITEMS, applyHousePowerBonus, canUnlockTechNode, computeStageModifiers, computeTechTreeBuffs,
+  getCatHouseTechTree, getDailyTownRequests, getTechTreeProgress, houseDailyCaps, housePowerBonus,
+  houseProductionRates, summarizeTownOrderLog,
+} from './house';
+import type { CatHouseTechTreeBuffs, StageAttributeModifiers, TechTreeNodeState, TechTreeProgress, TownOrderSummary } from './house';
 import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, goalState } from './goals';
 import type { GoalReward } from './goals';
 import {
@@ -17,7 +22,7 @@ import {
 import { isWeatherPreset } from './weather';
 import type { WeatherPreset } from './weather';
 
-export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | 'daily' | 'hintAsk' | 'upgrade' | 'progress' | 'event' | 'intro' | null;
+export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | 'tech' | 'daily' | 'hintAsk' | 'upgrade' | 'progress' | 'event' | 'intro' | null;
 export type RunKind = 'daily' | 'endless' | 'event';
 
 export interface RunLimits {
@@ -100,9 +105,9 @@ export class GameSession {
   get limitReached(): boolean { return this.run?.steps !== null && this.run?.steps !== undefined && this.moves >= this.run.steps; }
   get active(): boolean { return this.screen === 'game' && this.overlay === null && this.phase === 'playing'; }
 
-  /** Base cap is 2; the scratching post adds one more tactical use per level. */
+  /** Base cap is 2; the scratching post tech node adds one more tactical use per level. */
   get maxToolsPerLevel(): number {
-    return MAX_TOOLS_PER_LEVEL + (this.progress.house.includes('post') ? 1 : 0);
+    return MAX_TOOLS_PER_LEVEL + this.techBuffs.extraTools;
   }
 
   get toolsRemainingThisLevel(): number { return Math.max(0, this.maxToolsPerLevel - this.toolsUsedThisLevel); }
@@ -422,6 +427,36 @@ export class GameSession {
     return housePowerBonus(this.progress.house);
   }
 
+  get techBuffs(): CatHouseTechTreeBuffs {
+    return computeTechTreeBuffs(this.progress.house);
+  }
+
+  get techTree(): TechTreeNodeState[] {
+    return getCatHouseTechTree(this.progress.house);
+  }
+
+  get techProgress(): TechTreeProgress {
+    return getTechTreeProgress(this.progress.house);
+  }
+
+  unlockTechNode(id: string, nowMs?: number): boolean {
+    if (!canUnlockTechNode(this.progress.house, id)) return false;
+    return this.buyHouseItem(id, nowMs);
+  }
+
+  applyTechEnergyBonus(basePower: number): number {
+    return applyHousePowerBonus(basePower, this.progress.house);
+  }
+
+  computeStageModifiers(base: {
+    steps: number | null;
+    obstacles: number;
+    powerReward: number;
+    firstClear3Star?: boolean;
+  }): StageAttributeModifiers {
+    return computeStageModifiers(base, this.progress.house);
+  }
+
   buyHouseItem(id: string, nowMs?: number): boolean {
     const item = HOUSE_ITEMS.find((entry) => entry.id === id);
     if (!item || this.progress.house.includes(id)) return false;
@@ -582,10 +617,57 @@ export class GameSession {
     return changed;
   }
 
-  markDailyClear(stage: number, dayKey?: string): number {
+  get townOrderLog(): readonly TownOrderLogEntry[] {
+    return this.progress.townOrderLog;
+  }
+
+  get townOrderSummary(): TownOrderSummary {
+    return summarizeTownOrderLog(this.progress.townOrderLog);
+  }
+
+  recordTownOrderLog(entry: TownOrderLogEntry): boolean {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.day)) return false;
+    const stage = Math.max(0, Math.min(2, Math.round(entry.stage)));
+    const normalized: TownOrderLogEntry = {
+      day: entry.day,
+      stage,
+      requestId: entry.requestId,
+      power: Math.max(0, Math.round(entry.power)),
+      shards: Math.max(0, Math.round(entry.shards)),
+      weather: entry.weather || 'clear',
+    };
+    const existingIdx = this.progress.townOrderLog.findIndex((item) => item.day === normalized.day && item.stage === stage);
+    if (existingIdx >= 0) {
+      const prev = this.progress.townOrderLog[existingIdx];
+      if (
+        prev.requestId === normalized.requestId
+        && prev.power === normalized.power
+        && prev.shards === normalized.shards
+        && prev.weather === normalized.weather
+      ) {
+        return false;
+      }
+      this.progress.townOrderLog[existingIdx] = normalized;
+    } else {
+      this.progress.townOrderLog.push(normalized);
+      if (this.progress.townOrderLog.length > 60) {
+        this.progress.townOrderLog = this.progress.townOrderLog.slice(-60);
+      }
+    }
+    this.store();
+    this.emit({ type: 'settings' });
+    return true;
+  }
+
+  markDailyClear(
+    stage: number,
+    dayKey?: string,
+    logMeta?: { power?: number; shards?: number; weather?: string },
+  ): number {
     const activeDay = dayKey ?? this.progress.dailyDay;
+    const clampedStage = Math.max(0, Math.min(2, Math.round(stage)));
     const previousCleared = this.progress.dailyCleared;
-    const cleared = Math.max(previousCleared, Math.min(3, stage + 1));
+    const cleared = Math.max(previousCleared, Math.min(3, clampedStage + 1));
     this.progress.dailyCleared = cleared;
     if (cleared > previousCleared) this.progress.totalDailyStages += 1;
     let bonus = 0;
@@ -603,6 +685,20 @@ export class GameSession {
           ? Math.min(3650, this.progress.dailyStreak + 1)
           : 1;
         this.progress.dailyLastCompletedDay = activeDay;
+      }
+    }
+
+    if (cleared > previousCleared && /^\d{4}-\d{2}-\d{2}$/.test(activeDay)) {
+      const req = getDailyTownRequests(activeDay)[clampedStage];
+      if (req) {
+        this.recordTownOrderLog({
+          day: activeDay,
+          stage: clampedStage,
+          requestId: req.id,
+          power: logMeta?.power ?? bonus,
+          shards: logMeta?.shards ?? (clampedStage === 2 ? 1 : 0),
+          weather: logMeta?.weather ?? 'clear',
+        });
       }
     }
 

@@ -90,6 +90,15 @@ export interface Resume {
   history: HistoryEntry[];
 }
 
+export interface TownOrderLogEntry {
+  day: string;
+  stage: number;
+  requestId: string;
+  power: number;
+  shards: number;
+  weather: string;
+}
+
 export interface Progress {
   version: 1;
   unlocked: number;
@@ -160,6 +169,7 @@ export interface Progress {
   statHintUses: number;
   statUpgradePicks: number;
   activeDays: string[];
+  townOrderLog: TownOrderLogEntry[];
 }
 
 export const DAILY_HINTS = 3;
@@ -293,6 +303,7 @@ export function defaultProgress(): Progress {
     statHintUses: 0,
     statUpgradePicks: 0,
     activeDays: [],
+    townOrderLog: [],
   };
 }
 
@@ -390,6 +401,29 @@ export function parseProgress(raw: string | null): Progress {
     }
     if (Array.isArray(data.activeDays)) {
       base.activeDays = Array.from(new Set((data.activeDays as unknown[]).filter((day): day is string => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)))).slice(-90);
+    }
+    if (Array.isArray(data.townOrderLog)) {
+      const seen = new Set<string>();
+      const validLog: TownOrderLogEntry[] = [];
+      for (const item of data.townOrderLog as unknown[]) {
+        if (!item || typeof item !== 'object') continue;
+        const entry = item as Record<string, unknown>;
+        if (typeof entry.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entry.day)) continue;
+        if (!integer(entry.stage, 0, 2)) continue;
+        if (typeof entry.requestId !== 'string' || entry.requestId.length === 0 || entry.requestId.length > 40) continue;
+        const key = `${entry.day}:${entry.stage}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        validLog.push({
+          day: entry.day,
+          stage: entry.stage,
+          requestId: entry.requestId,
+          power: integer(entry.power, 0, MAX_COINS) ? entry.power : 0,
+          shards: integer(entry.shards, 0, 99) ? entry.shards : 0,
+          weather: typeof entry.weather === 'string' && entry.weather.length <= 16 ? entry.weather : 'clear',
+        });
+      }
+      base.townOrderLog = validLog.slice(-60);
     }
     if (Array.isArray(data.achievementClaimed)) {
       const valid = new Set(ACHIEVEMENTS.map((def) => def.id));

@@ -11,11 +11,13 @@ import {
   CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, DAILY_HINTS, calendarDayDiff, isItemUnlocked, isSkinUnlocked, loadProgress, SAVE_KEY,
   saveProgress, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, TUTORIAL_FLAGS, totalStars,
 } from '@circuit/core/save';
-import type { CatPoseId, Progress, ProgressStore, SmelterRecipe } from '@circuit/core/save';
+import type { CatPoseId, Progress, ProgressStore, SmelterRecipe, TownOrderLogEntry } from '@circuit/core/save';
 import { GameSession } from '@circuit/core/session';
 import {
-  CORE_ATTIC_IDS, HOUSE_ITEMS, applyHousePowerBonus, houseBuffs, houseDailyCaps, houseProductionRates, nextCoreAtticItem,
+  CORE_ATTIC_IDS, HOUSE_ITEMS, calculateCityElectrificationPct, getDailyTownRequests,
+  getTownRequestById, houseDailyCaps, houseProductionRates, nextCoreAtticItem,
 } from '@circuit/core/house';
+import type { CatHouseTechTreeBuffs, TechTreeNodeState, TownOrderSummary, TownRequest } from '@circuit/core/house';
 import type { Change, RunKind } from '@circuit/core/session';
 import { computeWeatherEffects, getWeatherBackdrop, resolveWeather } from '@circuit/core/weather';
 import type { WeatherBackdropSpec, WeatherEffects, WeatherPreset, WeatherState } from '@circuit/core/weather';
@@ -37,6 +39,7 @@ import {
   WEEKLY_ATTENDANCE_TARGET, WEEKLY_MID_MILESTONE_DAY,
 } from '@circuit/core/economy';
 import { findHint } from '@circuit/core/solver';
+import { LOGICAL_HEIGHT, LOGICAL_WIDTH, SAFE_TOP } from './PlatformAdapter';
 import type { PlatformAdapter, SoundName, TouchPoint } from './PlatformAdapter';
 import type { CatToolActionState, CatToolId, CatWeatherMood } from './CatVectorRenderer';
 
@@ -102,6 +105,141 @@ export interface WeeklyGoldParticle {
   kind: 'star' | 'coin' | 'spark';
 }
 
+export type HouseParticleKind = 'glow' | 'sparkle' | 'ring' | 'star' | 'orb';
+
+export interface HouseParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  glowColor: string;
+  ttl: number;
+  maxTtl: number;
+  rot: number;
+  vrot: number;
+  kind: HouseParticleKind;
+  gravity: number;
+  drag: number;
+  itemId: string;
+}
+
+export interface OrderEnergyParticle {
+  sx: number;
+  sy: number;
+  cx: number;
+  cy: number;
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  delay: number;
+  elapsed: number;
+  duration: number;
+  size: number;
+  color: string;
+  glowColor: string;
+  trail: { x: number; y: number }[];
+  arrived: boolean;
+  fadeTtl: number;
+  targetKind: 'home-tech' | 'modal-tech';
+}
+
+export interface HouseParticleTheme {
+  readonly palette: readonly string[];
+  readonly glowColor: string;
+  readonly ringColor: string;
+  readonly primaryKind: HouseParticleKind;
+  readonly secondaryKind: HouseParticleKind;
+  readonly count: number;
+  readonly upwardLift: number;
+  readonly gravity: number;
+}
+
+const HOUSE_PARTICLE_THEMES: Record<string, HouseParticleTheme> = {
+  feeder: {
+    palette: ['#fb923c', '#fde047', '#34d399', '#fffbeb'],
+    glowColor: '#fb923c',
+    ringColor: '#34d399',
+    primaryKind: 'glow',
+    secondaryKind: 'orb',
+    count: 24,
+    upwardLift: 58,
+    gravity: 45,
+  },
+  post: {
+    palette: ['#fb7185', '#f59e0b', '#fde68a', '#ffffff'],
+    glowColor: '#fb7185',
+    ringColor: '#f59e0b',
+    primaryKind: 'sparkle',
+    secondaryKind: 'orb',
+    count: 20,
+    upwardLift: 52,
+    gravity: 110,
+  },
+  lamp: {
+    palette: ['#fef08a', '#fbbf24', '#fffbeb', '#fde047'],
+    glowColor: '#fbbf24',
+    ringColor: '#fde047',
+    primaryKind: 'glow',
+    secondaryKind: 'orb',
+    count: 26,
+    upwardLift: 64,
+    gravity: -18,
+  },
+  pinwheel: {
+    palette: ['#fde047', '#38bdf8', '#f472b6', '#a78bfa', '#ffffff'],
+    glowColor: '#38bdf8',
+    ringColor: '#a78bfa',
+    primaryKind: 'star',
+    secondaryKind: 'sparkle',
+    count: 28,
+    upwardLift: 46,
+    gravity: 55,
+  },
+  cushion: {
+    palette: ['#fda4af', '#fbcfe8', '#fff1f2', '#fde047'],
+    glowColor: '#fda4af',
+    ringColor: '#f472b6',
+    primaryKind: 'glow',
+    secondaryKind: 'star',
+    count: 22,
+    upwardLift: 54,
+    gravity: 25,
+  },
+  shelf: {
+    palette: ['#38bdf8', '#fbbf24', '#bae6fd', '#fef08a'],
+    glowColor: '#38bdf8',
+    ringColor: '#fbbf24',
+    primaryKind: 'sparkle',
+    secondaryKind: 'star',
+    count: 22,
+    upwardLift: 50,
+    gravity: 65,
+  },
+  expansion: {
+    palette: ['#38bdf8', '#fde047', '#34d399', '#ffffff'],
+    glowColor: '#38bdf8',
+    ringColor: '#fde047',
+    primaryKind: 'sparkle',
+    secondaryKind: 'orb',
+    count: 26,
+    upwardLift: 56,
+    gravity: 60,
+  },
+  prestige: {
+    palette: ['#c084fc', '#fde047', '#f472b6', '#ffffff'],
+    glowColor: '#a78bfa',
+    ringColor: '#fde047',
+    primaryKind: 'star',
+    secondaryKind: 'glow',
+    count: 28,
+    upwardLift: 58,
+    gravity: 45,
+  },
+};
+
 const CAT_POSE_ORDER: CatPoseId[] = ['idle', 'wave', 'salute', 'celebrate'];
 
 function hashStr(str: string): number {
@@ -119,6 +257,7 @@ export class GameCore {
   loadError = false;
   armedTool: ToolKind | null = null;
   workshopTab: 'house' | 'gear' | 'poses' | 'bulbs' | 'tools' = 'house';
+  houseSubTab: 'station' | 'tech' | 'upgrade' = 'station';
   selectedCell = 0;
   hoveredRegionId: string | null = null;
   coachCell: number | null = null;
@@ -162,6 +301,16 @@ export class GameCore {
   weeklyGoldBurstTtl = 0;
   weeklyGoldBurstDuration = 1.9;
   weeklyParticles: WeeklyGoldParticle[] = [];
+  houseParticles: HouseParticle[] = [];
+  houseNodeGlowTtl: Record<string, number> = {};
+  orderEnergyParticles: OrderEnergyParticle[] = [];
+  orderArrivalSparks: HouseParticle[] = [];
+  pendingOrderEnergyTransfer = false;
+  techButtonGlowTtl = 0;
+  private orderEnergyArrivalPending = false;
+  private viewportWidth = LOGICAL_WIDTH;
+  private viewportHeight = LOGICAL_HEIGHT;
+  private viewportSafeTop = SAFE_TOP;
   private houseSyncAccum = 0;
   private lastRegionSeen = -1;
   private lastTickSecond = -1;
@@ -171,9 +320,14 @@ export class GameCore {
   levelMaxScrollY = 0;
   workshopScrollY = 0;
   workshopMaxScrollY = 0;
+  techScrollY = 0;
+  techMaxScrollY = 0;
   progressTab: 'quests' | 'achievements' | 'collection' = 'quests';
   progressScrollY = 0;
   progressMaxScrollY = 0;
+  dailyOrderTab: 'today' | 'log' = 'today';
+  dailyLogScrollY = 0;
+  dailyLogMaxScrollY = 0;
   dashboardVisible = false;
   introPage = 0;
 
@@ -186,6 +340,7 @@ export class GameCore {
   runUpgradeState: RunUpgradeState = createRunUpgradeState();
   upgradeChoices: RunUpgradeId[] = [];
   runCoinsEarned = 0;
+  runShardsEarned = 0;
   runToolEarned: ToolKind | null = null;
   runNewRecord = false;
   doubleClaimed = false;
@@ -307,7 +462,7 @@ export class GameCore {
   }
 
   getWeatherEffects(): WeatherEffects {
-    return computeWeatherEffects(this.getWeatherState(), this.hasWarmLamp());
+    return computeWeatherEffects(this.getWeatherState(), this.hasWarmLamp(), this.session.techBuffs.weatherShieldPct);
   }
 
   getWeatherBackdrop(w: WeatherState = this.getWeatherState()): WeatherBackdropSpec {
@@ -319,7 +474,7 @@ export class GameCore {
   }
 
   weatherSettlementDesc(w: WeatherState = this.getWeatherState()): string {
-    const pct = computeWeatherEffects(w, this.hasWarmLamp()).powerBonusPct;
+    const pct = computeWeatherEffects(w, this.hasWarmLamp(), this.session.techBuffs.weatherShieldPct).powerBonusPct;
     return this.t(this.getWeatherBackdrop(w).settlementDescKey, { pct });
   }
 
@@ -606,6 +761,7 @@ export class GameCore {
       this.firstClearBeforeWin = !this.session.running && this.session.progress.stars[this.session.levelIndex] === 0;
       this.doubleClaimed = false;
       this.runCoinsEarned = 0;
+      this.runShardsEarned = 0;
       this.runToolEarned = null;
       this.runNewRecord = false;
       this.particles = [];
@@ -735,39 +891,52 @@ export class GameCore {
       this.armedTool = null;
       this.catPose = this.session.progress.catVictoryPose;
       const weatherBonusPct = this.getWeatherEffects().powerBonusPct;
-      const house = this.session.progress.house;
-      const buffs = houseBuffs(house);
       if (this.session.running && this.session.run) {
         const isHardMod = this.runModifier === 'tactical' || this.runModifier === 'timed';
         if (this.session.run.kind === 'endless') {
           const noHintMult = this.runUpgradeState.noHintPower && !this.session.usedHint ? 1.3 : 1;
           this.runCoinsEarned = Math.round(
-            applyHousePowerBonus(
+            this.session.applyTechEnergyBonus(
               calculateEndlessStageReward(this.session.run.stage, isHardMod, weatherBonusPct),
-              house,
             ) * (1 + this.runUpgradeState.powerPct / 100) * this.prestigePowerMultiplier() * noHintMult,
           );
           if (this.session.run.streak > this.session.progress.bestEndless) {
             this.runNewRecord = true;
           }
           this.session.recordEndless(this.session.run.streak);
-          if (this.session.run.streak % 3 === 0 || this.runModifier === 'tactical') {
-            const pool: ToolKind[] = ['drill', 'patch', 'wrench'];
-            const drop = pool[this.session.run.stage % pool.length];
-            this.session.addTool(drop, 1);
-            this.runToolEarned = drop;
-          }
           if (this.session.run.streak % 3 === 0) {
             this.session.addGearShards(1);
+            this.runShardsEarned += 1;
           }
         } else if (this.session.run.kind === 'event') {
-          this.runCoinsEarned = Math.round(applyHousePowerBonus(20 + this.session.run.stage * 10, house) * this.prestigePowerMultiplier());
+          this.runCoinsEarned = Math.round(
+            this.session.applyTechEnergyBonus(20 + this.session.run.stage * 10) * this.prestigePowerMultiplier(),
+          );
           this.session.markEventClear(this.session.run.stage, this.adapter.getDayKey());
         } else {
           const prevWeekly = this.session.progress.weeklyStreak;
-          const stagePower = calculateDailyStageReward(this.session.run.stage, weatherBonusPct);
-          const completionBonus = this.session.markDailyClear(this.session.run.stage, this.adapter.getDayKey());
-          this.runCoinsEarned = Math.round(applyHousePowerBonus(stagePower + completionBonus, house) * this.prestigePowerMultiplier());
+          const stageIdx = Math.max(0, Math.min(2, this.session.run.stage));
+          const today = this.adapter.getDayKey();
+          const stagePower = calculateDailyStageReward(stageIdx, weatherBonusPct);
+          const completionBonus = this.session.markDailyClear(stageIdx, today);
+          this.runCoinsEarned = Math.round(
+            this.session.applyTechEnergyBonus(stagePower + completionBonus) * this.prestigePowerMultiplier(),
+          );
+          const req = this.getDailyTownRequests()[stageIdx];
+          if (req) {
+            const logged = this.session.recordTownOrderLog({
+              day: today,
+              stage: stageIdx,
+              requestId: req.id,
+              power: this.runCoinsEarned,
+              shards: stageIdx === 2 ? 1 : 0,
+              weather: this.getWeatherState().weather,
+            });
+            if (logged) {
+              this.pendingOrderEnergyTransfer = true;
+              this.triggerLightShake(0.15, true);
+            }
+          }
           const nextWeekly = this.session.progress.weeklyStreak;
           if (nextWeekly !== prevWeekly) {
             this.weeklyPendingGrowthFrom = nextWeekly < prevWeekly ? 0 : prevWeekly;
@@ -778,17 +947,21 @@ export class GameCore {
         }
         this.session.addCoins(this.runCoinsEarned);
       } else {
-        this.runCoinsEarned = Math.round(
-          applyHousePowerBonus(
-            calculateCampaignStageReward(this.session.earned, this.firstClearBeforeWin, weatherBonusPct),
-            house,
-          ) * this.prestigePowerMultiplier(),
-        );
+        const mods = this.session.computeStageModifiers({
+          steps: null,
+          obstacles: 0,
+          powerReward: calculateCampaignStageReward(this.session.earned, this.firstClearBeforeWin, weatherBonusPct),
+          firstClear3Star: this.firstClearBeforeWin && this.session.earned === 3,
+        });
+        this.runCoinsEarned = Math.round(mods.powerReward * this.prestigePowerMultiplier());
         this.session.addCoins(this.runCoinsEarned);
         if (this.firstClearBeforeWin && this.session.earned === 3) {
           const milestoneShard = (this.session.levelIndex + 1) % 3 === 0 ? 1 : 0;
-          const pinwheelShard = buffs.shardOn3Star ? 1 : 0;
-          if (milestoneShard + pinwheelShard > 0) this.session.addGearShards(milestoneShard + pinwheelShard);
+          const totalShards = milestoneShard + mods.bonusShards;
+          if (totalShards > 0) {
+            this.session.addGearShards(totalShards);
+            this.runShardsEarned = totalShards;
+          }
         }
       }
       this.track('level_win', {
@@ -845,6 +1018,14 @@ export class GameCore {
     if (this.weeklyPendingGrowthFrom === null && this.session.progress.weeklyStreak > 0) {
       this.weeklyPendingGrowthFrom = Math.max(0, this.session.progress.weeklyStreak - 1);
     }
+    this.triggerLightShake(0.16, true);
+    if (this.session.overlay === 'daily') {
+      const mx = 16;
+      const my = this.viewportSafeTop + 20;
+      this.triggerOrderToTechTransfer('modal', { x: mx + 44, y: my + 66 + 180 });
+    } else {
+      this.pendingOrderEnergyTransfer = true;
+    }
     if (this.session.overlay === 'daily' && this.weeklyPendingGrowthFrom !== null) {
       this.triggerWeeklyProgressAnimation();
     }
@@ -860,6 +1041,8 @@ export class GameCore {
     this.session.refreshDailyChallenge(today);
     this.session.refreshDailyBox(today);
     this.session.refreshEvent(today);
+    this.dailyOrderTab = 'today';
+    this.dailyLogScrollY = 0;
     this.session.setOverlay('daily');
     if (this.weeklyPendingGrowthFrom !== null) {
       this.triggerWeeklyProgressAnimation();
@@ -870,6 +1053,29 @@ export class GameCore {
     ) {
       this.triggerWeeklyGoldenUnlockFx(false);
     }
+  }
+
+  setDailyOrderTab(tab: 'today' | 'log'): void {
+    this.play('select');
+    this.dailyOrderTab = tab;
+    this.dailyLogScrollY = 0;
+    if (tab === 'log' && this.pendingOrderEnergyTransfer) {
+      this.triggerOrderToTechTransfer('modal');
+    }
+  }
+
+  getTownOrderLogView(): {
+    summary: TownOrderSummary;
+    entries: { entry: TownOrderLogEntry; request: TownRequest | null }[];
+  } {
+    const summary = this.session.townOrderSummary;
+    return {
+      summary,
+      entries: summary.recentEntries.map((entry) => ({
+        entry,
+        request: getTownRequestById(entry.requestId),
+      })),
+    };
   }
 
   triggerWeeklyProgressAnimation(): void {
@@ -1094,7 +1300,323 @@ export class GameCore {
     return unlocked;
   }
 
-  buyHouseItem(id: string): void {
+  syncViewport(width: number, height: number, safeTop: number): void {
+    this.viewportWidth = width;
+    this.viewportHeight = height;
+    this.viewportSafeTop = safeTop;
+  }
+
+  getHomeDailyPillAnchor(): { x: number; y: number } {
+    const topY = this.viewportSafeTop + 8;
+    const cardY = topY + 42 + 14;
+    const barY = cardY + 56 + 8;
+    const dailyW = 154;
+    const weatherW = 126;
+    const pillGap = 8;
+    const rowX = (this.viewportWidth - (dailyW + weatherW + pillGap)) / 2;
+    return { x: rowX + dailyW / 2, y: barY + 15 };
+  }
+
+  getHomeTechButtonAnchor(): { x: number; y: number } {
+    const topY = this.viewportSafeTop + 8;
+    const btnSize = 42;
+    const right2X = this.viewportWidth - 24 - btnSize;
+    const techX = right2X - btnSize - 8;
+    return { x: techX + btnSize / 2, y: topY + btnSize / 2 };
+  }
+
+  getDailyModalOrderAnchor(): { x: number; y: number } {
+    const mx = 16;
+    const my = this.viewportSafeTop + 20;
+    const mw = 343;
+    if (this.dailyOrderTab === 'log') {
+      return { x: mx + mw / 2, y: my + 67 + 88 + 42 };
+    }
+    return { x: mx + mw / 2, y: my + 66 + 180 };
+  }
+
+  getDailyModalTechAnchor(): { x: number; y: number } {
+    const mx = 16;
+    const my = this.viewportSafeTop + 20;
+    const mw = 343;
+    const mh = this.viewportHeight - my - 18;
+    const footerY = Math.min(my + 546, my + mh - 58);
+    const techBtnW = 154;
+    return { x: mx + mw - 16 - techBtnW / 2, y: footerY + 23 };
+  }
+
+  triggerLightShake(duration = 0.16, haptic = true): void {
+    if (!this.session.progress.reducedMotion) {
+      this.shakeTtl = Math.max(this.shakeTtl, duration);
+    }
+    if (haptic) {
+      this.adapter.vibrateLight?.();
+    }
+  }
+
+  private spawnOrderArrivalSparks(x: number, y: number): void {
+    this.orderArrivalSparks.push({
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      size: 32,
+      color: '#34d399',
+      glowColor: '#fde047',
+      ttl: 0.52,
+      maxTtl: 0.52,
+      rot: 0,
+      vrot: 0,
+      kind: 'ring',
+      gravity: 0,
+      drag: 1,
+      itemId: 'order-tech',
+    });
+    if (this.session.progress.reducedMotion) return;
+    const palette = ['#fde047', '#34d399', '#38bdf8', '#ffffff'];
+    for (let i = 0; i < 12; i++) {
+      const angle = (Math.PI * 2 * i) / 12 + (Math.random() - 0.5) * 0.3;
+      const speed = 34 + Math.random() * 68;
+      const ttl = 0.45 + Math.random() * 0.35;
+      this.orderArrivalSparks.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        size: 3 + Math.random() * 3.5,
+        color: palette[i % palette.length],
+        glowColor: '#34d399',
+        ttl,
+        maxTtl: ttl,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 8,
+        kind: i % 2 === 0 ? 'sparkle' : 'star',
+        gravity: 30,
+        drag: 0.3,
+        itemId: 'order-tech',
+      });
+    }
+  }
+
+  triggerOrderToTechTransfer(mode: 'home' | 'modal' = 'home', origin?: { x: number; y: number }): void {
+    this.pendingOrderEnergyTransfer = false;
+    const from = origin ?? (mode === 'home' ? this.getHomeDailyPillAnchor() : this.getDailyModalOrderAnchor());
+    const to = mode === 'home' ? this.getHomeTechButtonAnchor() : this.getDailyModalTechAnchor();
+    const targetKind: 'home-tech' | 'modal-tech' = mode === 'home' ? 'home-tech' : 'modal-tech';
+
+    this.triggerLightShake(0.16, true);
+    this.techButtonGlowTtl = Math.max(this.techButtonGlowTtl, 1.35);
+
+    if (this.session.progress.reducedMotion) {
+      this.play('spark');
+      this.spawnOrderArrivalSparks(to.x, to.y);
+      return;
+    }
+
+    this.orderEnergyArrivalPending = true;
+    const palette = [
+      { color: '#fde047', glow: '#f59e0b' },
+      { color: '#34d399', glow: '#10b981' },
+      { color: '#38bdf8', glow: '#0284c7' },
+      { color: '#fef08a', glow: '#fbbf24' },
+    ];
+    const count = 14;
+    for (let i = 0; i < count; i++) {
+      const swatch = palette[i % palette.length];
+      const sx = from.x + (Math.random() - 0.5) * 32;
+      const sy = from.y + (Math.random() - 0.5) * 14;
+      const midX = (sx + to.x) * 0.5;
+      const midY = (sy + to.y) * 0.5;
+      const arcLift = mode === 'home' ? -68 - Math.random() * 44 : (i % 2 === 0 ? -72 : 34);
+      const arcSide = (i - (count - 1) / 2) * 9 + (Math.random() - 0.5) * 18;
+      this.orderEnergyParticles.push({
+        sx,
+        sy,
+        cx: midX + arcSide,
+        cy: midY + arcLift,
+        tx: to.x,
+        ty: to.y,
+        x: sx,
+        y: sy,
+        delay: i * 0.028,
+        elapsed: 0,
+        duration: 0.56 + Math.random() * 0.22,
+        size: 3.8 + Math.random() * 2.6,
+        color: swatch.color,
+        glowColor: swatch.glow,
+        trail: [{ x: sx, y: sy }],
+        arrived: false,
+        fadeTtl: 0.14,
+        targetKind,
+      });
+    }
+  }
+
+  getHouseAtticAnchor(id: string): { x: number; y: number } {
+    switch (id) {
+      case 'feeder': return { x: 312, y: 432 };
+      case 'post': return { x: 64, y: 422 };
+      case 'lamp': return { x: 66, y: 324 };
+      case 'pinwheel': return { x: 314, y: 304 };
+      case 'cushion': return { x: 187, y: 440 };
+      case 'shelf': return { x: 46, y: 246 };
+      default: return { x: 187, y: 380 };
+    }
+  }
+
+  getHouseNodeGlowAlpha(id: string): number {
+    const ttl = this.houseNodeGlowTtl[id] ?? 0;
+    if (ttl <= 0) return 0;
+    return Math.min(1, ttl / 1.4);
+  }
+
+  triggerHouseUpgradeParticles(id: string, origin?: { x: number; y: number }): void {
+    const theme = HOUSE_PARTICLE_THEMES[id] ?? HOUSE_PARTICLE_THEMES.feeder;
+    const anchor = origin ?? this.getHouseAtticAnchor(id);
+    this.houseNodeGlowTtl[id] = 2.6;
+
+    if (this.session.progress.reducedMotion) {
+      this.houseParticles.push({
+        x: anchor.x,
+        y: anchor.y,
+        vx: 0,
+        vy: 0,
+        size: 36,
+        color: theme.palette[0],
+        glowColor: theme.glowColor,
+        ttl: 1.1,
+        maxTtl: 1.1,
+        rot: 0,
+        vrot: 0,
+        kind: 'glow',
+        gravity: 0,
+        drag: 1,
+        itemId: id,
+      });
+      return;
+    }
+
+    // Inner & outer expanding aura rings
+    for (let r = 0; r < 2; r++) {
+      const ttl = 0.65 + r * 0.25;
+      this.houseParticles.push({
+        x: anchor.x,
+        y: anchor.y,
+        vx: 0,
+        vy: 0,
+        size: 26 + r * 22,
+        color: r === 0 ? theme.ringColor : theme.glowColor,
+        glowColor: theme.glowColor,
+        ttl,
+        maxTtl: ttl,
+        rot: 0,
+        vrot: 0,
+        kind: 'ring',
+        gravity: 0,
+        drag: 1,
+        itemId: id,
+      });
+    }
+
+    // Soft ambient glow halos drifting from the upgraded node
+    for (let g = 0; g < 6; g++) {
+      const angle = (Math.PI * 2 * g) / 6 + Math.random() * 0.4;
+      const speed = 18 + Math.random() * 34;
+      const ttl = 0.85 + Math.random() * 0.55;
+      this.houseParticles.push({
+        x: anchor.x + (Math.random() - 0.5) * 20,
+        y: anchor.y + (Math.random() - 0.5) * 16,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - theme.upwardLift * 0.35,
+        size: 16 + Math.random() * 14,
+        color: theme.palette[g % theme.palette.length],
+        glowColor: theme.glowColor,
+        ttl,
+        maxTtl: ttl,
+        rot: 0,
+        vrot: 0,
+        kind: 'glow',
+        gravity: theme.gravity * 0.3,
+        drag: 0.35,
+        itemId: id,
+      });
+    }
+
+    // Primary & secondary celebratory sparkles / stars / glowing orbs
+    for (let i = 0; i < theme.count; i++) {
+      const angle = (Math.PI * 2 * i) / theme.count + (Math.random() - 0.5) * 0.32;
+      const speed = 46 + Math.random() * 118;
+      const ttl = 0.72 + Math.random() * 0.78;
+      const kind = i % 3 === 0 ? theme.primaryKind : i % 3 === 1 ? theme.secondaryKind : 'sparkle';
+      this.houseParticles.push({
+        x: anchor.x + (Math.random() - 0.5) * 18,
+        y: anchor.y + (Math.random() - 0.5) * 14,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - theme.upwardLift,
+        size: kind === 'glow' ? 9 + Math.random() * 7 : 3.4 + Math.random() * 4.4,
+        color: theme.palette[i % theme.palette.length],
+        glowColor: theme.glowColor,
+        ttl,
+        maxTtl: ttl,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * (id === 'pinwheel' ? 11 : 7),
+        kind,
+        gravity: theme.gravity,
+        drag: 0.28,
+        itemId: id,
+      });
+    }
+  }
+
+  triggerHouseInteractParticles(id: string): void {
+    const theme = HOUSE_PARTICLE_THEMES[id] ?? HOUSE_PARTICLE_THEMES.feeder;
+    const anchor = this.getHouseAtticAnchor(id);
+    this.houseNodeGlowTtl[id] = Math.max(this.houseNodeGlowTtl[id] ?? 0, 1.4);
+    if (this.session.progress.reducedMotion) return;
+
+    this.houseParticles.push({
+      x: anchor.x,
+      y: anchor.y,
+      vx: 0,
+      vy: 0,
+      size: 28,
+      color: theme.ringColor,
+      glowColor: theme.glowColor,
+      ttl: 0.55,
+      maxTtl: 0.55,
+      rot: 0,
+      vrot: 0,
+      kind: 'ring',
+      gravity: 0,
+      drag: 1,
+      itemId: id,
+    });
+    for (let i = 0; i < 8; i++) {
+      const angle = (Math.PI * 2 * i) / 8 + (Math.random() - 0.5) * 0.3;
+      const speed = 32 + Math.random() * 58;
+      const ttl = 0.55 + Math.random() * 0.45;
+      const kind = i % 2 === 0 ? theme.primaryKind : theme.secondaryKind;
+      this.houseParticles.push({
+        x: anchor.x + (Math.random() - 0.5) * 12,
+        y: anchor.y + (Math.random() - 0.5) * 10,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - theme.upwardLift * 0.65,
+        size: kind === 'glow' ? 10 + Math.random() * 5 : 3.2 + Math.random() * 3.2,
+        color: theme.palette[i % theme.palette.length],
+        glowColor: theme.glowColor,
+        ttl,
+        maxTtl: ttl,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 8,
+        kind,
+        gravity: theme.gravity * 0.7,
+        drag: 0.32,
+        itemId: id,
+      });
+    }
+  }
+
+  buyHouseItem(id: string, origin?: { x: number; y: number }): void {
     const item = HOUSE_ITEMS.find((entry) => entry.id === id);
     if (!item) return;
     if (this.session.progress.house.includes(id)) {
@@ -1107,7 +1629,7 @@ export class GameCore {
       this.showToast(this.t('atticOrderHint', { item: this.houseItemName(nextCore.id) }));
       return;
     }
-    if (this.session.buyHouseItem(id, this.adapter.now())) {
+    if (this.session.unlockTechNode(id, this.adapter.now())) {
       this.play('complete');
       const poses = this.getUnlockedHomePoses();
       const idx = poses.indexOf(item.actionPose);
@@ -1119,6 +1641,7 @@ export class GameCore {
       this.atticInteractTtl = 2.4;
       this.catBubbleText = this.furnitureSpeechLine(id);
       this.catBubbleTtl = 4.6;
+      this.triggerHouseUpgradeParticles(id, origin);
       const buffKey: TextKey = id === 'feeder' ? 'buffFeeder'
         : id === 'post' ? 'buffPost'
           : id === 'lamp' ? 'buffLamp'
@@ -1132,7 +1655,7 @@ export class GameCore {
     this.showToast(this.t('houseNeed', { count: Math.max(0, item.cost - this.session.progress.coins) }));
   }
 
-  buyHouseExpansion(): void {
+  buyHouseExpansion(origin?: { x: number; y: number }): void {
     const cost = this.session.houseExpansionCost;
     if (cost === null) {
       this.showToast(this.t('houseExpansionMax'));
@@ -1149,13 +1672,14 @@ export class GameCore {
     }
     this.play('complete');
     this.houseCollectFlashTtl = 1.2;
+    this.triggerHouseUpgradeParticles('expansion', origin);
     this.showToast(this.t('houseExpansionToast', {
       level: this.session.houseExpansionLevel,
       pct: Math.round(this.session.houseExpansionLevel * 10),
     }));
   }
 
-  buyPrestige(): void {
+  buyPrestige(origin?: { x: number; y: number }): void {
     const cost = this.session.prestigeCost;
     if (cost === null) {
       this.showToast(this.t('prestigeMax'));
@@ -1166,6 +1690,7 @@ export class GameCore {
       return;
     }
     this.play('complete');
+    this.triggerHouseUpgradeParticles('prestige', origin);
     this.showToast(this.t('prestigeToast', {
       level: this.session.prestigeLevel,
       power: this.session.prestigeLevel * PRESTIGE.powerPctPerLevel,
@@ -1191,6 +1716,7 @@ export class GameCore {
     this.atticInteractTtl = 2.0;
     this.catBubbleText = this.furnitureSpeechLine(id);
     this.catBubbleTtl = 4.4;
+    this.triggerHouseInteractParticles(id);
   }
 
   collectHouseOutput(target: 'all' | 'coins' | 'shards' = 'all'): void {
@@ -1212,6 +1738,54 @@ export class GameCore {
       this.showToast(this.t('atticCollectShards', { shards: res.shards }));
     } else {
       this.showToast(this.t('atticCollect', { coins: res.coins }));
+    }
+  }
+
+  getCityElectrificationPct(): number {
+    const cleared = this.session.progress.bestMoves.filter((m) => m !== null).length;
+    return calculateCityElectrificationPct(cleared, this.session.progress.house);
+  }
+
+  getDailyTownRequests(): readonly [TownRequest, TownRequest, TownRequest] {
+    return getDailyTownRequests(this.adapter.getDayKey());
+  }
+
+  getTownBlessingKey(id: string): TextKey {
+    return id === 'feeder' ? 'buffFeeder'
+      : id === 'post' ? 'buffPost'
+        : id === 'lamp' ? 'buffLamp'
+          : id === 'pinwheel' ? 'buffPinwheel'
+            : id === 'cushion' ? 'buffCushion'
+              : 'buffShelf';
+  }
+
+  getTechTreeState(): { buffs: CatHouseTechTreeBuffs; nodes: TechTreeNodeState[] } {
+    return {
+      buffs: this.session.techBuffs,
+      nodes: this.session.techTree,
+    };
+  }
+
+  setHouseSubTab(sub: 'station' | 'tech' | 'upgrade'): void {
+    this.play('select');
+    this.houseSubTab = sub;
+    this.workshopScrollY = 0;
+  }
+
+  hasUnlockableTech(): boolean {
+    const coins = this.session.progress.coins;
+    return this.session.techTree.some((entry) => entry.available && coins >= entry.item.cost);
+  }
+
+  getTechNodeMeta(id: string): { icon: string; bonusKey: TextKey; scopeKey: TextKey } {
+    switch (id) {
+      case 'feeder': return { icon: '🍚', bonusKey: 'techBonusTagSteps', scopeKey: 'techNodeScopeDailyEndless' };
+      case 'post': return { icon: '🧶', bonusKey: 'techBonusTagTools', scopeKey: 'techNodeScopeAllLevels' };
+      case 'lamp': return { icon: '💡', bonusKey: 'techBonusTagLamp', scopeKey: 'techNodeScopeWeather' };
+      case 'pinwheel': return { icon: '🎡', bonusKey: 'techBonusTagPinwheel', scopeKey: 'techNodeScopeFirst3Star' };
+      case 'cushion': return { icon: '🛏', bonusKey: 'techBonusTagCushion', scopeKey: 'techNodeScopeDailyEndless' };
+      case 'shelf':
+      default: return { icon: '🐟', bonusKey: 'techBonusTagShelf', scopeKey: 'techNodeScopeAllLevels' };
     }
   }
 
@@ -1400,6 +1974,91 @@ export class GameCore {
       }
       this.weeklyParticles = nextWeeklyParticles;
     }
+    if (this.houseParticles.length) {
+      const nextHouseParticles: HouseParticle[] = [];
+      for (const hp of this.houseParticles) {
+        const ttl = hp.ttl - dt;
+        if (ttl <= 0) continue;
+        const drag = Math.pow(hp.drag, dt);
+        nextHouseParticles.push({
+          ...hp,
+          x: hp.x + hp.vx * dt,
+          y: hp.y + hp.vy * dt,
+          vx: hp.vx * drag,
+          vy: hp.vy * drag + hp.gravity * dt,
+          rot: hp.rot + hp.vrot * dt,
+          ttl,
+        });
+      }
+      this.houseParticles = nextHouseParticles;
+    }
+    for (const key of Object.keys(this.houseNodeGlowTtl)) {
+      const rem = this.houseNodeGlowTtl[key] - dt;
+      if (rem <= 0) {
+        delete this.houseNodeGlowTtl[key];
+      } else {
+        this.houseNodeGlowTtl[key] = rem;
+      }
+    }
+    if (this.techButtonGlowTtl > 0) {
+      this.techButtonGlowTtl = Math.max(0, this.techButtonGlowTtl - dt);
+    }
+    if (this.pendingOrderEnergyTransfer && this.session.screen === 'home' && this.session.overlay === null) {
+      this.triggerOrderToTechTransfer('home');
+    }
+    if (this.orderEnergyParticles.length) {
+      const nextOrderParticles: OrderEnergyParticle[] = [];
+      for (const op of this.orderEnergyParticles) {
+        if (op.delay > 0) {
+          nextOrderParticles.push({ ...op, delay: Math.max(0, op.delay - dt) });
+          continue;
+        }
+        if (op.arrived) {
+          const fadeTtl = op.fadeTtl - dt;
+          if (fadeTtl <= 0) continue;
+          const trimmedTrail = op.trail.length > 1 ? op.trail.slice(1) : op.trail;
+          nextOrderParticles.push({ ...op, fadeTtl, trail: trimmedTrail });
+          continue;
+        }
+        const elapsed = op.elapsed + dt;
+        const rawT = Math.min(1, elapsed / op.duration);
+        const u = rawT < 0.5 ? 2 * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
+        const inv = 1 - u;
+        const nx = inv * inv * op.sx + 2 * inv * u * op.cx + u * u * op.tx;
+        const ny = inv * inv * op.sy + 2 * inv * u * op.cy + u * u * op.ty;
+        const trail = [...op.trail, { x: nx, y: ny }].slice(-7);
+        const arrived = rawT >= 1;
+        if (arrived) {
+          this.techButtonGlowTtl = Math.max(this.techButtonGlowTtl, 1.55);
+          if (this.orderEnergyArrivalPending) {
+            this.orderEnergyArrivalPending = false;
+            this.play('spark');
+            this.triggerLightShake(0.12, true);
+            this.spawnOrderArrivalSparks(op.tx, op.ty);
+          }
+        }
+        nextOrderParticles.push({ ...op, elapsed, x: nx, y: ny, trail, arrived });
+      }
+      this.orderEnergyParticles = nextOrderParticles;
+    }
+    if (this.orderArrivalSparks.length) {
+      const nextSparks: HouseParticle[] = [];
+      for (const sp of this.orderArrivalSparks) {
+        const ttl = sp.ttl - dt;
+        if (ttl <= 0) continue;
+        const drag = Math.pow(sp.drag, dt);
+        nextSparks.push({
+          ...sp,
+          x: sp.x + sp.vx * dt,
+          y: sp.y + sp.vy * dt,
+          vx: sp.vx * drag,
+          vy: sp.vy * drag + sp.gravity * dt,
+          rot: sp.rot + sp.vrot * dt,
+          ttl,
+        });
+      }
+      this.orderArrivalSparks = nextSparks;
+    }
     if (this.atticInteractTtl > 0) {
       this.atticInteractTtl = Math.max(0, this.atticInteractTtl - dt);
       if (this.atticInteractTtl === 0) this.atticInteractId = null;
@@ -1566,7 +2225,7 @@ export class GameCore {
     if (!this.touchDownPt || !this.touchLastPt) return;
     const totalDy = Math.abs(pt.y - this.touchDownPt.y);
     const stepDy = pt.y - this.touchLastPt.y;
-    if (totalDy > 8 && (this.session.screen === 'levels' || this.session.overlay === 'skins' || this.session.overlay === 'progress')) {
+    if (totalDy > 8 && (this.session.screen === 'levels' || this.session.overlay === 'skins' || this.session.overlay === 'progress' || this.session.overlay === 'tech' || (this.session.overlay === 'daily' && this.dailyOrderTab === 'log'))) {
       this.draggingScroll = true;
       this.pressedRegionId = null;
       this.applyScroll(-stepDy);
@@ -1594,7 +2253,7 @@ export class GameCore {
 
   handleScroll(deltaY: number): void {
     if (!this.ready) return;
-    if (this.session.screen === 'levels' || this.session.overlay === 'skins' || this.session.overlay === 'progress') {
+    if (this.session.screen === 'levels' || this.session.overlay === 'skins' || this.session.overlay === 'progress' || this.session.overlay === 'tech' || (this.session.overlay === 'daily' && this.dailyOrderTab === 'log')) {
       this.applyScroll(deltaY * 0.45);
     }
   }
@@ -1604,6 +2263,10 @@ export class GameCore {
       this.progressScrollY = Math.max(0, Math.min(this.progressMaxScrollY, this.progressScrollY + delta));
     } else if (this.session.overlay === 'skins') {
       this.workshopScrollY = Math.max(0, Math.min(this.workshopMaxScrollY, this.workshopScrollY + delta));
+    } else if (this.session.overlay === 'tech') {
+      this.techScrollY = Math.max(0, Math.min(this.techMaxScrollY, this.techScrollY + delta));
+    } else if (this.session.overlay === 'daily' && this.dailyOrderTab === 'log') {
+      this.dailyLogScrollY = Math.max(0, Math.min(this.dailyLogMaxScrollY, this.dailyLogScrollY + delta));
     } else if (this.session.screen === 'levels') {
       this.levelScrollY = Math.max(0, Math.min(this.levelMaxScrollY, this.levelScrollY + delta));
     }
@@ -1655,6 +2318,9 @@ export class GameCore {
     this.dailyBoxClaimReward = null;
     if (this.session.running) this.session.endRun(true);
     else this.session.openHome();
+    if (this.pendingOrderEnergyTransfer && this.session.screen === 'home' && this.session.overlay === null) {
+      this.triggerOrderToTechTransfer('home');
+    }
   }
 
   openLevels(): void {
@@ -1950,6 +2616,13 @@ export class GameCore {
     if (tab) this.workshopTab = tab;
     this.workshopScrollY = 0;
     this.session.setOverlay('skins');
+  }
+
+  openTechTree(): void {
+    this.play('select');
+    this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier, this.adapter.getDayKey());
+    this.techScrollY = 0;
+    this.session.setOverlay('tech');
   }
 
   openSettings(): void {
@@ -2284,10 +2957,14 @@ export class GameCore {
       if (kind === 'endless' && size >= 5) rocks = Math.max(1, rocks);
     }
 
-    // Attic furniture softens generated runs: cushion removes one obstacle and
-    // the feeder adds one extra move per stage.
-    const buffs = houseBuffs(this.session.progress.house);
-    obstacles = Math.max(0, obstacles - buffs.obstacleReduction);
+    // Cat House Tech Tree softens generated runs: cushion removes one obstacle and
+    // the automatic feeder adds one extra move per stage.
+    const preStageMods = this.session.computeStageModifiers({
+      steps: null,
+      obstacles,
+      powerReward: 0,
+    });
+    obstacles = preStageMods.obstacles;
 
     // Dynamic weather terrain & time effects
     const eff = this.getWeatherEffects();
@@ -2296,8 +2973,9 @@ export class GameCore {
     rocks = Math.max(0, Math.min(4, rocks + eff.rockDelta));
     locked = Math.max(0, Math.min(4, locked + eff.lockedDelta));
 
-    const name = kind === 'daily'
-      ? `${this.t('daily')} ${index + 1}`
+    const dailyReq = kind === 'daily' ? this.getDailyTownRequests()[Math.max(0, Math.min(2, index))] : null;
+    const name = dailyReq
+      ? `${dailyReq.resident} · ${dailyReq.title}`
       : kind === 'event'
         ? `${this.t(this.getActiveEvent()?.nameKey ?? 'event')} ${index + 1}`
         : `${this.t('endless')} ${index + 1}`;
@@ -2313,7 +2991,12 @@ export class GameCore {
       : modifier === 'tight'
         ? Math.max(level.reference + 4, Math.ceil(level.reference * 1.45))
         : Math.max(level.reference + 8, Math.ceil(level.reference * 1.9));
-    const steps = baseSteps + buffs.extraSteps + (kind === 'endless' ? this.runUpgradeState.stepBonus : 0);
+    const stepMods = this.session.computeStageModifiers({
+      steps: baseSteps,
+      obstacles,
+      powerReward: 0,
+    });
+    const steps = (stepMods.steps ?? baseSteps) + (kind === 'endless' ? this.runUpgradeState.stepBonus : 0);
     const baseTime = kind === 'endless'
       ? Math.max(20, (modifier === 'timed' ? 42 : modifier === 'tactical' ? 52 : 48) - index * 2)
       : modifier === 'timed' ? Math.max(35, level.reference * 4 + 18) : null;
@@ -2420,6 +3103,15 @@ export class GameCore {
       this.pulseToolHint = null;
       const tipKey: TextKey = tool === 'drill' ? 'toolDrillTip' : tool === 'patch' ? 'toolPatchTip' : 'toolWrenchTip';
       this.showCatSpeech(this.t(tipKey), 'salute', 3.0);
+    }
+  }
+
+  undo(): void {
+    if (!this.session.active || !this.session.history.length) return;
+    this.armedTool = null;
+    if (this.session.undo()) {
+      this.play('select');
+      this.showToast(this.t('undoToast'));
     }
   }
 

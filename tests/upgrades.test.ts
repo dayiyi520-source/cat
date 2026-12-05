@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  RUN_UPGRADE_LIMITS, applyRunUpgrade, createRunUpgradeState, rollRunUpgrades,
+  RUN_UPGRADES, RUN_UPGRADE_LIMITS, applyRunUpgrade, createRunUpgradeState, rollRunUpgrades,
 } from '../packages/core/src/upgrades';
 import { ECONOMY_COSTS, calculateEndlessStageReward } from '../packages/core/src/economy';
 import { buildLevel } from '../packages/core/src/levels';
@@ -217,3 +217,29 @@ test('upgrade ad reroll is available once per run when rewarded ad ready and hid
   adGame.advanceRunStage();
   assert.equal(adGame.canRerollRunUpgrade(), true);
 });
+
+test('levels and speedrun races have zero tool drops and upgrade pool excludes tool', () => {
+  // 1. RUN_UPGRADES pool excludes any tool drop upgrade
+  assert.equal(RUN_UPGRADES.some((u) => u.id === 'tool'), false, 'RUN_UPGRADES does not offer tool drops');
+
+  // 2. Endless mode stage completion (streak % 3 === 0 and tactical modifier) never drops tools
+  const game = new GameCore(makeAdapter(() => false));
+  game.ready = true;
+  const initialTools = { ...game.session.progress.tools };
+
+  game.startRun('endless');
+  game.session.run!.streak = 3;
+  game.runModifier = 'tactical';
+  // Simulate level win
+  game.session.phase = 'playing';
+  (game.session as any).emit({ type: 'win', newlyLit: [] });
+  assert.equal(game.runToolEarned, null, 'no tool awarded on endless win');
+  assert.deepEqual(game.session.progress.tools, initialTools, 'player tools count unchanged');
+
+  // 3. Campaign level completion never awards tools
+  game.loadLevel(0);
+  (game.session as any).emit({ type: 'win', newlyLit: [] });
+  assert.equal(game.runToolEarned, null, 'no tool awarded on campaign win');
+  assert.deepEqual(game.session.progress.tools, initialTools, 'campaign win leaves tool count unchanged');
+});
+

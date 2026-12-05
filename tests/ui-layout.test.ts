@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildCatRenderPipeline } from '../apps/web/src/CatVectorRenderer';
 import type { CatToolId } from '../apps/web/src/CatVectorRenderer';
+import { CanvasRenderer } from '../apps/web/src/CanvasRenderer';
 import { GameCore } from '../apps/web/src/GameCore';
 import type { PlatformAdapter, SoundName } from '../apps/web/src/PlatformAdapter';
+import { ResourceManager } from '../apps/web/src/ResourceManager';
 import { ECONOMY_WEIGHTS } from '../packages/core/src/economy';
 import type { CatPoseId } from '../packages/core/src/save';
 
@@ -520,6 +522,9 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
   game.startRun('daily');
   assert.equal(game.session.mode, 'daily');
   assert.equal(game.getLevelSubtitle(), '');
+  const req0 = game.getDailyTownRequests()[0];
+  assert.equal(game.session.level.name, `${req0.resident} · ${req0.title}`, 'daily stage adopts neighbor cat telegram title');
+  assert(renderer.includes('core.getDailyTownRequests()') && renderer.includes('core.getTechTreeState()') && renderer.includes('core.getTownBlessingKey('), 'UI renders neighbor cat requests and town blessings');
   assert(game.dailyStageWeather !== null, 'daily stage assigns deterministic weather');
   const stage1Weather = game.dailyStageWeather;
   game.toggleTool('wrench');
@@ -593,15 +598,21 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
   assert.equal(game.session.screen, 'home');
   assert.equal(game.session.running, false);
 
-  // Workshop Shard Smelter UI regions & GameCore crafting flow
-  for (const id of ['ws-smelter-forge', 'ws-smelter-prev', 'ws-smelter-next', 'ws-house-smelter']) {
-    assert(renderer.includes(id), `CanvasRenderer includes smelter hit-region ${id}`);
+  // Workshop Shard Smelter (in Tools tab) & dedicated Tech Tree panel UI regions & GameCore crafting flow
+  for (const id of ['ws-smelter-forge', 'ws-smelter-prev', 'ws-smelter-next', 'ws-sub-${st.id}', 'tech-buy-', 'tech-open-workshop', 'tech-close', 'ws-goto-tools']) {
+    assert(renderer.includes(id), `CanvasRenderer includes workshop/tech hit-region ${id}`);
   }
+  assert(renderer.includes('drawTechTreeModal(') && renderer.includes('drawCatTechTreeDiagram('), 'CanvasRenderer renders dedicated Cat House Tech Tree modal and diagram');
+  assert(renderer.includes('core.getTechNodeMeta('), 'CanvasRenderer renders clear numerical bonus tags and scopes per tech node');
+  const gearIdx = renderer.indexOf("else if (core.workshopTab === 'gear')");
+  const posesIdx = renderer.indexOf("else if (core.workshopTab === 'poses')");
+  const smelterIdx = renderer.indexOf('id: \'ws-smelter-forge\'');
+  assert(gearIdx > 0 && posesIdx > gearIdx && smelterIdx > posesIdx, 'Shard Smelter is placed in the Tools tab rather than the Gear tab');
   assert(renderer.includes("core.t('smelterProgressLabel'"), 'CanvasRenderer renders shard progress bar label');
   assert(renderer.includes('drawSmelterProgressBar('), 'CanvasRenderer uses ratio-driven gradient progress bar');
   assert(renderer.includes('drawSmelterForgeButton('), 'CanvasRenderer uses 100% breathing light forge button');
 
-  game.openWorkshop('gear');
+  game.openWorkshop('tools');
   const initialSmelter = game.getSmelterState();
   assert(initialSmelter.activeRecipe !== null);
   assert.equal(initialSmelter.activeRecipe.itemId, 'goggles');
@@ -643,5 +654,501 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
   assert(game.weeklyParticles.length > 0, 'reaching 5-day full attendance spawns golden particles');
   assert.equal(game.claimWeeklyAttendance(), true);
   assert.equal(game.session.progress.catOutfit, 'engineer');
+});
+
+test('GameCore workshop sub-tabs and tech tree state integrate with cat house upgrades', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-03',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+  const game = new GameCore(mockAdapter);
+  assert.equal(game.houseSubTab, 'station');
+
+  game.openWorkshop('house');
+  assert.equal(game.workshopTab, 'house');
+  game.setHouseSubTab('tech');
+  assert.equal(game.houseSubTab, 'tech');
+
+  const initialTech = game.getTechTreeState();
+  assert.equal(initialTech.nodes.length, 6);
+  assert.equal(initialTech.buffs.extraSteps, 0);
+  assert.equal(initialTech.buffs.powerPct, 0);
+  const feederNode = initialTech.nodes.find((n) => n.item.id === 'feeder');
+  const postNode = initialTech.nodes.find((n) => n.item.id === 'post');
+  assert(feederNode && feederNode.available === true && feederNode.unlocked === false);
+  assert(postNode && postNode.prereqMet === false && postNode.available === false);
+
+  // Unlocking feeder enables post and activates +1 extraSteps buff
+  game.session.addCoins(1000);
+  game.buyHouseItem('feeder');
+  const afterFeeder = game.getTechTreeState();
+  assert.equal(afterFeeder.buffs.extraSteps, 1);
+  assert.equal(afterFeeder.nodes.find((n) => n.item.id === 'feeder')?.unlocked, true);
+  assert.equal(afterFeeder.nodes.find((n) => n.item.id === 'post')?.prereqMet, true);
+  assert.equal(afterFeeder.nodes.find((n) => n.item.id === 'post')?.available, true);
+
+  // Core order prevents buying lamp before post
+  game.buyHouseItem('lamp');
+  assert.equal(game.session.progress.house.includes('lamp'), false);
+
+  // Switching to upgrade sub-tab works cleanly
+  game.setHouseSubTab('upgrade');
+  assert.equal(game.houseSubTab, 'upgrade');
+
+  // Dedicated Tech Tree modal & metadata
+  game.openTechTree();
+  assert.equal(game.session.overlay, 'tech');
+  assert.equal(game.hasUnlockableTech(), true);
+  assert.equal(game.t(game.getTechNodeMeta('feeder').bonusKey), '初始步数 +1');
+  assert.equal(game.t(game.getTechNodeMeta('pinwheel').bonusKey), '三星碎片 +1');
+  assert.equal(game.t(game.getTechNodeMeta('shelf').bonusKey), '关卡收益 +15%');
+});
+
+test('Cat House Tech Tree injects +1 step, +15% energy, weather shield, obstacle reduction, and 3-star shards into GameCore', () => {
+  const createGame = () => {
+    const store = new Map<string, string>();
+    const mockAdapter: PlatformAdapter = {
+      getCanvas: () => ({} as never),
+      onTouchStart: () => () => {},
+      onTouchMove: () => () => {},
+      onTouchEnd: () => () => {},
+      onScroll: () => () => {},
+      onKeyDown: () => () => {},
+      saveData: (k, v) => { store.set(k, v); return true; },
+      loadData: (k) => store.get(k) ?? null,
+      playSound: () => {},
+      setMuted: () => {},
+      requestFrame: () => 0,
+      loadImage: async () => ({} as never),
+      createOffscreenCanvas: () => null,
+      now: () => 1_700_000_000_000,
+      getDayKey: () => '2026-12-05',
+      setTitle: () => {},
+      setCursor: () => {},
+      track: () => {},
+      rewardedAvailable: () => false,
+      showRewardedAd: async () => false,
+      showInterstitial: () => {},
+      onShow: () => () => {},
+      shareScoreCard: async () => false,
+    };
+    const g = new GameCore(mockAdapter);
+    g.ready = true;
+    return g;
+  };
+
+  // Compare daily stage step limits with and without 'feeder' (+1 step)
+  const baselineGame = createGame();
+  const feederGame = createGame();
+  feederGame.session.addCoins(500);
+  feederGame.buyHouseItem('feeder');
+  assert.equal(feederGame.session.techProgress.unlockedCount, 1);
+
+  baselineGame.startRun('daily');
+  feederGame.startRun('daily');
+  assert.equal(
+    feederGame.session.stepLimit,
+    (baselineGame.session.stepLimit ?? 0) + 1,
+    'feeder injects +1 initial step into generated daily/endless stages',
+  );
+
+  // Compare campaign clear power reward with and without 'shelf' (+15% energy)
+  const solveActiveCampaign = (g: GameCore) => {
+    g.loadLevel(0);
+    const lvl = g.session.level;
+    lvl.tiles.forEach((tile, idx) => {
+      if (!tile.required) return;
+      let guard = 0;
+      while (g.session.rotations[idx] !== tile.solution && guard++ < 4) {
+        g.session.rotate(idx);
+      }
+    });
+  };
+
+  const baseWinGame = createGame();
+  solveActiveCampaign(baseWinGame);
+  const baseCoinsEarned = baseWinGame.runCoinsEarned;
+  assert(baseCoinsEarned > 0);
+
+  const shelfWinGame = createGame();
+  shelfWinGame.session.addCoins(5000);
+  shelfWinGame.buyHouseItem('shelf');
+  solveActiveCampaign(shelfWinGame);
+  assert.equal(
+    shelfWinGame.runCoinsEarned,
+    Math.round(baseCoinsEarned * 1.15),
+    'shelf injects +15% energy reward on level win',
+  );
+
+  // Unlock full core chain (feeder -> post -> lamp -> pinwheel) and cushion:
+  // verifies +1 tool, weather shield on rain/snow, and +1 shard on first 3-star win
+  const fullGame = createGame();
+  fullGame.session.addCoins(10000);
+  for (const id of ['feeder', 'post', 'lamp', 'pinwheel', 'cushion']) {
+    fullGame.buyHouseItem(id);
+  }
+  assert.equal(fullGame.session.techProgress.unlockedCount, 5);
+  assert.equal(fullGame.session.maxToolsPerLevel, 3, 'post injects +1 tool slot');
+  fullGame.session.setWeatherPreset('rain');
+  const rainWithLamp = fullGame.getWeatherEffects();
+  baseWinGame.session.setWeatherPreset('rain');
+  const rainCold = baseWinGame.getWeatherEffects();
+  assert(rainWithLamp.efficiencyMultiplier > rainCold.efficiencyMultiplier, 'lamp weatherShieldPct protects efficiency in rain');
+  assert(rainWithLamp.timeDeltaSec > rainCold.timeDeltaSec, 'lamp weatherShieldPct prevents time penalty');
+
+  const shardsBefore = fullGame.session.progress.gearShards;
+  solveActiveCampaign(fullGame);
+  assert.equal(fullGame.session.earned, 3);
+  assert.equal(fullGame.runShardsEarned, 1, 'pinwheel injects +1 shard on first 3-star campaign win');
+  assert.equal(fullGame.session.progress.gearShards, shardsBefore + 1);
+});
+
+test('Cat House particle system triggers themed glows & sparkles on tech upgrades and renders cleanly across all Cat House UIs', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.addCoins(10000);
+
+  // 1. Upgrading Automatic Feeder emits glowing halos & orbs + glow aura around feeder node
+  assert.equal(game.houseParticles.length, 0);
+  game.buyHouseItem('feeder', { x: 110, y: 240 });
+  assert(game.houseParticles.length >= 20, 'feeder upgrade spawns burst + glow particles');
+  assert(game.houseParticles.some((p) => p.itemId === 'feeder' && p.kind === 'glow'), 'feeder spawns glowing aura halos');
+  assert(game.houseParticles.some((p) => p.itemId === 'feeder' && p.kind === 'ring'), 'feeder spawns expanding ring');
+  assert(game.getHouseNodeGlowAlpha('feeder') > 0.9, 'feeder activates node glow aura');
+  for (const p of game.houseParticles) {
+    assert(Math.abs(p.x - 110) <= 25 && Math.abs(p.y - 240) <= 25, 'particles spawn around tapped UI origin');
+  }
+
+  // Physics simulation steps positions and decays particles + glow TTLs cleanly
+  const sampleBefore = { x: game.houseParticles[10].x, y: game.houseParticles[10].y };
+  game.update(0.25);
+  assert(
+    game.houseParticles.some((p) => p.x !== sampleBefore.x || p.y !== sampleBefore.y),
+    'update(dt) advances particle motion',
+  );
+  for (let i = 0; i < 30; i++) game.update(0.15);
+  assert.equal(game.houseParticles.length, 0, 'expired particles clean up completely');
+  assert.equal(game.getHouseNodeGlowAlpha('feeder'), 0, 'expired node glow clears cleanly');
+
+  // 2. Progress through post -> lamp -> pinwheel (Star Windmill spawns star + sparkle particles)
+  game.buyHouseItem('post');
+  game.buyHouseItem('lamp');
+  game.houseParticles = [];
+  game.buyHouseItem('pinwheel');
+  assert(game.houseParticles.some((p) => p.itemId === 'pinwheel' && p.kind === 'star'), 'pinwheel spawns starry sparkles');
+  assert(game.houseParticles.some((p) => p.itemId === 'pinwheel' && p.kind === 'sparkle'), 'pinwheel spawns 4-point sparkles');
+  assert(game.getHouseNodeGlowAlpha('pinwheel') > 0.9);
+  const pinAnchor = game.getHouseAtticAnchor('pinwheel');
+  assert(
+    game.houseParticles.some((p) => Math.abs(p.x - pinAnchor.x) <= 15 && Math.abs(p.y - pinAnchor.y) <= 15),
+    'omitting tap origin defaults particles to attic furniture anchor',
+  );
+
+  // 3. Tapping owned furniture on Home triggers lighter interaction sparkles; Expansion & Prestige trigger bursts
+  game.houseParticles = [];
+  game.interactFurniture('feeder');
+  assert(game.houseParticles.length >= 6 && game.houseParticles.length <= 12, 'tapping owned furniture triggers subtle mini burst');
+  game.houseParticles = [];
+  game.buyHouseExpansion({ x: 260, y: 290 });
+  assert(game.houseParticles.some((p) => p.itemId === 'expansion'));
+  game.houseParticles = [];
+  game.buyPrestige({ x: 260, y: 410 });
+  assert(game.houseParticles.some((p) => p.itemId === 'prestige'));
+
+  // 4. CanvasRenderer draws Home, Workshop (station/tech/upgrade), and Tech Tree modal cleanly with particles & glows
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 28 });
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2500));
+
+  game.openWorkshop('house');
+  game.setHouseSubTab('station');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2600));
+  game.setHouseSubTab('tech');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2700));
+  game.setHouseSubTab('upgrade');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2800));
+
+  game.openTechTree();
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2900));
+
+  // 5. Reduced motion restricts bursts to a calm stationary glow halo
+  game.houseParticles = [];
+  game.session.progress.reducedMotion = true;
+  game.buyHouseItem('shelf');
+  assert.equal(game.houseParticles.length, 1);
+  assert.equal(game.houseParticles[0].kind, 'glow');
+  assert.equal(game.houseParticles[0].vx, 0);
+  assert.equal(game.houseParticles[0].vy, 0);
+});
+
+test('Town Order Log records completed daily orders in GameCore and renders log tab cleanly', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 28 });
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  // Empty log state renders cleanly with Go Today CTA
+  game.openDailyFeature();
+  assert.equal(game.dailyOrderTab, 'today');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 1000));
+  game.setDailyOrderTab('log');
+  assert.equal(game.dailyOrderTab, 'log');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 1100));
+  assert(renderer.includes('daily-tab-${tab.id}'));
+  assert(renderer.includes('drawDailyOrderLogBody'));
+  assert(renderer.includes('daily-log-go-today'));
+
+  // Complete daily stage 0 and confirm GameCore logs the neighbor order with power & weather
+  game.startRun('daily');
+  const lvl = game.session.level;
+  lvl.tiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+      game.session.rotate(idx);
+    }
+  });
+  assert.equal(game.session.phase, 'won');
+  const logView = game.getTownOrderLogView();
+  assert.equal(logView.summary.totalOrders, 1);
+  assert.equal(logView.entries[0].entry.day, '2026-12-05');
+  assert.equal(logView.entries[0].entry.stage, 0);
+  assert.equal(logView.entries[0].entry.power, game.runCoinsEarned);
+  assert(logView.entries[0].request && logView.entries[0].request.thankYou.length > 0);
+
+  // Add enough entries to test scroll bounds and populated rendering
+  for (let d = 1; d <= 6; d++) {
+    game.session.recordTownOrderLog({
+      day: `2026-11-0${d}`,
+      stage: d % 3,
+      requestId: game.getDailyTownRequests()[d % 3].id,
+      power: 30 + d,
+      shards: d % 3 === 2 ? 1 : 0,
+      weather: d % 2 === 0 ? 'rain' : 'snow',
+    });
+  }
+  game.openDailyFeature();
+  game.setDailyOrderTab('log');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 1200));
+  assert(game.dailyLogMaxScrollY > 0, 'multiple order log entries enable scrolling');
+  game.handleScroll(120);
+  assert(game.dailyLogScrollY > 0, 'mouse/touch scroll advances dailyLogScrollY cleanly');
+});
+
+test('Town Order completion triggers flying energy particles to Cat House Tech Tree and mild screen shake', () => {
+  const store = new Map<string, string>();
+  let vibrateCount = 0;
+  const sounds: string[] = [];
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: (name) => { sounds.push(name); },
+    vibrateLight: () => { vibrateCount += 1; },
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 28 });
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  // 1. Completing a daily Town Order queues transfer and triggers mild screen shake + haptic
+  game.startRun('daily');
+  const lvl = game.session.level;
+  lvl.tiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+      game.session.rotate(idx);
+    }
+  });
+  assert.equal(game.session.phase, 'won');
+  assert.equal(game.pendingOrderEnergyTransfer, true);
+  assert(game.shakeTtl > 0 && game.shakeTtl <= 0.2, 'mild screen shake triggers on order completion');
+  assert(vibrateCount >= 1, 'light haptic triggers on order completion');
+
+  // 2. Returning Home launches flying energy particles from Daily Order pill to Cat House Tech Tree icon
+  game.shakeTtl = 0;
+  game.openHome();
+  assert.equal(game.session.screen, 'home');
+  assert.equal(game.pendingOrderEnergyTransfer, false);
+  assert(game.orderEnergyParticles.length >= 10, 'energy particle stream spawns on Home return');
+  assert(game.shakeTtl > 0, 'mild screen shake triggers as energy launches to Tech Tree');
+
+  const homeDaily = game.getHomeDailyPillAnchor();
+  const homeTech = game.getHomeTechButtonAnchor();
+  assert.equal(game.orderEnergyParticles[0].targetKind, 'home-tech');
+  assert(Math.abs(game.orderEnergyParticles[0].sx - homeDaily.x) <= 20);
+  assert(Math.abs(game.orderEnergyParticles[0].tx - homeTech.x) <= 1);
+  assert(Math.abs(game.orderEnergyParticles[0].ty - homeTech.y) <= 1);
+
+  // Advance mid-flight & render both active comet trails and arrival sparks
+  for (let i = 0; i < 6; i++) {
+    game.update(0.06);
+    assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 1000 + i * 60));
+  }
+  assert(game.orderEnergyParticles.some((p) => p.trail.length >= 2), 'energy particles leave luminous comet trails');
+
+  let sawArrivalSparks = false;
+  for (let i = 0; i < 20; i++) {
+    game.update(0.06);
+    if (game.orderArrivalSparks.length > 0) {
+      sawArrivalSparks = true;
+      assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 1400 + i * 60));
+    }
+  }
+  assert(game.techButtonGlowTtl > 0, 'Cat House Tech Tree glows on particle arrival');
+  assert(sawArrivalSparks, 'arrival burst sparks trigger on Tech Tree impact');
+  assert(sounds.includes('spark'), 'spark arrival SFX plays when energy reaches Tech Tree');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2600));
+
+  // 3. Opening Town Order Log while a transfer is pending launches modal energy flight into daily-open-tech
+  game.pendingOrderEnergyTransfer = true;
+  game.shakeTtl = 0;
+  game.openDailyFeature();
+  game.setDailyOrderTab('log');
+  assert.equal(game.pendingOrderEnergyTransfer, false);
+  assert(game.orderEnergyParticles.some((p) => p.targetKind === 'modal-tech'));
+  assert(game.shakeTtl > 0, 'mild screen shake triggers inside Town Order Log view');
+  game.update(0.15);
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2900));
+  assert(renderer.includes('daily-open-tech'));
+  assert(renderer.includes('drawOrderEnergyParticles'));
+
+  // 4. Reduced motion suppresses screen shake while preserving subtle arrival glow
+  game.session.setReducedMotion(true);
+  game.orderEnergyParticles = [];
+  game.orderArrivalSparks = [];
+  game.shakeTtl = 0;
+  game.triggerOrderToTechTransfer('home');
+  assert.equal(game.shakeTtl, 0, 'reducedMotion disables screen shake');
+  assert.equal(game.orderEnergyParticles.length, 0, 'reducedMotion skips intense flight particles');
+  assert(game.techButtonGlowTtl > 0 && game.orderArrivalSparks.length === 1, 'reducedMotion keeps soft arrival pulse');
 });
 

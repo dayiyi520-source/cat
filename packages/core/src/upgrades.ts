@@ -28,7 +28,6 @@ export interface RunUpgradeDef {
 export const RUN_UPGRADES: readonly RunUpgradeDef[] = [
   { id: 'steps', icon: '👣', titleKey: 'upgradeSteps', descKey: 'upgradeStepsDesc' },
   { id: 'time', icon: '⏱', titleKey: 'upgradeTime', descKey: 'upgradeTimeDesc' },
-  { id: 'tool', icon: '🧰', titleKey: 'upgradeTool', descKey: 'upgradeToolDesc' },
   { id: 'power', icon: '⚡', titleKey: 'upgradePower', descKey: 'upgradePowerDesc' },
   { id: 'shield', icon: '🛡', titleKey: 'upgradeShield', descKey: 'upgradeShieldDesc' },
   { id: 'hint', icon: '💡', titleKey: 'upgradeHint', descKey: 'upgradeHintDesc' },

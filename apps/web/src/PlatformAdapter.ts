@@ -42,6 +42,7 @@ export interface PlatformAdapter {
   saveData(key: string, value: string): boolean;
   loadData(key: string): string | null;
   playSound(name: SoundName): void;
+  vibrateLight?(): void;
   setMuted(muted: boolean): void;
   requestFrame(callback: (timeMs: number) => void): number;
   loadImage(url: string): Promise<CanvasImageSource>;
@@ -490,6 +491,14 @@ export class WebPlatformAdapter implements PlatformAdapter {
         this.tone(880, 0.04, 0, 'triangle', 0.14);
         break;
     }
+  }
+
+  vibrateLight(): void {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(18);
+      }
+    } catch { /* haptic optional */ }
   }
 
   requestFrame(callback: (timeMs: number) => void): number {

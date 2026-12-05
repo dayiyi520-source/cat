@@ -142,12 +142,17 @@ export function resolveWeather(preset: WeatherPreset, nowMs = Date.now()): Weath
   return { preset: 'auto', timeOfDay: 'night', weather: daySlot % 2 === 0 ? 'rain' : 'clear' };
 }
 
-export function computeWeatherEffects(state: Pick<WeatherState, 'timeOfDay' | 'weather'>, hasWarmLamp: boolean): WeatherEffects {
+export function computeWeatherEffects(
+  state: Pick<WeatherState, 'timeOfDay' | 'weather'>,
+  hasWarmLamp: boolean,
+  weatherShieldPct = 0,
+): WeatherEffects {
+  const shielded = hasWarmLamp || weatherShieldPct > 0;
   if (state.weather === 'rain') {
     return {
-      efficiencyMultiplier: hasWarmLamp ? 1.25 : 1.12,
-      timeDeltaSec: hasWarmLamp ? 2 : -4,
-      timeTickScale: hasWarmLamp ? 0.94 : 1.06,
+      efficiencyMultiplier: shielded ? 1.25 : 1.12,
+      timeDeltaSec: shielded ? 2 : -4,
+      timeTickScale: shielded ? 0.94 : 1.06,
       toolSpeedScale: 1.28,
       pitDelta: 1,
       rockDelta: 0,
@@ -158,8 +163,8 @@ export function computeWeatherEffects(state: Pick<WeatherState, 'timeOfDay' | 'w
   }
   if (state.weather === 'snow') {
     return {
-      efficiencyMultiplier: hasWarmLamp ? 1.35 : 1.2,
-      timeDeltaSec: hasWarmLamp ? 7 : 5,
+      efficiencyMultiplier: shielded ? 1.35 : 1.2,
+      timeDeltaSec: shielded ? 7 : 5,
       timeTickScale: 0.85,
       toolSpeedScale: 1.12,
       pitDelta: 0,
@@ -171,7 +176,7 @@ export function computeWeatherEffects(state: Pick<WeatherState, 'timeOfDay' | 'w
   }
   if (state.timeOfDay === 'night') {
     return {
-      efficiencyMultiplier: hasWarmLamp ? 1.18 : 1.1,
+      efficiencyMultiplier: shielded ? 1.18 : 1.1,
       timeDeltaSec: 3,
       timeTickScale: 0.92,
       toolSpeedScale: 1.06,
