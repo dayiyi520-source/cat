@@ -2280,7 +2280,6 @@ export class CanvasRenderer {
       { id: 'home-endless', iconKind: 'endless', label: core.t('endless'), unlockLevel: 8, onTap: () => core.startRun('endless') },
       { id: 'home-workshop', iconKind: 'workshop', label: core.t('workshop'), unlockLevel: core.workshopUnlockLevel, onTap: () => core.openWorkshop('house') },
     ];
-    dockItems.push({ id: 'home-event', iconKind: 'event', label: core.t('eventShort'), unlockLevel: 0, onTap: () => core.openEvent() });
     const dockW = dockItems.length > 3 ? 72 : 84;
     const dockGap = dockItems.length > 3 ? 8 : 12;
     const dockStartX = (this.vw - (dockW * dockItems.length + dockGap * (dockItems.length - 1))) / 2;
@@ -7541,14 +7540,43 @@ export class CanvasRenderer {
   private drawToast(ctx: CanvasRenderingContext2D, core: GameCore, message: string): void {
     ctx.save();
     ctx.font = `800 12px ${FONT_FAMILY}`;
-    const tw = Math.min(340, Math.max(140, ctx.measureText(message).width + 28));
+    const maxW = Math.min(330, this.vw - 32);
+    const lines = this.wrapTextLines(ctx, message, maxW - 24, 3);
+    const lineH = 16;
+    const tw = Math.min(maxW, Math.max(140, Math.max(...lines.map((line) => ctx.measureText(line).width)) + 28));
+    const th = lines.length === 1 ? 32 : 16 + lines.length * lineH;
     const tx = (this.vw - tw) / 2;
-    const ty = core.session.screen === 'game' ? this.vh - 146 : this.vh - 206;
-    this.fillRoundRect(ctx, tx, ty, tw, 32, 16, 'rgba(20, 44, 68, 0.95)', '#90bce2', 1.4);
+    const ty = core.session.screen === 'game' ? this.vh - 146 - (th - 32) : this.vh - 206 - (th - 32);
+    this.fillRoundRect(ctx, tx, ty, tw, th, 16, 'rgba(20, 44, 68, 0.95)', '#90bce2', 1.4);
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
-    ctx.fillText(message, this.vw / 2, ty + 16.5, tw - 16);
+    const firstY = ty + th / 2 - ((lines.length - 1) * lineH) / 2 + 1;
+    lines.forEach((line, index) => ctx.fillText(line, this.vw / 2, firstY + index * lineH));
     ctx.restore();
+  }
+
+  private wrapTextLines(
+    ctx: CanvasRenderingContext2D,
+    message: string,
+    maxWidth: number,
+    maxLines: number,
+  ): string[] {
+    const lines: string[] = [];
+    for (const paragraph of message.split('\n')) {
+      let current = '';
+      for (const ch of Array.from(paragraph)) {
+        const test = current + ch;
+        if (current && ctx.measureText(test).width > maxWidth && lines.length < maxLines - 1) {
+          lines.push(current);
+          current = ch;
+        } else {
+          current = test;
+        }
+      }
+      if (current) lines.push(current);
+      if (lines.length >= maxLines) break;
+    }
+    return lines.slice(0, maxLines);
   }
 }
 

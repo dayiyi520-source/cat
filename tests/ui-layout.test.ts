@@ -51,7 +51,7 @@ test('GameCore, ResourceManager, CatVectorRenderer and CanvasRenderer are strict
 });
 
 test('CanvasRenderer renders all core screens, portrait controls, layered vector cat hero and tactical tools', () => {
-  for (const regionId of ['home-help', 'home-campaign', 'home-daily-cta', 'home-daily-sub', 'home-levels', 'home-endless', 'home-daily', 'home-workshop', 'home-weather', 'home-skylight', 'home-settings', 'res-share', 'res-home', 'house-expansion', 'house-prestige', 'home-progress', 'home-event', 'event-start', 'intro-next', 'top-home', 'act-hint', 'tool-wrench', 'tool-drill', 'tool-patch']) {
+  for (const regionId of ['home-help', 'home-campaign', 'home-daily-cta', 'home-daily-sub', 'home-levels', 'home-endless', 'home-daily', 'home-workshop', 'home-weather', 'home-skylight', 'home-settings', 'res-share', 'res-home', 'house-expansion', 'house-prestige', 'home-progress', 'intro-next', 'top-home', 'act-hint', 'tool-wrench', 'tool-drill', 'tool-patch']) {
     assert(renderer.includes(regionId), `Canvas hit-region ${regionId} is rendered`);
   }
   assert(!renderer.includes("id: 'hdr-home'"));
@@ -418,7 +418,7 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
   assert(!renderer.includes("if (weatherKind === 'rain' || theme === 'station'"), 'station no longer forces rain/lightning during sunny weather');
   assert(!renderer.includes('frameY + 6, 319, 32'), 'cat speech bubble no longer overlaps top of puzzle board');
   assert(renderer.includes('const bubbleY = this.vh - 150;'), 'cat speech bubble sits between board and bottom buttons');
-  assert(renderer.includes("const ty = core.session.screen === 'game' ? this.vh - 146 : this.vh - 206;"), 'toast sits cleanly below board in game view');
+  assert(renderer.includes("const ty = core.session.screen === 'game' ? this.vh - 146 - (th - 32) : this.vh - 206 - (th - 32);"), 'toast sits cleanly below board in game view and grows upward when wrapped');
 
   // 2. Behavioral verification in GameCore
   const store = new Map<string, string>();
@@ -1411,7 +1411,7 @@ test('Home CTA prioritizes Daily Work Orders while keeping Campaign and 4-item D
   uiRenderer.render(ctx, game, res, 1000);
   assert(drawnText.some((t) => t === '今日工单 0/3'));
   assert(drawnText.some((t) => t === '主线第 1 关'));
-  for (const dockId of ['home-levels', 'home-endless', 'home-workshop', 'home-event']) {
+  for (const dockId of ['home-levels', 'home-endless', 'home-workshop']) {
     assert(regions.has(dockId), `4-item dock preserves ${dockId}`);
   }
   assert(regions.get('home-daily-cta')!.h > regions.get('home-campaign')!.h, 'Daily CTA is primary button before 3/3');

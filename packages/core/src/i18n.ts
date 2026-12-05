@@ -266,7 +266,7 @@ const zh = {
   weeklyClaimToastOutfit: '{days}天全勤达成！解锁并穿戴【{item}】（+{power}电量 · +{shards}齿轮碎片）！',
   weeklyClaimToastRepeat: '{days}天全勤补给！获得 +{power}电量 · +{shards}齿轮碎片 · 【{tool}】×1！',
   weeklyDayDoneToast: '已完成第 {day} 天全勤打卡（当前 {done}/{max} 天）',
-  weeklyDayLockedToast: '每天通关 1 关可到达第 {day} 天（当前 {done}/{max} 天）；点下一个空白天可补签。',
+  weeklyDayLockedToast: '每天通关 1 关可到第 {day} 天（当前 {done}/{max}）\n点空白天可补签。',
   progressTitle: '成长手册',
   progressTabQuests: '新手任务',
   progressTabAchievements: '成就',
