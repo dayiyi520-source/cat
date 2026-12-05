@@ -2271,7 +2271,7 @@ export class CanvasRenderer {
     const clearedCount = meta.cleared;
     const dockItems: {
       id: string;
-      iconKind: 'levels' | 'endless' | 'workshop' | 'event';
+      iconKind: 'levels' | 'endless' | 'workshop' | 'event' | 'daily-progress';
       label: string;
       unlockLevel: number;
       onTap: () => void;
@@ -2279,6 +2279,7 @@ export class CanvasRenderer {
       { id: 'home-levels', iconKind: 'levels', label: core.t('levels'), unlockLevel: 0, onTap: () => core.openLevels() },
       { id: 'home-endless', iconKind: 'endless', label: core.t('endless'), unlockLevel: 8, onTap: () => core.startRun('endless') },
       { id: 'home-workshop', iconKind: 'workshop', label: core.t('workshop'), unlockLevel: core.workshopUnlockLevel, onTap: () => core.openWorkshop('house') },
+      { id: 'home-orders', iconKind: 'daily-progress', label: core.t('homeOrdersLabel'), unlockLevel: 0, onTap: () => core.openDailyFeature() },
     ];
     const dockW = dockItems.length > 3 ? 72 : 84;
     const dockGap = dockItems.length > 3 ? 8 : 12;
@@ -5048,10 +5049,10 @@ export class CanvasRenderer {
   }
 
   private drawDailyOrderModal(ctx: CanvasRenderingContext2D, core: GameCore, timeMs: number): void {
-    const mx = 16;
-    const my = this.vt + 20;
-    const mw = 343;
-    const mh = this.vh - my - 18;
+    const mx = 8;
+    const my = this.vt + 6;
+    const mw = this.vw - 16;
+    const mh = this.vh - my - 8;
     const p = core.session.progress;
     const dailyCleared = core.getDailyClearedCount();
     const dailyAllDone = dailyCleared >= 3;
@@ -5062,37 +5063,42 @@ export class CanvasRenderer {
     this.fillRoundRect(ctx, mx, my + 5, mw, mh, 16, '#284a6b');
     this.fillRoundRect(ctx, mx, my, mw, mh, 16, '#f4f9ff', '#80b1db', 2);
 
-    // Header + Compact Weekly Streak Pill
+    // Full-screen header
     ctx.textAlign = 'left';
-    ctx.font = `900 18.5px ${FONT_FAMILY}`;
-    this.drawOutlinedText(ctx, `${core.t('dailyListTitle')}`, mx + 16, my + 22, '#1e4e78', '#ffffff', 3);
+    ctx.font = `900 21px ${FONT_FAMILY}`;
+    this.drawOutlinedText(ctx, core.t('townOrdersTitle'), mx + 16, my + 24, '#1e4e78', '#ffffff', 3);
+    ctx.fillStyle = '#5a7891';
+    ctx.font = `700 10px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('townOrdersSubtitle'), mx + 16, my + 42);
 
-    this.fillRoundRect(ctx, mx + mw - 122, my + 12, 108, 21, 10.5, '#fff7ed', '#f59e0b', 1.2);
+    this.fillRoundRect(ctx, mx + mw - 122, my + 13, 108, 21, 10.5, '#fff7ed', '#f59e0b', 1.2);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#b45309';
     ctx.font = `800 10px ${FONT_FAMILY}`;
-    ctx.fillText(`${core.t('weeklyStreakPill', { days: weekly.weeklyStreak })}`, mx + mw - 68, my + 23, 98);
+    ctx.fillText(core.t('weeklyStreakPill', { days: weekly.weeklyStreak }), mx + mw - 68, my + 24, 98);
 
-    // 2-Tab Switcher: Today's Telegrams vs. Town Order Log
-    const tabY = my + 37;
-    const tabH = 24;
+    // Section tabs: Today / Log / Week / Arena
+    const tabY = my + 54;
+    const tabH = 26;
     const tabContainerW = mw - 24;
-    const tabW = (tabContainerW - 6) / 2;
+    const tabW = (tabContainerW - 9) / 4;
     this.fillRoundRect(ctx, mx + 12, tabY, tabContainerW, tabH, 9, '#dcebf9', '#b6d2ee', 1.0);
-    const dailyTabs: { id: 'today' | 'log'; label: string }[] = [
-      { id: 'today', label: `${core.t('dailyTabToday')}` },
-      { id: 'log', label: `${core.t('dailyTabLog', { count: logView.summary.totalOrders })}` },
+    const dailyTabs: { id: 'today' | 'log' | 'week' | 'arena'; label: string }[] = [
+      { id: 'today', label: core.t('dailyTabToday') },
+      { id: 'log', label: core.t('dailyTabLog', { count: logView.summary.totalOrders }) },
+      { id: 'week', label: core.t('dailyTabWeek') },
+      { id: 'arena', label: core.t('dailyTabArena') },
     ];
     dailyTabs.forEach((tab, idx) => {
       const tx = mx + 14 + idx * (tabW + 2);
-      const active = core.dailyOrderTab === tab.id;
+      const active = core.dailySection === tab.id;
       if (active) {
         this.fillRoundRect(ctx, tx, tabY + 2, tabW, tabH - 4, 7, '#ffffff', '#60a5fa', 1.2);
       }
       ctx.textAlign = 'center';
       ctx.fillStyle = active ? '#1e4e78' : '#577796';
-      ctx.font = `${active ? '900' : '700'} 10.5px ${FONT_FAMILY}`;
-      ctx.fillText(tab.label, tx + tabW / 2, tabY + tabH / 2 + 0.5, tabW - 8);
+      ctx.font = `${active ? '900' : '700'} 9px ${FONT_FAMILY}`;
+      ctx.fillText(tab.label, tx + tabW / 2, tabY + tabH / 2 + 0.5, tabW - 6);
       core.addRegion({
         id: `daily-tab-${tab.id}`,
         x: tx,
@@ -5100,19 +5106,32 @@ export class CanvasRenderer {
         w: tabW,
         h: tabH,
         cursor: 'pointer',
-        onTap: () => core.setDailyOrderTab(tab.id),
+        onTap: () => core.setDailySection(tab.id),
       });
     });
 
-    const logCloseBtnY = Math.min(my + 546, my + mh - 58);
-    if (core.dailyOrderTab === 'log') {
-      this.drawDailyOrderLogBody(ctx, core, mx, my + 67, mw, logCloseBtnY - 10 - (my + 67), logView);
+    const bodyY = my + 90;
+    const footerY = my + mh - 54;
+    if (core.dailySection === 'week') {
+      this.drawDailyWeekSection(ctx, core, mx, mw, bodyY, timeMs);
+      this.drawDailyModalFooter(ctx, core, mx, mw, footerY);
+      return;
+    }
+    if (core.dailySection === 'arena') {
+      this.drawDailyArenaSection(ctx, core, mx, mw, bodyY, timeMs);
+      this.drawDailyModalFooter(ctx, core, mx, mw, footerY);
+      return;
+    }
+
+    const logCloseBtnY = my + mh - 54;
+    if (core.dailySection === 'log') {
+      this.drawDailyOrderLogBody(ctx, core, mx, bodyY, mw, logCloseBtnY - 10 - bodyY, logView);
       this.drawDailyModalFooter(ctx, core, mx, mw, logCloseBtnY);
       return;
     }
 
     // Section 1: Today's 3 Neighbor Cat Telegrams (Town Requests) + Supply Box
-    const s1Y = my + 66;
+    const s1Y = bodyY;
     const s1H = 218;
     this.fillRoundRect(ctx, mx + 12, s1Y, mw - 24, s1H, 12, '#e8f3fe', '#9cc3e6', 1.5);
 
@@ -5211,6 +5230,23 @@ export class CanvasRenderer {
       ctx.lineTo(checkX + 6.5, checkY - 5);
       ctx.stroke();
     }
+
+    // End of today's section; week/arena live in their own tabs.
+    const todayCloseBtnY = my + mh - 54;
+    this.drawDailyModalFooter(ctx, core, mx, mw, todayCloseBtnY);
+    if (core.weeklyParticles.length > 0) {
+      ctx.save();
+      for (const wp of core.weeklyParticles) {
+        const alpha = Math.max(0, Math.min(1, (wp.ttl / wp.maxTtl) * 1.4));
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = wp.color;
+        ctx.beginPath();
+        ctx.arc(wp.x, wp.y, wp.size * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    return;
 
     // Daily 60s Circuit Arena entry banner
     const arenaY = s1Y + s1H + 6;
@@ -5516,6 +5552,343 @@ export class CanvasRenderer {
       }
       ctx.restore();
     }
+  }
+
+  private drawDailyWeekSection(
+    ctx: CanvasRenderingContext2D,
+    core: GameCore,
+    mx: number,
+    mw: number,
+    wkY: number,
+    timeMs: number,
+  ): void {
+    const p = core.session.progress;
+    const weekly = core.getWeeklyAttendanceState();
+    ctx.save();
+    const wkH = 192;
+    const sevenDayReady = weekly.weeklyStreak >= weekly.target;
+    const burst = weekly.goldenBurstRatio;
+    const goldPulse = p.reducedMotion ? 0.6 : 0.5 + 0.5 * Math.sin(timeMs * 0.006);
+
+    if (sevenDayReady || burst > 0) {
+      const auraAlpha = Math.min(0.65, (sevenDayReady ? 0.22 + 0.16 * goldPulse : 0) + burst * 0.45);
+      const auraPad = 3 + burst * 5;
+      this.fillRoundRect(
+        ctx,
+        mx + 12 - auraPad,
+        wkY - auraPad,
+        mw - 24 + auraPad * 2,
+        wkH + auraPad * 2,
+        14 + auraPad,
+        `rgba(251, 191, 36, ${auraAlpha.toFixed(3)})`,
+      );
+    }
+
+    this.fillRoundRect(
+      ctx,
+      mx + 12,
+      wkY,
+      mw - 24,
+      wkH,
+      12,
+      sevenDayReady ? '#fffbeb' : '#fffdf5',
+      sevenDayReady || burst > 0 ? '#fbbf24' : '#f59e0b',
+      sevenDayReady || burst > 0 ? 2.4 : 2,
+    );
+    this.fillRoundRect(ctx, mx + 14, wkY + 2, mw - 28, 28, 10, sevenDayReady ? '#fde68a' : '#fef3c7');
+
+    // Diagonal golden sheen sweep across the card on 7-day unlock
+    if ((sevenDayReady || burst > 0) && !p.reducedMotion) {
+      ctx.save();
+      this.roundRectPath(ctx, mx + 12, wkY, mw - 24, wkH, 12);
+      ctx.clip();
+      const sweepPos = ((timeMs * 0.00085) % 1.8) - 0.4;
+      const sx = mx + 12 + sweepPos * (mw - 24);
+      const sheen = ctx.createLinearGradient(sx - 44, wkY, sx + 44, wkY + wkH);
+      const peak = (0.14 + burst * 0.28).toFixed(3);
+      sheen.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      sheen.addColorStop(0.5, `rgba(254, 240, 138, ${peak})`);
+      sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(mx + 12, wkY, mw - 24, wkH);
+      ctx.restore();
+    }
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#92400e';
+    ctx.font = `900 12.5px ${FONT_FAMILY}`;
+    ctx.fillText(`${core.t('weeklyTitle')}`, mx + 22, wkY + 16.5);
+
+    this.fillRoundRect(ctx, mx + mw - 92, wkY + 6, 70, 20, 10, sevenDayReady ? '#ea580c' : '#d97706', '#ffffff', 1.2);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = `900 10.5px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('weeklyProgressCount', { done: weekly.weeklyStreak, max: weekly.target }), mx + mw - 57, wkY + 16.5);
+
+    // Rare Cat Engineer Outfit Showcase Row
+    const prevX = mx + 22;
+    const prevY = wkY + 35;
+    this.fillRoundRect(
+      ctx,
+      prevX,
+      prevY,
+      60,
+      60,
+      10,
+      sevenDayReady ? '#172554' : '#0f2942',
+      sevenDayReady || burst > 0 ? '#fde047' : '#fbbf24',
+      sevenDayReady || burst > 0 ? 2.2 : 1.6,
+    );
+    if (sevenDayReady || burst > 0) {
+      ctx.save();
+      this.roundRectPath(ctx, prevX + 2, prevY + 2, 56, 56, 8);
+      ctx.clip();
+      const sCx = prevX + 30;
+      const sCy = prevY + 30;
+      const rot = p.reducedMotion ? 0 : timeMs * 0.0012;
+      for (let r = 0; r < 8; r++) {
+        const a = rot + (Math.PI * 2 * r) / 8;
+        ctx.fillStyle = `rgba(253, 224, 71, ${(0.12 + 0.1 * goldPulse + burst * 0.16).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(sCx, sCy);
+        ctx.lineTo(sCx + Math.cos(a - 0.14) * 48, sCy + Math.sin(a - 0.14) * 48);
+        ctx.lineTo(sCx + Math.cos(a + 0.14) * 48, sCy + Math.sin(a + 0.14) * 48);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    this.drawCatSprite(ctx, 'celebrate', p.catAccessory, 'engineer', prevX, prevY - 1, 60, timeMs);
+    if ((sevenDayReady || burst > 0) && !p.reducedMotion) {
+      this.drawStarShape(ctx, prevX + 8, prevY + 10, 4 + burst * 1.8, 1.6, '#fef08a', '#d97706');
+      this.drawStarShape(ctx, prevX + 52, prevY + 12, 3.5 + burst * 1.8, 1.4, '#ffffff', '#f59e0b');
+    }
+
+    const wInfoX = mx + 92;
+    const wInfoW = mw - 112;
+    this.fillRoundRect(ctx, wInfoX, prevY + 1, 88, 16, 8, '#0284c7', '#bae6fd', 1);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = `800 9px ${FONT_FAMILY}`;
+    ctx.fillText(`${core.t('weeklyExclusiveBadge', { days: weekly.target })}`, wInfoX + 44, prevY + 9.5);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#1e3a5f';
+    ctx.font = `900 11.5px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('weeklyGrandLabel', { days: weekly.target, item: core.outfitName('engineer') }), wInfoX, prevY + 28, wInfoW);
+
+    ctx.fillStyle = weekly.midClaimed ? '#059669' : '#b45309';
+    ctx.font = `800 9.5px ${FONT_FAMILY}`;
+    const midPrefix = weekly.midClaimed ? ' ' : ' ';
+    ctx.fillText(
+      `${midPrefix}${core.t('weeklyMidMilestone', {
+        power: ECONOMY_CONFIG.weights.coins.weeklyMidMilestonePower,
+        shards: ECONOMY_CONFIG.weights.coins.weeklyMidMilestoneShards,
+      })}`,
+      wInfoX,
+      prevY + 43,
+      wInfoW,
+    );
+    ctx.fillStyle = '#5a7891';
+    ctx.font = `700 9.5px ${FONT_FAMILY}`;
+    ctx.fillText(
+      core.t('weeklyGrandGift', {
+        days: weekly.target,
+        power: ECONOMY_CONFIG.weights.coins.weeklyGrandPower,
+        shards: ECONOMY_CONFIG.weights.coins.weeklyGrandShards,
+      }),
+      wInfoX,
+      prevY + 57,
+      wInfoW,
+    );
+
+    // 7-Day Segmented Gradient Progress Bar (with smooth growth animation)
+    const barX = mx + 24;
+    const barY = wkY + 102;
+    const barW = mw - 48;
+    const barH = 16;
+    const barRatio = weekly.displayRatio;
+    const shownDays = weekly.isAnimating
+      ? Math.min(weekly.target, Math.max(0, Math.round(barRatio * weekly.target)))
+      : weekly.weeklyStreak;
+    this.drawSmelterProgressBar(
+      ctx,
+      barX,
+      barY,
+      barW,
+      barH,
+      barRatio,
+      `${shownDays}/${weekly.target}`,
+      9,
+      timeMs,
+      p.reducedMotion,
+    );
+
+    // Glowing surge tip while the progress bar smoothly grows
+    if (weekly.isAnimating && barRatio > 0.02 && !p.reducedMotion) {
+      const tipX = Math.min(barX + barW - 4, barX + barW * barRatio);
+      const tipY = barY + barH / 2;
+      const tipGlow = ctx.createRadialGradient(tipX, tipY, 2, tipX, tipY, 16);
+      tipGlow.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+      tipGlow.addColorStop(0.45, 'rgba(253, 224, 71, 0.85)');
+      tipGlow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = tipGlow;
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, 16, 0, Math.PI * 2);
+      ctx.fill();
+      this.drawStarShape(ctx, tipX, tipY - 11, 5, 2, '#fef08a', '#d97706');
+    }
+
+    // 7 Day Checkpoints below/along bar (read-only status nodes, NEVER enter levels)
+    for (let day = 1; day <= weekly.target; day++) {
+      const ratio = (day - 0.5) / weekly.target;
+      const nx = barX + barW * ratio;
+      const ny = barY + barH + 14;
+      const barPassed = !weekly.isAnimating || barRatio >= (day - 0.18) / weekly.target;
+      const reached = day <= weekly.weeklyStreak && barPassed;
+      const isGrand = day === weekly.target;
+      const isMid = day === weekly.midTarget;
+
+      if (reached && day === weekly.weeklyStreak && (weekly.isAnimating || burst > 0 || sevenDayReady)) {
+        const ringR = (isGrand ? 12 : 10.5) + (p.reducedMotion ? 1 : 2 * goldPulse);
+        ctx.fillStyle = `rgba(251, 191, 36, ${(0.28 + burst * 0.35).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(nx, ny, ringR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = reached ? (isGrand ? '#f59e0b' : '#10b981') : isGrand ? '#fef3c7' : isMid ? '#e0f2fe' : '#e2e8f0';
+      ctx.strokeStyle = reached ? (isGrand ? '#b45309' : '#047857') : isGrand ? '#d97706' : isMid ? '#0284c7' : '#94a3b8';
+      ctx.lineWidth = isGrand || isMid ? 1.8 : 1.2;
+      ctx.beginPath();
+      ctx.arc(nx, ny, isGrand ? 10 : 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = reached ? '#ffffff' : isGrand ? '#92400e' : '#334155';
+      ctx.textAlign = 'center';
+      if (reached) {
+        drawUiIcon(ctx, 'check', nx, ny, 10);
+      } else if (isGrand) {
+        drawUiIcon(ctx, 'shirt', nx, ny, 11);
+      } else if (isMid) {
+        drawUiIcon(ctx, 'gift', nx, ny, 10);
+      } else {
+        ctx.font = `900 8.5px ${FONT_FAMILY}`;
+        ctx.fillText(String(day), nx, ny + 0.5);
+      }
+
+      core.addRegion({
+        id: `daily-week-day-${day}`,
+        x: nx - 14,
+        y: ny - 14,
+        w: 28,
+        h: 28,
+        onTap: () => core.inspectWeeklyDay(day),
+      });
+    }
+
+    // Weekly Claim Button / Guidance
+    const wBtnX = mx + 24;
+    const wBtnY = wkY + 150;
+    const wBtnW = mw - 48;
+    const wBtnH = 34;
+    if (weekly.canClaim) {
+      this.drawSmelterForgeButton(
+        ctx,
+        wBtnX,
+        wBtnY,
+        wBtnW,
+        wBtnH,
+        17,
+        true,
+        `${core.t(weekly.outfitUnlocked ? 'weeklyClaimRepeatBtn' : 'weeklyClaimBtn')}`,
+        11.5,
+        timeMs,
+        p.reducedMotion,
+      );
+      core.addRegion({ id: 'daily-claim-weekly', x: wBtnX, y: wBtnY, w: wBtnW, h: wBtnH, onTap: () => core.claimWeeklyAttendance() });
+    } else if (weekly.canMakeup) {
+      this.fillRoundRect(ctx, wBtnX, wBtnY, wBtnW, wBtnH, 17, '#e0f2fe', '#0284c7', 1.8);
+      ctx.fillStyle = '#075985';
+      ctx.textAlign = 'center';
+      ctx.font = `900 11px ${FONT_FAMILY}`;
+      ctx.fillText(`${core.t('weeklyMakeupBtn')}`, wBtnX + wBtnW / 2, wBtnY + wBtnH / 2 + 0.5, wBtnW - 16);
+      core.addRegion({ id: 'daily-makeup', x: wBtnX, y: wBtnY, w: wBtnW, h: wBtnH, onTap: () => core.claimWeeklyMakeup() });
+    } else if (weekly.rewardClaimed) {
+      this.fillRoundRect(ctx, wBtnX, wBtnY, wBtnW, wBtnH, 17, '#d1fae5', '#10b981', 1.6);
+      ctx.fillStyle = '#065f46';
+      ctx.textAlign = 'center';
+      ctx.font = `800 10.5px ${FONT_FAMILY}`;
+      ctx.fillText(`${core.t('weeklyClaimedDone')}`, wBtnX + wBtnW / 2, wBtnY + wBtnH / 2 + 0.5, wBtnW - 16);
+    } else {
+      this.fillRoundRect(ctx, wBtnX, wBtnY, wBtnW, wBtnH, 12, '#f1f5f9', '#cbd5e1', 1.2);
+      ctx.fillStyle = '#475569';
+      ctx.textAlign = 'center';
+      ctx.font = `700 9.5px ${FONT_FAMILY}`;
+      ctx.fillText(core.t('weeklyStartHint'), wBtnX + wBtnW / 2, wBtnY + wBtnH / 2 + 0.5, wBtnW - 14);
+    }
+
+    ctx.restore();
+  }
+
+  private drawDailyArenaSection(
+    ctx: CanvasRenderingContext2D,
+    core: GameCore,
+    mx: number,
+    mw: number,
+    y: number,
+    timeMs: number,
+  ): void {
+    const info = core.getArenaDailyInfo();
+    const cardX = mx + 12;
+    const cardW = mw - 24;
+    this.fillRoundRect(ctx, cardX, y, cardW, 184, 14, '#eff6ff', '#3b82f6', 1.6);
+    drawUiIcon(ctx, 'clock', cardX + 26, y + 30, 24);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#1e3a8a';
+    ctx.font = `900 16px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('arenaEntryTitle'), cardX + 48, y + 26, cardW - 70);
+    ctx.fillStyle = '#3b82f6';
+    ctx.font = `700 10.5px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('arenaEntryOpen'), cardX + 48, y + 45, cardW - 70);
+
+    this.fillRoundRect(ctx, cardX + 16, y + 62, cardW - 32, 56, 10, '#ffffff', '#bfdbfe', 1.2);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = info.hasOfficialToday && info.bestSeconds !== null ? '#92400e' : '#64748b';
+    ctx.font = `900 14px ${FONT_FAMILY}`;
+    ctx.fillText(
+      info.hasOfficialToday && info.bestSeconds !== null
+        ? core.t('arenaEntryBest', {
+            sec: info.bestSeconds.toFixed(1),
+            moves: info.bestMoves ?? 0,
+            par: info.bestPar ?? 1,
+          })
+        : core.t('leaderboardArenaEmpty'),
+      cardX + cardW / 2,
+      y + 94,
+      cardW - 48,
+    );
+
+    this.fillRoundRect(ctx, cardX + 16, y + 130, cardW - 32, 40, 20, '#2563eb', '#1d4ed8', 1.4);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = `900 13px ${FONT_FAMILY}`;
+    ctx.fillText(
+      core.t(info.hasOfficialToday ? 'arenaPracticeBtn' : 'arenaStartBtn'),
+      cardX + cardW / 2,
+      y + 150,
+    );
+    core.addRegion({
+      id: 'daily-arena-start',
+      x: cardX + 16,
+      y: y + 128,
+      w: cardW - 32,
+      h: 44,
+      cursor: 'pointer',
+      onTap: () => core.startDailyArena(),
+    });
+    void timeMs;
   }
 
   private drawDailyOrderLogBody(

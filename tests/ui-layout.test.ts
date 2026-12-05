@@ -51,7 +51,7 @@ test('GameCore, ResourceManager, CatVectorRenderer and CanvasRenderer are strict
 });
 
 test('CanvasRenderer renders all core screens, portrait controls, layered vector cat hero and tactical tools', () => {
-  for (const regionId of ['home-help', 'home-campaign', 'home-daily-cta', 'home-daily-sub', 'home-levels', 'home-endless', 'home-daily', 'home-workshop', 'home-weather', 'home-skylight', 'home-settings', 'res-share', 'res-home', 'house-expansion', 'house-prestige', 'home-progress', 'intro-next', 'top-home', 'act-hint', 'tool-wrench', 'tool-drill', 'tool-patch']) {
+  for (const regionId of ['home-help', 'home-campaign', 'home-daily-cta', 'home-daily-sub', 'home-levels', 'home-endless', 'home-daily', 'home-workshop', 'home-orders', 'home-weather', 'home-skylight', 'home-settings', 'res-share', 'res-home', 'house-expansion', 'house-prestige', 'home-progress', 'intro-next', 'top-home', 'act-hint', 'tool-wrench', 'tool-drill', 'tool-patch']) {
     assert(renderer.includes(regionId), `Canvas hit-region ${regionId} is rendered`);
   }
   assert(!renderer.includes("id: 'hdr-home'"));
@@ -1411,7 +1411,7 @@ test('Home CTA prioritizes Daily Work Orders while keeping Campaign and 4-item D
   uiRenderer.render(ctx, game, res, 1000);
   assert(drawnText.some((t) => t === '今日工单 0/3'));
   assert(drawnText.some((t) => t === '主线第 1 关'));
-  for (const dockId of ['home-levels', 'home-endless', 'home-workshop']) {
+  for (const dockId of ['home-levels', 'home-endless', 'home-workshop', 'home-orders']) {
     assert(regions.has(dockId), `4-item dock preserves ${dockId}`);
   }
   assert(regions.get('home-daily-cta')!.h > regions.get('home-campaign')!.h, 'Daily CTA is primary button before 3/3');
@@ -1862,11 +1862,12 @@ test('daily 60s arena, same-seed friend challenge, share card, and honest no-clo
   assert(!regions.has('daily-arena-start'), 'Home does not clutter main screen with arena button');
 
   game.openDailyFeature();
+  game.setDailySection('arena');
   drawnText.length = 0;
   regions.clear();
   uiRenderer.render(ctx, game, res, 200);
-  assert(regions.has('daily-arena-start'), 'Daily Order modal exposes Arena entry');
-  assert(drawnText.some((t) => t.includes('今日 60 秒电路擂台')), 'Daily Order modal shows Arena title');
+  assert(regions.has('daily-arena-start'), 'Daily Order Arena tab exposes Arena entry');
+  assert(drawnText.some((t) => t.includes('今日 60 秒电路擂台')), 'Daily Order Arena tab shows Arena title');
 
   game.session.setOverlay('event');
   drawnText.length = 0;

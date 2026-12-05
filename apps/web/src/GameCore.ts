@@ -354,6 +354,7 @@ export class GameCore {
   progressTab: 'quests' | 'achievements' | 'collection' = 'quests';
   progressScrollY = 0;
   progressMaxScrollY = 0;
+  dailySection: 'today' | 'log' | 'week' | 'arena' = 'today';
   dailyOrderTab: 'today' | 'log' = 'today';
   dailyLogScrollY = 0;
   dailyLogMaxScrollY = 0;
@@ -1134,6 +1135,7 @@ export class GameCore {
     this.session.refreshDailyChallenge(today);
     this.session.refreshDailyBox(today);
     this.session.refreshEvent(today);
+    this.dailySection = 'today';
     this.dailyOrderTab = 'today';
     this.dailyLogScrollY = 0;
     this.session.setOverlay('daily');
@@ -1148,13 +1150,18 @@ export class GameCore {
     }
   }
 
-  setDailyOrderTab(tab: 'today' | 'log'): void {
+  setDailySection(section: 'today' | 'log' | 'week' | 'arena'): void {
     this.play('select');
-    this.dailyOrderTab = tab;
+    this.dailySection = section;
+    this.dailyOrderTab = section === 'log' ? 'log' : 'today';
     this.dailyLogScrollY = 0;
-    if (tab === 'log' && this.pendingOrderEnergyTransfer) {
+    if (section === 'log' && this.pendingOrderEnergyTransfer) {
       this.triggerOrderToTechTransfer('modal');
     }
+  }
+
+  setDailyOrderTab(tab: 'today' | 'log'): void {
+    this.setDailySection(tab);
   }
 
   getTownOrderLogView(): {
@@ -1419,21 +1426,18 @@ export class GameCore {
   }
 
   getDailyModalOrderAnchor(): { x: number; y: number } {
-    const mx = 16;
-    const my = this.viewportSafeTop + 20;
-    const mw = 343;
-    if (this.dailyOrderTab === 'log') {
-      return { x: mx + mw / 2, y: my + 67 + 88 + 42 };
-    }
-    return { x: mx + mw / 2, y: my + 66 + 180 };
+    const mx = 8;
+    const my = this.viewportSafeTop + 6;
+    const mw = this.viewportWidth - 16;
+    return { x: mx + mw / 2, y: my + 90 + 180 };
   }
 
   getDailyModalTechAnchor(): { x: number; y: number } {
-    const mx = 16;
-    const my = this.viewportSafeTop + 20;
-    const mw = 343;
-    const mh = this.viewportHeight - my - 18;
-    const footerY = Math.min(my + 546, my + mh - 58);
+    const mx = 8;
+    const my = this.viewportSafeTop + 6;
+    const mw = this.viewportWidth - 16;
+    const mh = this.viewportHeight - my - 8;
+    const footerY = my + mh - 54;
     const techBtnW = 154;
     return { x: mx + mw - 16 - techBtnW / 2, y: footerY + 23 };
   }
