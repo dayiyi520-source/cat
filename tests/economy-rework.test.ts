@@ -169,9 +169,9 @@ test('tools buy only with coins, gearShards stays active, and 4th hint uses ad-o
   assert.equal(game.session.usedHint, true);
   assert.equal(game.hintFreeLeft, 0);
 
-  // UI invariants: no coin hint button, ad button guarded by canAd, no deleted currencies rendered
+  // UI invariants: a coin fallback exists so campaign hints never depend on ads
   const renderer = read('apps/web/src/CanvasRenderer.ts');
-  assert(!renderer.includes('hint-ask-coins'));
+  assert(renderer.includes("id: 'hint-ask-coin'"));
   assert(!renderer.includes('toolFragments'));
   assert(!renderer.includes('hintFragments'));
   assert(!renderer.includes('hintCredits'));

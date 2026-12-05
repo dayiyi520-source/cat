@@ -11,6 +11,7 @@ import {
   ECONOMY_CONFIG, HOUSE_EXPANSION, PRESTIGE, WEEKLY_ATTENDANCE_TARGET, calculateDailyStageReward,
 } from '@circuit/core/economy';
 import { calendarDayDiff } from '@circuit/core/save';
+import { HINT_COIN_COST } from './GameCore';
 import type { GameCore } from './GameCore';
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH, SAFE_TOP } from './PlatformAdapter';
 import type { ResourceManager } from './ResourceManager';
@@ -4806,9 +4807,11 @@ export class CanvasRenderer {
 
   private drawHintAskModal(ctx: CanvasRenderingContext2D, core: GameCore): void {
     const mx = 22;
-    const my = 186;
+    const my = 174;
     const mw = 331;
-    const mh = 304;
+    const canAd = core.canWatchRewarded();
+    const canCoin = core.canBuyHintWithCoins();
+    const mh = canAd && canCoin ? 344 : 304;
     this.fillRoundRect(ctx, mx, my + 6, mw, mh, 16, '#284a6b');
     this.fillRoundRect(ctx, mx, my, mw, mh, 16, '#f4f9ff', '#ffd564', 2.4);
 
@@ -4821,13 +4824,13 @@ export class CanvasRenderer {
     ctx.font = `800 11.5px ${FONT_FAMILY}`;
     ctx.fillText(core.t('hintAskQuota', { free: core.hintFreeLeft, max: core.hintFreeMax }), mx + mw / 2, my + 68.5, 154);
 
-    const canAd = core.canWatchRewarded();
     ctx.fillStyle = '#5a7891';
     ctx.font = `700 12px ${FONT_FAMILY}`;
     this.drawWrappedText(
       ctx,
       core.t(canAd ? 'hintAskDesc' : 'hintAskDescNoAd', {
         ad: core.hintAdReward,
+        count: HINT_COIN_COST,
       }),
       mx + mw / 2,
       my + 104,
@@ -4836,16 +4839,25 @@ export class CanvasRenderer {
       3,
     );
 
+    const bw = 204;
+    const bh = 48;
+    const adY = my + 156;
+    const coinY = canAd ? adY + 58 : adY;
     if (canAd) {
-      const bw = 204;
-      const bh = 48;
-      const by = my + 166;
       const adX = mx + (mw - bw) / 2;
-      this.fillRoundRect(ctx, adX, by, bw, bh, 12, '#2d80c7', '#1a5284', 1.8);
+      this.fillRoundRect(ctx, adX, adY, bw, bh, 12, '#2d80c7', '#1a5284', 1.8);
       ctx.fillStyle = '#ffffff';
       ctx.font = `800 13.5px ${FONT_FAMILY}`;
-      ctx.fillText(core.t('hintAdBtn', { ad: core.hintAdReward }), adX + bw / 2, by + bh / 2 + 1, bw - 16);
-      core.addRegion({ id: 'hint-ask-ad', x: adX, y: by, w: bw, h: bh, onTap: () => { void core.watchHintAd(); } });
+      ctx.fillText(core.t('hintAdBtn', { ad: core.hintAdReward }), adX + bw / 2, adY + bh / 2 + 1, bw - 16);
+      core.addRegion({ id: 'hint-ask-ad', x: adX, y: adY, w: bw, h: bh, onTap: () => { void core.watchHintAd(); } });
+    }
+    if (canCoin) {
+      const coinX = mx + (mw - bw) / 2;
+      this.fillRoundRect(ctx, coinX, coinY, bw, bh, 12, '#ffd866', '#c58f23', 1.8);
+      ctx.fillStyle = '#6c430d';
+      ctx.font = `800 12.5px ${FONT_FAMILY}`;
+      ctx.fillText(core.t('hintCoinBtn', { count: HINT_COIN_COST }), coinX + bw / 2, coinY + bh / 2 + 1, bw - 16);
+      core.addRegion({ id: 'hint-ask-coin', x: coinX, y: coinY, w: bw, h: bh, onTap: () => core.buyHintWithCoins() });
     }
 
     this.drawModalCloseButton(ctx, core, 'hint-ask-close', mx + mw / 2, my + mh - 62, 175, 46);

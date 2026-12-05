@@ -1564,7 +1564,7 @@ test('Cat House Feed buffs render only when owned on Home and display active sta
   assert(game.catBubbleText.includes('猫窝加持：'));
 });
 
-test('Starter power grants +20 coins once after 5 campaign clears without feeder and enables purchasing feeder within 5-8 levels', () => {
+test('Starter power grants +30 coins once after 5 campaign clears without feeder and enables purchasing feeder within 5-8 levels', () => {
   const store = new Map<string, string>();
   const mockAdapter: PlatformAdapter = {
     getCanvas: () => ({} as never),
@@ -1615,27 +1615,27 @@ test('Starter power grants +20 coins once after 5 campaign clears without feeder
   }
   const coinsAfter4 = game.session.progress.coins;
 
-  // Clear level 5 -> starterPowerGranted flips true, +20 bonus granted on top of stage reward, cat bubble guides to feeder
+  // Clear level 5 -> starterPowerGranted flips true, +30 bonus granted on top of stage reward, cat bubble guides to feeder
   solveLevel(4);
   assert.equal(game.session.progress.starterPowerGranted, true);
-  assert.equal(game.catBubbleText, '猫窝启动资金 +20 电量，去点亮自动喂食器吧！');
-  assert.equal(game.session.progress.coins, coinsAfter4 + game.runCoinsEarned + 20);
+  assert.equal(game.catBubbleText, '猫窝启动资金 +30 电量，去点亮自动喂食器吧！');
+  assert.equal(game.session.progress.coins, coinsAfter4 + game.runCoinsEarned + 30);
   assert(game.session.progress.coins >= 60, `After 5 clears + starter power (${game.session.progress.coins}), player can afford feeder (60)`);
 
   // Returning Home displays the starter bubble and allows unlocking feeder immediately
   game.openHome();
-  assert.equal(game.catBubbleText, '猫窝启动资金 +20 电量，去点亮自动喂食器吧！');
+  assert.equal(game.catBubbleText, '猫窝启动资金 +30 电量，去点亮自动喂食器吧！');
   game.buyHouseItem('feeder');
   assert.equal(game.session.progress.house.includes('feeder'), true);
 
-  // Reloading from persisted storage preserves starterPowerGranted and never grants +20 twice
+  // Reloading from persisted storage preserves starterPowerGranted and never grants +30 twice
   const coinsAfterBuy = game.session.progress.coins;
   const reloaded = new GameCore(mockAdapter);
   assert.equal(reloaded.session.progress.starterPowerGranted, true);
   assert.equal(reloaded.checkStarterPowerGrant(), false);
   assert.equal(reloaded.session.progress.coins, coinsAfterBuy);
 
-  // Clearing 6th level never triggers duplicate +20 grant
+  // Clearing 6th level never triggers duplicate +30 grant
   solveLevel(5);
   assert.equal(game.checkStarterPowerGrant(), false);
 

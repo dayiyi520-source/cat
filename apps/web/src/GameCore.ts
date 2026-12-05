@@ -276,6 +276,8 @@ function hashStr(str: string): number {
 }
 
 export const WORKSHOP_UNLOCK_LEVEL = 5;
+export const HINT_COIN_COST = 20;
+export const STARTER_POWER_GRANT = 30;
 
 export class GameCore {
   readonly session: GameSession;
@@ -1966,10 +1968,10 @@ export class GameCore {
     const cleared = p.stars.filter((s, i) => s > 0 || p.bestMoves[i] !== null).length;
     if (cleared < WORKSHOP_UNLOCK_LEVEL) return false;
     p.starterPowerGranted = true;
-    this.session.addCoins(20);
+    this.session.addCoins(STARTER_POWER_GRANT);
     this.pendingStarterPowerBubble = true;
     this.showCatSpeech(this.t('starterPowerBubble'), 'celebrate', 5.0);
-    this.track('coin_gain', { amount: 20, source: 'starter_power' });
+    this.track('coin_gain', { amount: STARTER_POWER_GRANT, source: 'starter_power' });
     return true;
   }
 
@@ -3471,7 +3473,7 @@ export class GameCore {
     this.performHint('free');
   }
 
-  private performHint(source: 'free' | 'ad'): void {
+  private performHint(source: 'free' | 'ad' | 'coin'): void {
     this.armedTool = null;
     this.session.hintBusy = true;
     const rev = this.session.revision;
@@ -3499,6 +3501,23 @@ export class GameCore {
   openHintAsk(): void {
     this.play('select');
     this.session.setOverlay('hintAsk');
+  }
+
+  canBuyHintWithCoins(): boolean {
+    return (this.session.mode === 'campaign' || this.session.mode === 'endless')
+      && this.session.progress.coins >= HINT_COIN_COST;
+  }
+
+  buyHintWithCoins(): void {
+    if (!this.canBuyHintWithCoins()) {
+      this.showToast(this.t('needCoins', { count: Math.max(0, HINT_COIN_COST - this.session.progress.coins) }));
+      return;
+    }
+    if (!this.session.spendCoins(HINT_COIN_COST)) return;
+    this.session.addDailyHint(1);
+    this.session.setOverlay(null);
+    this.track('coin_spend', { amount: HINT_COIN_COST, source: 'hint' });
+    this.performHint('coin');
   }
 
   async watchHintAd(): Promise<void> {

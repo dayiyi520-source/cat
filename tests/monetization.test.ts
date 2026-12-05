@@ -166,13 +166,15 @@ test('share result uses the platform share sheet and reports failure gracefully'
   assert.equal(game.toastText, game.t('shareUnavailable'));
 });
 
-test('hint quota enforces 3 daily free hints and hides coin fallback when ads are unavailable', async () => {
+test('hint quota keeps a coin fallback so campaign hints do not depend on ads', async () => {
   const { game } = makeCore({ rewarded: false });
   game.session.load(0);
   game.session.progress.dailyHints = 0;
+  game.session.addCoins(20);
+  const before = game.session.progress.coins;
 
-  assert.equal('buyHintWithCoins' in game, false, 'coin-for-hint method removed');
   assert.equal(game.canWatchRewarded(), false);
+  assert.equal(game.canBuyHintWithCoins(), true);
 
   game.requestHint();
   assert.equal(game.session.overlay, 'hintAsk');
@@ -182,6 +184,11 @@ test('hint quota enforces 3 daily free hints and hides coin fallback when ads ar
   assert.equal(game.session.overlay, 'hintAsk');
   assert.equal(game.session.usedHint, false);
   assert.equal(game.toastText, game.t('adUnavailable'));
+
+  game.buyHintWithCoins();
+  assert.equal(game.session.overlay, null);
+  assert.equal(game.session.usedHint, true);
+  assert.equal(game.session.progress.coins, before - 20);
 });
 
 test('double reward falls back to Power when no rewarded ad exists', async () => {
