@@ -608,3 +608,67 @@ function attemptSeed(seed: number, options: GenerateOptions): Level | null {
     return null;
   }
 }
+
+export const ARENA_MEDIUM_OPTIONS: Readonly<GenerateOptions> = {
+  size: 5,
+  bulbs: 3,
+  obstacles: 1,
+  locked: 1,
+  bridges: 1,
+  links: 0,
+  rocks: 1,
+  pits: 1,
+  oneWay: 0,
+  color: false,
+  region: 1,
+};
+
+const arenaLevelCache = new Map<number, Level>();
+
+function normalizeArenaSeed(seed: number): number {
+  if (!Number.isFinite(seed)) return 1;
+  const n = Math.abs(Math.trunc(seed)) % 2147483646;
+  return n + 1;
+}
+
+function cloneLevel(level: Level, nameOverride?: string): Level {
+  return {
+    ...level,
+    name: nameOverride ?? level.name,
+    tiles: level.tiles.map((t) => ({ ...t })),
+    goals: [...level.goals],
+    ...(level.sources ? { sources: level.sources.map((s) => ({ ...s })) } : {}),
+    ...(level.goalColors ? { goalColors: [...level.goalColors] } : {}),
+  };
+}
+
+/** Deterministic daily Arena seed: hash('arena-' + dayKey). Identical on the same day across all clients. */
+export function arenaSeedForDay(dayKey: string): number {
+  const input = `arena-${dayKey}`;
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 2147483646) + 1;
+}
+
+/** Generate once and cache per seed, returning a fresh clone so board mutations cannot poison the cache. */
+export function generateArenaLevel(seed: number, name?: string): Level {
+  const normalized = normalizeArenaSeed(seed);
+  let cached = arenaLevelCache.get(normalized);
+  if (!cached) {
+    cached = generateLevel(normalized, {
+      ...ARENA_MEDIUM_OPTIONS,
+      id: 10000 + (normalized % 90000),
+      name: name ?? '今日 60 秒擂台',
+    });
+    arenaLevelCache.set(normalized, cached);
+  }
+  return cloneLevel(cached, name);
+}
+
+export function clearArenaLevelCache(): void {
+  arenaLevelCache.clear();
+}
+

@@ -35,6 +35,7 @@ function makeAdapter(rewardedOk: () => boolean, getNow: () => number = () => 1_7
     showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
+    shareChallenge: async () => false,
   };
 }
 

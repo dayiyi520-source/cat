@@ -169,3 +169,103 @@ export function drawShareCard(
   ctx.textAlign = 'center';
   ctx.fillText('猫咪小电工 · 来电了喵', width / 2, height - 18);
 }
+
+export interface ArenaShareCardData {
+  brand: string;
+  headline: string;
+  seconds: number;
+  moves: number;
+  par: number;
+  seed: number;
+  copyLine: string;
+  seedLabel: string;
+  isFriendChallenge?: boolean;
+  friendDeltaLine?: string;
+  accessory: string;
+  outfit: string;
+  pose: CatPoseId;
+}
+
+export function drawArenaShareCard(
+  ctx: CanvasRenderingContext2D,
+  data: ArenaShareCardData,
+  width = 640,
+  height = 512,
+): void {
+  const accent = data.isFriendChallenge ? '#38bdf8' : '#fbbf24';
+  circuitBackdrop(ctx, width, height, accent);
+
+  const pad = 26;
+  const pw = width - pad * 2;
+  const ph = height - pad * 2;
+  rounded(ctx, pad, pad, pw, ph, 28);
+  ctx.fillStyle = 'rgba(9, 24, 40, 0.82)';
+  ctx.fill();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Vector cat hero (reuses existing renderer, zero image assets)
+  drawVectorCat(ctx, {
+    pose: data.pose,
+    accessory: data.accessory,
+    outfit: data.outfit,
+    x: 42,
+    y: 146,
+    size: 266,
+    timeMs: 0,
+  });
+
+  const textX = 332;
+  const maxTextW = pw - (textX - pad) - 24;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#fde68a';
+  ctx.font = `800 19px ${FONT}`;
+  ctx.fillText(data.brand, textX, 96, maxTextW);
+
+  ctx.fillStyle = '#7dd3fc';
+  ctx.font = `700 15px ${FONT}`;
+  ctx.fillText(data.headline, textX, 128, maxTextW);
+
+  const secText = `${(Math.round(data.seconds * 10) / 10).toFixed(1)} 秒`;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `900 46px ${FONT}`;
+  ctx.fillText(secText, textX, 192, maxTextW);
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = `700 16px ${FONT}`;
+  ctx.fillText(`步数 ${data.moves} / 目标 ${data.par}`, textX, 232, maxTextW);
+
+  ctx.fillStyle = '#93c5fd';
+  ctx.font = `700 14px ${FONT}`;
+  ctx.fillText(data.seedLabel, textX, 260, maxTextW);
+
+  if (data.friendDeltaLine) {
+    rounded(ctx, textX, 282, maxTextW, 38, 12);
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.18)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.58)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = '#a7f3d0';
+    ctx.font = `800 14px ${FONT}`;
+    ctx.fillText(data.friendDeltaLine, textX + 14, 306, maxTextW - 28);
+  }
+
+  const bannerY = data.friendDeltaLine ? 336 : 302;
+  rounded(ctx, textX, bannerY, maxTextW, 74, 16);
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.15)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#fef3c7';
+  ctx.font = `800 15px ${FONT}`;
+  ctx.fillText(data.copyLine, textX + 16, bannerY + 42, maxTextW - 32);
+
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.55)';
+  ctx.font = `600 12px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.fillText('猫咪小电工 · 60 秒电路擂台', width / 2, height - 18);
+}
+

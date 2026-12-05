@@ -32,6 +32,64 @@ export interface OffscreenSurface {
   ctx: CanvasRenderingContext2D;
 }
 
+export interface ChallengeSharePayload {
+  seed: number;
+  seconds: number;
+  moves: number;
+}
+
+export interface LaunchChallengeQuery {
+  seed: number;
+  seconds: number | null;
+  moves: number | null;
+}
+
+export function parseChallengeQuery(
+  raw: Record<string, unknown> | URLSearchParams | string | null | undefined,
+): LaunchChallengeQuery | null {
+  if (!raw) return null;
+  let getParam: (key: string) => unknown;
+  if (typeof raw === 'string') {
+    const clean = raw.startsWith('?') ? raw.slice(1) : raw;
+    if (!clean) return null;
+    const params = new URLSearchParams(clean);
+    getParam = (k) => params.get(k);
+  } else if (typeof URLSearchParams !== 'undefined' && raw instanceof URLSearchParams) {
+    getParam = (k) => raw.get(k);
+  } else if (typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    getParam = (k) => obj[k];
+  } else {
+    return null;
+  }
+
+  const rawSeed = getParam('seed');
+  if (rawSeed === null || rawSeed === undefined || rawSeed === '') return null;
+  const seedNum = Number(rawSeed);
+  if (!Number.isFinite(seedNum) || seedNum <= 0 || seedNum > 2_147_483_647) return null;
+  const seed = Math.trunc(seedNum);
+
+  const rawTime = getParam('seconds') ?? getParam('score');
+  let seconds: number | null = null;
+  if (rawTime !== null && rawTime !== undefined && rawTime !== '') {
+    const parsed = Number(rawTime);
+    if (Number.isFinite(parsed) && parsed >= 0.1 && parsed <= 60) {
+      seconds = Math.round(parsed * 10) / 10;
+    }
+  }
+
+  const rawMoves = getParam('moves');
+  let moves: number | null = null;
+  if (rawMoves !== null && rawMoves !== undefined && rawMoves !== '') {
+    const parsed = Number(rawMoves);
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1_000_000) {
+      moves = Math.round(parsed);
+    }
+  }
+
+  return { seed, seconds, moves };
+}
+
 export interface PlatformAdapter {
   getCanvas(): CanvasMetrics;
   onTouchStart(handler: (pt: TouchPoint) => void): () => void;
@@ -66,6 +124,10 @@ export interface PlatformAdapter {
    * share sheet. Resolves false when the platform cannot share.
    */
   shareScoreCard(title: string, draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void): Promise<boolean>;
+  /** Share a same-seed challenge link/message; resolves false quietly if unavailable or cancelled. */
+  shareChallenge?(payload: ChallengeSharePayload): Promise<boolean>;
+  /** Optional launch/resume query containing a friend's shared seed/score. */
+  getLaunchChallenge?(): LaunchChallengeQuery | null;
 }
 
 export const LOGICAL_WIDTH = 375;
@@ -590,6 +652,41 @@ export class WebPlatformAdapter implements PlatformAdapter {
     try {
       await nav.share({ title, files: [file] });
       return true;
+    } catch {
+      return false;
+    }
+  }
+
+  getLaunchChallenge(): LaunchChallengeQuery | null {
+    try {
+      return parseChallengeQuery(window.location.search);
+    } catch {
+      return null;
+    }
+  }
+
+  async shareChallenge(payload: ChallengeSharePayload): Promise<boolean> {
+    try {
+      const secText = (Math.round(payload.seconds * 10) / 10).toFixed(1);
+      const urlObj = new URL(window.location.href);
+      urlObj.searchParams.set('seed', String(Math.trunc(payload.seed)));
+      urlObj.searchParams.set('seconds', secText);
+      urlObj.searchParams.set('moves', String(Math.max(0, Math.round(payload.moves))));
+      const shareUrl = urlObj.toString();
+      const title = `我在 ${secText} 秒点亮了全城，来挑战同一条电路！`;
+      const nav = navigator as Navigator & {
+        share?: (data: { title?: string; text?: string; url?: string }) => Promise<void>;
+        clipboard?: { writeText?: (text: string) => Promise<void> };
+      };
+      if (typeof nav.share === 'function') {
+        await nav.share({ title, text: title, url: shareUrl });
+        return true;
+      }
+      if (nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+        await nav.clipboard.writeText(shareUrl);
+        return true;
+      }
+      return false;
     } catch {
       return false;
     }

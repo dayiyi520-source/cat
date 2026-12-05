@@ -1,5 +1,5 @@
 import { LEVELS, LEVELS_PER_REGION } from '@circuit/core/campaign';
-import { endlessStageProfile, generateLevel } from '@circuit/core/generate';
+import { arenaSeedForDay, endlessStageProfile, generateArenaLevel, generateLevel } from '@circuit/core/generate';
 import {
   ACCESSORY_NAMES, CAMPAIGN_NARRATIVE_LINES, CAT_SCENE_LINES, levelName, OUTFIT_NAMES, POSE_NAMES, REGION_NAMES,
   SKIN_NAMES, text,
@@ -36,14 +36,14 @@ import type { RunUpgradeId, RunUpgradeState } from '@circuit/core/upgrades';
 import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, claimableGoals, goalState } from '@circuit/core/goals';
 import type { GoalReward } from '@circuit/core/goals';
 import { SEASONAL_EVENTS, activeEvent, eventWindow, nextEventWindow, upcomingEvents } from '@circuit/core/events';
-import { drawShareCard } from './ShareCard';
+import { drawArenaShareCard, drawShareCard } from './ShareCard';
 import {
   calculateCampaignStageReward, calculateDailyStageReward, calculateEndlessStageReward, ECONOMY_WEIGHTS, HOUSE_EXPANSION, PRESTIGE,
   WEEKLY_ATTENDANCE_TARGET, WEEKLY_MID_MILESTONE_DAY,
 } from '@circuit/core/economy';
 import { findHint } from '@circuit/core/solver';
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH, SAFE_TOP } from './PlatformAdapter';
-import type { PlatformAdapter, SoundName, TouchPoint } from './PlatformAdapter';
+import type { LaunchChallengeQuery, PlatformAdapter, SoundName, TouchPoint } from './PlatformAdapter';
 import type { CatToolActionState, CatToolId, CatWeatherMood } from './CatVectorRenderer';
 
 export interface ToolSequenceState {
@@ -375,6 +375,12 @@ export class GameCore {
   doubleClaimed = false;
   dailyStageWeather: WeatherPreset | null = null;
   dailyBoxClaimReward: { power: number; fragments: number } | null = null;
+  arenaChallengeSeed: number | null = null;
+  arenaFriendTarget: LaunchChallengeQuery | null = null;
+  arenaElapsedSeconds = 0;
+  arenaIsOfficialClear = false;
+  arenaIsPracticeClear = false;
+  private handledChallengeKey = '';
   private firstClearBeforeWin = true;
   private pendingOverlay: 'result' | 'fail' | null = null;
   private pendingOverlayTtl = 0;
@@ -446,6 +452,7 @@ export class GameCore {
       coins: this.session.progress.coins,
     });
     this.session.subscribe((change) => this.onSessionChange(change));
+    this.applyLaunchChallenge();
   }
 
   advanceIntro(): void {
@@ -792,6 +799,9 @@ export class GameCore {
       this.runShardsEarned = 0;
       this.runToolEarned = null;
       this.runNewRecord = false;
+      this.arenaElapsedSeconds = 0;
+      this.arenaIsOfficialClear = false;
+      this.arenaIsPracticeClear = false;
       this.particles = [];
       this.tilePopAt = {};
       this.litAt = {};
@@ -810,7 +820,13 @@ export class GameCore {
         const storyLine = !this.session.running && this.session.levelIndex >= 0 && this.session.levelIndex < CAMPAIGN_NARRATIVE_LINES.length
           ? CAMPAIGN_NARRATIVE_LINES[this.session.levelIndex]
           : '';
-        if (this.session.mode === 'daily') {
+        if (this.session.mode === 'arena') {
+          this.showCatSpeech(
+            this.t(this.arenaFriendTarget ? 'friendIntroBubble' : 'arenaIntroBubble'),
+            this.arenaFriendTarget ? 'wave' : 'celebrate',
+            4.4,
+          );
+        } else if (this.session.mode === 'daily') {
           const weatherText = `${this.weatherLabel()} · ${this.weatherBackdropDesc()}`;
           const line = buffText ? `${weatherText}｜${buffText}` : weatherText;
           this.showCatSpeech(line, 'salute', buffText ? 4.4 : 3.6);
@@ -952,7 +968,30 @@ export class GameCore {
             this.session.applyTechEnergyBonus(20 + this.session.run.stage * 10) * this.prestigePowerMultiplier(),
           );
           this.session.markEventClear(this.session.run.stage, this.adapter.getDayKey());
-        } else {
+        } else if (this.session.run.kind === 'arena') {
+          const remaining = this.session.timeLeft ?? 0;
+          const elapsed = Math.max(0.1, Math.min(60, Math.round((60 - remaining) * 10) / 10));
+          this.arenaElapsedSeconds = elapsed;
+          this.runCoinsEarned = 0;
+          if (!this.isFriendChallenge()) {
+            const rec = this.session.recordArenaOfficialResult(
+              this.adapter.getDayKey(),
+              elapsed,
+              this.session.moves,
+              this.session.level.par,
+            );
+            this.arenaIsOfficialClear = rec.recordedOfficial;
+            this.arenaIsPracticeClear = !rec.recordedOfficial;
+          }
+          this.track('arena_clear', {
+            seed: this.arenaChallengeSeed ?? this.runSeed,
+            sec: elapsed,
+            moves: this.session.moves,
+            par: this.session.level.par,
+            official: this.arenaIsOfficialClear,
+            friend: this.isFriendChallenge(),
+          });
+        } else if (this.session.run.kind === 'daily') {
           const prevWeekly = this.session.progress.weeklyStreak;
           const stageIdx = Math.max(0, Math.min(2, this.session.run.stage));
           const today = this.adapter.getDayKey();
@@ -994,7 +1033,9 @@ export class GameCore {
             this.track('daily_clear', { stages: 3, streak: this.session.progress.dailyStreak });
           }
         }
-        this.session.addCoins(this.runCoinsEarned);
+        if (this.runCoinsEarned > 0) {
+          this.session.addCoins(this.runCoinsEarned);
+        }
       } else {
         const mods = this.session.computeStageModifiers({
           steps: null,
@@ -1022,7 +1063,9 @@ export class GameCore {
         hint: this.session.usedHint ? 1 : 0,
         sec: Math.max(0, Math.round((this.adapter.now() - this.levelStartedAt) / 1000)),
       });
-      this.track('coin_gain', { amount: this.runCoinsEarned, source: 'clear' });
+      if (this.runCoinsEarned > 0) {
+        this.track('coin_gain', { amount: this.runCoinsEarned, source: 'clear' });
+      }
       this.pendingOverlay = 'result';
       this.pendingOverlayTtl = this.session.progress.reducedMotion ? 0.08 : 0.55;
     }
@@ -2359,7 +2402,7 @@ export class GameCore {
     // Run countdown clock (paused briefly during active tool strike, scaled by dynamic weather)
     const awaitingToolStrike = Boolean(this.toolSequence && !this.toolSequence.applied);
     if (!awaitingToolStrike && this.session.running && this.session.phase === 'playing' && this.session.timeLeft !== null) {
-      const tickScale = this.getWeatherEffects().timeTickScale;
+      const tickScale = this.session.mode === 'arena' ? 1 : this.getWeatherEffects().timeTickScale;
       this.session.tick(dt * tickScale);
       if (this.session.phase === 'playing' && this.session.overlay === null && this.session.timeLeft !== null && this.session.timeLeft <= 5 && this.session.timeLeft > 0) {
         const sec = Math.ceil(this.session.timeLeft);
@@ -2503,6 +2546,8 @@ export class GameCore {
     this.toolSequence = null;
     this.dailyStageWeather = null;
     this.dailyBoxClaimReward = null;
+    this.arenaFriendTarget = null;
+    this.arenaChallengeSeed = null;
     if (this.session.running) this.session.endRun(true);
     else this.session.openHome();
     this.checkStarterPowerGrant();
@@ -2872,6 +2917,57 @@ export class GameCore {
       this.getWeatherEffects().efficiencyMultiplier,
       today,
     );
+    this.applyLaunchChallenge();
+  }
+
+  private applyLaunchChallenge(): void {
+    const query = this.adapter.getLaunchChallenge?.();
+    if (!query || !Number.isFinite(query.seed) || query.seed <= 0) return;
+    const key = `${query.seed}:${query.seconds ?? ''}:${query.moves ?? ''}`;
+    if (this.handledChallengeKey === key && this.session.mode === 'arena') return;
+    this.handledChallengeKey = key;
+    if (!this.session.progress.onboarded) {
+      this.session.progress.onboarded = true;
+      this.session.persistNow();
+    }
+    this.startFriendChallenge(query.seed, query.seconds, query.moves);
+  }
+
+  getArenaDailyInfo(): {
+    day: string;
+    seed: number;
+    hasOfficialToday: boolean;
+    bestSeconds: number | null;
+    bestMoves: number | null;
+    bestPar: number | null;
+  } {
+    const today = this.adapter.getDayKey();
+    const p = this.session.progress;
+    const hasOfficialToday = p.arenaDay === today && p.arenaBestSeconds !== null;
+    return {
+      day: today,
+      seed: arenaSeedForDay(today),
+      hasOfficialToday,
+      bestSeconds: hasOfficialToday ? p.arenaBestSeconds : null,
+      bestMoves: hasOfficialToday ? p.arenaBestMoves : null,
+      bestPar: hasOfficialToday ? p.arenaBestPar : null,
+    };
+  }
+
+  isFriendChallenge(): boolean {
+    return this.session.mode === 'arena' && this.arenaFriendTarget !== null;
+  }
+
+  getFriendComparison(): { deltaSeconds: number; text: string } | null {
+    if (!this.arenaFriendTarget || this.arenaFriendTarget.seconds === null) return null;
+    const rawDelta = Math.round((this.arenaElapsedSeconds - this.arenaFriendTarget.seconds) * 10) / 10;
+    if (Math.abs(rawDelta) < 0.05) {
+      return { deltaSeconds: 0, text: this.t('friendTie') };
+    }
+    if (rawDelta < 0) {
+      return { deltaSeconds: rawDelta, text: this.t('friendFaster', { sec: Math.abs(rawDelta).toFixed(1) }) };
+    }
+    return { deltaSeconds: rawDelta, text: this.t('friendSlower', { sec: rawDelta.toFixed(1) }) };
   }
 
   private shareStats() {
@@ -2885,7 +2981,44 @@ export class GameCore {
     };
   }
 
-  async shareResult(): Promise<void> {
+  async shareResult(): Promise<boolean> {
+    if (this.session.mode === 'arena') {
+      const sec = this.arenaElapsedSeconds > 0
+        ? this.arenaElapsedSeconds
+        : Math.max(0.1, Math.min(60, Math.round((60 - (this.session.timeLeft ?? 0)) * 10) / 10));
+      const secStr = sec.toFixed(1);
+      const seed = this.arenaChallengeSeed ?? arenaSeedForDay(this.adapter.getDayKey());
+      const title = this.t('arenaShareTitle', { sec: secStr });
+      const comp = this.getFriendComparison();
+      const data = {
+        brand: this.t('gameTitle'),
+        headline: this.isFriendChallenge() ? this.t('friendWinTitle') : this.t('arenaWinTitle'),
+        seconds: sec,
+        moves: this.session.moves,
+        par: this.session.level.par,
+        seed,
+        copyLine: this.t('arenaShareBanner', { sec: secStr }),
+        seedLabel: this.t('arenaShareSeed', { seed }),
+        isFriendChallenge: this.isFriendChallenge(),
+        friendDeltaLine: comp?.text,
+        accessory: this.session.progress.catAccessory,
+        outfit: this.session.progress.catOutfit,
+        pose: this.session.progress.catVictoryPose,
+      };
+      this.track('share', {
+        mode: 'arena',
+        seed,
+        sec,
+        moves: this.session.moves,
+      });
+      const ok = await this.adapter.shareScoreCard(
+        title,
+        (ctx, width, height) => drawArenaShareCard(ctx, data, width, height),
+      );
+      if (!ok) this.showToast(this.t('shareUnavailable'));
+      return ok;
+    }
+
     const stats = this.shareStats();
     const stars = this.session.earned || this.getAttemptStars();
     const level = this.localizedLevel();
@@ -2916,6 +3049,34 @@ export class GameCore {
       (ctx, width, height) => drawShareCard(ctx, data, width, height),
     );
     if (!ok) this.showToast(this.t('shareUnavailable'));
+    return ok;
+  }
+
+  async shareArenaChallenge(): Promise<boolean> {
+    const sec = this.arenaElapsedSeconds > 0
+      ? this.arenaElapsedSeconds
+      : Math.max(0.1, Math.min(60, Math.round((60 - (this.session.timeLeft ?? 0)) * 10) / 10));
+    const seed = this.arenaChallengeSeed ?? arenaSeedForDay(this.adapter.getDayKey());
+    const moves = this.session.moves;
+    this.track('share_challenge', {
+      seed,
+      sec,
+      moves,
+      friend: this.isFriendChallenge(),
+    });
+    try {
+      const ok = this.adapter.shareChallenge
+        ? await this.adapter.shareChallenge({ seed, seconds: sec, moves })
+        : false;
+      if (ok) {
+        this.showToast(this.t('challengeSent'));
+      } else {
+        this.showToast(this.t('challengeUnavailable'));
+      }
+      return ok;
+    } catch {
+      return false;
+    }
   }
 
   openHelp(): void {
@@ -2951,6 +3112,10 @@ export class GameCore {
   }
 
   startRun(kind: RunKind): void {
+    if (kind === 'arena') {
+      this.startDailyArena();
+      return;
+    }
     this.play('select');
     this.armedTool = null;
     this.runFreeReviveUsed = false;
@@ -2959,6 +3124,8 @@ export class GameCore {
     this.runUpgradeState = createRunUpgradeState();
     this.upgradeChoices = [];
     this.dailyBoxClaimReward = null;
+    this.arenaFriendTarget = null;
+    this.arenaChallengeSeed = null;
     const today = this.adapter.getDayKey();
     if (kind === 'daily') {
       this.session.refreshDailyChallenge(today);
@@ -2987,6 +3154,69 @@ export class GameCore {
       this.session.startRun('endless', plan.level, { steps: plan.steps, time: plan.time }, 0);
     }
     this.trackLevelStart();
+  }
+
+  startDailyArena(): void {
+    this.play('select');
+    this.armedTool = null;
+    this.toolSequence = null;
+    this.dailyStageWeather = null;
+    this.dailyBoxClaimReward = null;
+    this.runFreeReviveUsed = false;
+    this.runUpgradeRerollUsed = false;
+    this.bulbStepRefundedThisStage = 0;
+    this.runUpgradeState = createRunUpgradeState();
+    this.upgradeChoices = [];
+    const today = this.adapter.getDayKey();
+    const seed = arenaSeedForDay(today);
+    this.runSeed = seed;
+    this.runModifier = 'none';
+    this.arenaChallengeSeed = seed;
+    this.arenaFriendTarget = null;
+    this.arenaElapsedSeconds = 0;
+    this.arenaIsOfficialClear = false;
+    this.arenaIsPracticeClear = false;
+    const level = generateArenaLevel(seed, this.t('arenaLevelName'));
+    this.session.startRun('arena', level, { steps: null, time: 60 }, 1, 0);
+    this.track('arena_start', { seed, friend: false });
+    this.trackLevelStart();
+  }
+
+  startFriendChallenge(seed: number, friendSeconds: number | null = null, friendMoves: number | null = null): void {
+    this.play('select');
+    this.armedTool = null;
+    this.toolSequence = null;
+    this.dailyStageWeather = null;
+    this.dailyBoxClaimReward = null;
+    this.runFreeReviveUsed = false;
+    this.runUpgradeRerollUsed = false;
+    this.bulbStepRefundedThisStage = 0;
+    this.runUpgradeState = createRunUpgradeState();
+    this.upgradeChoices = [];
+    const safeSeed = Math.max(1, Math.trunc(seed));
+    this.runSeed = safeSeed;
+    this.runModifier = 'none';
+    this.arenaChallengeSeed = safeSeed;
+    this.arenaFriendTarget = { seed: safeSeed, seconds: friendSeconds, moves: friendMoves };
+    this.arenaElapsedSeconds = 0;
+    this.arenaIsOfficialClear = false;
+    this.arenaIsPracticeClear = false;
+    const level = generateArenaLevel(safeSeed, this.t('friendChallengeLevelName'));
+    this.session.startRun('arena', level, { steps: null, time: 60 }, 1, 0);
+    this.track('arena_start', { seed: safeSeed, friend: true });
+    this.trackLevelStart();
+  }
+
+  retryArena(): void {
+    if (this.arenaFriendTarget) {
+      this.startFriendChallenge(
+        this.arenaFriendTarget.seed,
+        this.arenaFriendTarget.seconds,
+        this.arenaFriendTarget.moves,
+      );
+      return;
+    }
+    this.startDailyArena();
   }
 
   private trackLevelStart(): void {
@@ -3548,6 +3778,14 @@ export class GameCore {
   getLevelSubtitle(): string {
     const level = this.session.level;
     if (this.session.running && this.session.run) {
+      if (this.session.run.kind === 'arena') {
+        if (this.arenaFriendTarget) {
+          return this.arenaFriendTarget.seconds !== null
+            ? this.t('friendHudSub', { sec: this.arenaFriendTarget.seconds.toFixed(1) })
+            : this.t('friendHudSubNoTime');
+        }
+        return this.t('arenaHudSub');
+      }
       if (this.session.run.kind === 'daily') {
         return '';
       }

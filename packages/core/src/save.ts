@@ -171,6 +171,10 @@ export interface Progress {
   activeDays: string[];
   townOrderLog: TownOrderLogEntry[];
   starterPowerGranted: boolean;
+  arenaDay: string;
+  arenaBestSeconds: number | null;
+  arenaBestMoves: number | null;
+  arenaBestPar: number | null;
 }
 
 export const DAILY_HINTS = 3;
@@ -306,6 +310,10 @@ export function defaultProgress(): Progress {
     activeDays: [],
     townOrderLog: [],
     starterPowerGranted: false,
+    arenaDay: '',
+    arenaBestSeconds: null,
+    arenaBestMoves: null,
+    arenaBestPar: null,
   };
 }
 
@@ -389,6 +397,12 @@ export function parseProgress(raw: string | null): Progress {
     if (typeof data.installDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.installDay)) base.installDay = data.installDay;
     base.onboarded = data.onboarded === true;
     base.starterPowerGranted = data.starterPowerGranted === true;
+    if (typeof data.arenaDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.arenaDay)) base.arenaDay = data.arenaDay;
+    if (typeof data.arenaBestSeconds === 'number' && Number.isFinite(data.arenaBestSeconds) && data.arenaBestSeconds >= 0.1 && data.arenaBestSeconds <= 60) {
+      base.arenaBestSeconds = Math.round(data.arenaBestSeconds * 10) / 10;
+    }
+    if (integer(data.arenaBestMoves, 0, 1_000_000)) base.arenaBestMoves = data.arenaBestMoves;
+    if (integer(data.arenaBestPar, 1, 9999)) base.arenaBestPar = data.arenaBestPar;
     if (integer(data.totalDailyStages, 0, 1_000_000)) base.totalDailyStages = data.totalDailyStages;
     if (integer(data.totalToolsUsed, 0, 1_000_000)) base.totalToolsUsed = data.totalToolsUsed;
     if (Array.isArray(data.questClaimed)) {

@@ -7,6 +7,8 @@ import { CanvasRenderer } from '../apps/web/src/CanvasRenderer';
 import { GameCore } from '../apps/web/src/GameCore';
 import type { PlatformAdapter, SoundName } from '../apps/web/src/PlatformAdapter';
 import { ResourceManager } from '../apps/web/src/ResourceManager';
+import { drawArenaShareCard } from '../apps/web/src/ShareCard';
+import { arenaSeedForDay } from '../packages/core/src/generate';
 import { ECONOMY_WEIGHTS } from '../packages/core/src/economy';
 import type { CatPoseId } from '../packages/core/src/save';
 
@@ -211,6 +213,7 @@ test('Dedicated drill, wrench, and screwdriver tool sequences keep tools above h
     showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
+    shareChallenge: async () => false,
   };
 
   const game = new GameCore(mockAdapter);
@@ -758,6 +761,7 @@ test('Cat House Tech Tree injects +1 step, +15% energy, weather shield, obstacle
       showInterstitial: () => {},
       onShow: () => () => {},
       shareScoreCard: async () => false,
+      shareChallenge: async () => false,
     };
     const g = new GameCore(mockAdapter);
     g.ready = true;
@@ -1782,6 +1786,226 @@ test('Daily order district loop, HUD active buffs (max 2), tech connection toast
   game.loadLevel(9);
   assert(game.catBubbleText.includes('街角') && game.catBubbleText.includes('猫窝工坊'), 'Level 10 concludes 街角 and guides to 猫窝工坊');
 });
+
+test('daily 60s arena, same-seed friend challenge, share card, and honest no-cloud leaderboard behave cleanly', async () => {
+  const store = new Map<string, string>();
+  const drawnText: string[] = [];
+  const sharedPayloads: Array<{ seed: number; seconds: number; moves: number }> = [];
+  let launchChallenge: { seed: number; seconds: number | null; moves: number | null } | null = null;
+  const shareShouldSucceed = false;
+
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: (_name: SoundName) => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => shareShouldSucceed,
+    shareChallenge: async (payload) => {
+      sharedPayloads.push(payload);
+      return shareShouldSucceed;
+    },
+    getLaunchChallenge: () => launchChallenge,
+  };
+
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 28 });
+      if (key === 'fillText' || key === 'strokeText') {
+        return (text: string) => { drawnText.push(text); };
+      }
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+  const uiRenderer = new CanvasRenderer();
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.progress.onboarded = true;
+  game.session.setOverlay(null);
+
+  const regions = new Set<string>();
+  const origAdd = game.addRegion.bind(game);
+  game.addRegion = (region) => {
+    regions.add(region.id);
+    origAdd(region);
+  };
+
+  // 1. Home CTA stays untouched while Daily Order and Event modals expose Arena entry
+  game.openHome();
+  drawnText.length = 0;
+  regions.clear();
+  uiRenderer.render(ctx, game, res, 100);
+  assert(regions.has('home-daily-cta'), 'Home keeps primary Daily CTA');
+  assert(!regions.has('daily-arena-start'), 'Home does not clutter main screen with arena button');
+
+  game.openDailyFeature();
+  drawnText.length = 0;
+  regions.clear();
+  uiRenderer.render(ctx, game, res, 200);
+  assert(regions.has('daily-arena-start'), 'Daily Order modal exposes Arena entry');
+  assert(drawnText.some((t) => t.includes('今日 60 秒电路擂台')), 'Daily Order modal shows Arena title');
+
+  game.session.setOverlay('event');
+  drawnText.length = 0;
+  regions.clear();
+  uiRenderer.render(ctx, game, res, 300);
+  assert(regions.has('event-arena-start'), 'Event modal exposes Arena entry');
+  game.closeOverlay();
+
+  // 2. Arena uses deterministic daily seed, 60s countdown, and shows "差一点" + retry on timeout
+  const expectedSeed = arenaSeedForDay('2026-12-05');
+  game.startDailyArena();
+  assert.equal(game.session.mode, 'arena');
+  assert.equal(game.arenaChallengeSeed, expectedSeed);
+  assert.equal(game.session.timeLeft, 60);
+  game.session.fail('time');
+  assert.equal(game.session.phase, 'lost');
+  assert.equal(game.session.lostReason, 'time');
+  game.session.setOverlay('fail');
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 400);
+  assert(drawnText.includes('差一点'), 'Arena timeout shows 差一点');
+  assert(drawnText.includes('重试'), 'Arena timeout shows Retry button');
+  assert(!drawnText.some((t) => t.includes('看广告')), 'Arena timeout does not show ad revive prompt');
+
+  // Retry resets to fresh 60s on the exact same seed
+  game.retryArena();
+  assert.equal(game.session.mode, 'arena');
+  assert.equal(game.arenaChallengeSeed, expectedSeed);
+  assert.equal(game.session.timeLeft, 60);
+  assert.equal(game.session.phase, 'playing');
+
+  // 3. Official 1st clear saves score & displays 0.1s time + moves/par; 2nd clear does not overwrite
+  game.update(18.4);
+  const coinsBeforeShare = game.session.progress.coins;
+  const arenaTiles = game.session.level.tiles;
+  arenaTiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+      game.session.rotate(idx);
+    }
+  });
+  assert.equal(game.session.phase, 'won');
+  assert.equal(game.arenaIsOfficialClear, true);
+  assert.equal(game.arenaIsPracticeClear, false);
+  const firstBest = game.getArenaDailyInfo().bestSeconds;
+  assert(firstBest !== null && Math.abs(firstBest - 18.4) < 0.2, 'Official arena best records 0.1s elapsed time');
+
+  game.session.setOverlay('result');
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 500);
+  assert(drawnText.some((t) => t.includes('今日正式成绩已记录')), '1st win marks official record saved');
+  assert(drawnText.some((t) => t.includes(`${game.session.moves} / ${game.session.level.par}`)), 'Win modal renders moves / par');
+
+  // Failed share returns false silently and never awards coins/power
+  const shareOk = await game.shareArenaChallenge();
+  assert.equal(shareOk, false);
+  assert.equal(sharedPayloads.length, 1);
+  assert.equal(sharedPayloads[0]!.seed, expectedSeed);
+  assert.equal(game.session.progress.coins, coinsBeforeShare, 'Sharing never grants coins/power');
+
+  const cardOk = await game.shareResult();
+  assert.equal(cardOk, false, 'Score card share failure returns false silently without blocking');
+  assert.equal(game.session.progress.coins, coinsBeforeShare, 'Score card share never grants coins');
+
+  // Second run same day clears faster in practice mode without overwriting official best
+  game.retryArena();
+  game.update(9.2);
+  game.session.level.tiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+      game.session.rotate(idx);
+    }
+  });
+  assert.equal(game.session.phase, 'won');
+  assert.equal(game.arenaIsOfficialClear, false);
+  assert.equal(game.arenaIsPracticeClear, true);
+  assert.equal(game.getArenaDailyInfo().bestSeconds, firstBest, 'Practice run never overwrites today official best');
+
+  // 4. Same-seed Friend Challenge query auto-launches Friend Challenge and compares finish speed
+  launchChallenge = { seed: expectedSeed, seconds: 22.5, moves: 11 };
+  const friendGame = new GameCore(mockAdapter);
+  friendGame.ready = true;
+  assert.equal(friendGame.session.mode, 'arena');
+  assert.equal(friendGame.isFriendChallenge(), true);
+  assert.equal(friendGame.arenaChallengeSeed, expectedSeed);
+
+  friendGame.session.tick(18.4);
+  friendGame.session.level.tiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (friendGame.session.rotations[idx] !== tile.solution && guard++ < 4) {
+      friendGame.session.rotate(idx);
+    }
+  });
+  assert.equal(friendGame.session.phase, 'won');
+  const comp = friendGame.getFriendComparison();
+  assert(comp !== null && comp.text.includes('你比好友快') && comp.text.includes('4.1'), `Friend delta reads faster: "${comp?.text}"`);
+
+  friendGame.session.setOverlay('result');
+  drawnText.length = 0;
+  uiRenderer.render(ctx, friendGame, res, 600);
+  assert(drawnText.some((t) => t.includes('你比好友快 4.1 秒')), 'Friend result renders speed delta');
+  assert(drawnText.some((t) => t.includes('回传挑战')), 'Friend result allows replying challenge');
+
+  // 5. Arena Share Card draws vector cat, time, seed, and challenge copy without new images
+  drawnText.length = 0;
+  drawArenaShareCard(ctx, {
+    brand: '电路工匠',
+    headline: '今日擂台通关',
+    seconds: 18.4,
+    moves: 9,
+    par: 8,
+    seed: expectedSeed,
+    copyLine: '我在 18.4 秒点亮了全城，来挑战同一条电路！',
+    seedLabel: `同局种子 #${expectedSeed}`,
+    accessory: 'none',
+    outfit: 'none',
+    pose: 'celebrate',
+  });
+  assert(drawnText.includes('18.4 秒'), 'Arena share card draws seconds');
+  assert(drawnText.includes('我在 18.4 秒点亮了全城，来挑战同一条电路！'), 'Arena share card draws challenge copy');
+  assert(drawnText.includes(`同局种子 #${expectedSeed}`), 'Arena share card draws seed');
+
+  // 6. No-cloud leaderboard never renders fake NPC/friend rankings
+  for (const fakeName of ['闪电喵', '首席电工', '线团工程狮', '蓄电三花']) {
+    assert(!renderer.includes(fakeName), `CanvasRenderer must omit fake leaderboard entry ${fakeName}`);
+  }
+  game.openHome();
+  game.session.setOverlay('leaderboard');
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 700);
+  assert(
+    drawnText.some((t) => t.includes('未接入云端排行')),
+    'Leaderboard honestly displays no-cloud local-only notice',
+  );
+});
+
 
 
 

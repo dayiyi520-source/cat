@@ -22,8 +22,8 @@ import {
 import { isWeatherPreset } from './weather';
 import type { WeatherPreset } from './weather';
 
-export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | 'tech' | 'daily' | 'hintAsk' | 'upgrade' | 'progress' | 'event' | 'intro' | null;
-export type RunKind = 'daily' | 'endless' | 'event';
+export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | 'tech' | 'daily' | 'hintAsk' | 'upgrade' | 'progress' | 'event' | 'intro' | 'leaderboard' | null;
+export type RunKind = 'daily' | 'endless' | 'event' | 'arena';
 
 export interface RunLimits {
   steps: number | null;
@@ -851,6 +851,28 @@ export class GameSession {
     if (streak <= this.progress.bestEndless) return;
     this.progress.bestEndless = streak;
     this.store();
+  }
+
+  /** Record today's official Arena result once per calendar day; practice clears do not overwrite it. */
+  recordArenaOfficialResult(
+    dayKey: string,
+    seconds: number,
+    moves: number,
+    par: number,
+  ): { recordedOfficial: boolean; isNewDay: boolean } {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) {
+      return { recordedOfficial: false, isNewDay: false };
+    }
+    if (this.progress.arenaDay === dayKey && this.progress.arenaBestSeconds !== null) {
+      return { recordedOfficial: false, isNewDay: false };
+    }
+    this.progress.arenaDay = dayKey;
+    this.progress.arenaBestSeconds = Math.max(0.1, Math.min(60, Math.round(seconds * 10) / 10));
+    this.progress.arenaBestMoves = Math.max(0, Math.round(moves));
+    this.progress.arenaBestPar = Math.max(1, Math.round(par));
+    this.store();
+    this.emit({ type: 'settings' });
+    return { recordedOfficial: true, isNewDay: true };
   }
 
   shuffle(): boolean {

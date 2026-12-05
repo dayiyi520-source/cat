@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateLevel } from '../packages/core/src/generate';
+import { arenaSeedForDay, clearArenaLevelCache, generateArenaLevel, generateLevel } from '../packages/core/src/generate';
 import { evaluate, isRotatable, referenceRotations } from '../packages/core/src/rules';
 import { GameSession } from '../packages/core/src/session';
+import { parseChallengeQuery } from '../apps/web/src/PlatformAdapter';
 import {
   buildExponentialCurve, calculateCampaignStageReward, calculateDailyStageReward, calculateEndlessStageReward,
   ECONOMY_CONFIG, ECONOMY_COSTS, ECONOMY_WEIGHTS, exponentialCost, PRESTIGE, prestigeCost,
@@ -748,3 +749,70 @@ test('cat house tech tree defines numerical buffs, prerequisite chain, and sessi
   assert(shieldedRain.efficiencyMultiplier > unshieldedRain.efficiencyMultiplier);
   assert(shieldedRain.timeDeltaSec > unshieldedRain.timeDeltaSec);
 });
+
+test('daily 60s arena seeds are deterministic per day, cached safely, and lock official score once per day', () => {
+  clearArenaLevelCache();
+  const s1 = arenaSeedForDay('2026-12-05');
+  const s2 = arenaSeedForDay('2026-12-05');
+  const sNext = arenaSeedForDay('2026-12-06');
+  assert.equal(s1, s2, 'same calendar day produces identical arena seed');
+  assert.notEqual(s1, sNext, 'different calendar days produce different arena seeds');
+
+  const lvlA = generateArenaLevel(s1);
+  const lvlB = generateArenaLevel(s1);
+  assert.equal(lvlA.size, 5);
+  assert.equal(lvlA.id, lvlB.id);
+  assert(evaluate(lvlA, referenceRotations(lvlA)).solved, 'arena level is solvable');
+  assert.notEqual(lvlA, lvlB, 'cached arena generator returns cloned instances');
+  const origInitial = lvlB.tiles[0]!.initial;
+  lvlA.tiles[0]!.initial = (origInitial + 1) % 4;
+  assert.equal(generateArenaLevel(s1).tiles[0]!.initial, origInitial);
+  assert.deepEqual(generateArenaLevel(s1).goals, lvlB.goals);
+
+  // Official score locks on first win of the day; practice wins do not overwrite
+  const session = new GameSession(defaultProgress(), () => {});
+  const first = session.recordArenaOfficialResult('2026-12-05', 18.4, 9, 8);
+  assert.equal(first.recordedOfficial, true);
+  assert.equal(session.progress.arenaDay, '2026-12-05');
+  assert.equal(session.progress.arenaBestSeconds, 18.4);
+  assert.equal(session.progress.arenaBestMoves, 9);
+  assert.equal(session.progress.arenaBestPar, 8);
+
+  const practice = session.recordArenaOfficialResult('2026-12-05', 12.1, 8, 8);
+  assert.equal(practice.recordedOfficial, false, 'repeat clear same day does not overwrite official best');
+  assert.equal(session.progress.arenaBestSeconds, 18.4);
+  assert.equal(session.progress.arenaBestMoves, 9);
+
+  // Next calendar day allows a new official result
+  const nextDay = session.recordArenaOfficialResult('2026-12-06', 21.7, 10, 8);
+  assert.equal(nextDay.recordedOfficial, true);
+  assert.equal(session.progress.arenaDay, '2026-12-06');
+  assert.equal(session.progress.arenaBestSeconds, 21.7);
+
+  // parseProgress preserves and validates arena official fields
+  const parsed = parseProgress(JSON.stringify(session.progress));
+  assert.equal(parsed.arenaDay, '2026-12-06');
+  assert.equal(parsed.arenaBestSeconds, 21.7);
+  assert.equal(parsed.arenaBestMoves, 10);
+  assert.equal(parsed.arenaBestPar, 8);
+});
+
+test('parseChallengeQuery extracts seed/seconds/moves from URL strings and WeChat query objects safely', () => {
+  assert.deepEqual(
+    parseChallengeQuery('?seed=123456&seconds=18.4&moves=9'),
+    { seed: 123456, seconds: 18.4, moves: 9 },
+  );
+  assert.deepEqual(
+    parseChallengeQuery({ seed: '987654', score: '24.5', moves: '12' }),
+    { seed: 987654, seconds: 24.5, moves: 12 },
+  );
+  assert.deepEqual(
+    parseChallengeQuery({ seed: '42' }),
+    { seed: 42, seconds: null, moves: null },
+  );
+  assert.equal(parseChallengeQuery(''), null);
+  assert.equal(parseChallengeQuery('?seconds=18.4'), null);
+  assert.equal(parseChallengeQuery({ seed: 'abc' }), null);
+  assert.equal(parseChallengeQuery({ seed: '0' }), null);
+});
+

@@ -38,6 +38,7 @@ function makeTestCore(options: { rewarded?: boolean } = {}) {
     showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
+    shareChallenge: async () => false,
   };
   const game = new GameCore(adapter);
   game.ready = true;

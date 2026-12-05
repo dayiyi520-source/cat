@@ -23,6 +23,9 @@ export const ANALYTICS_EVENTS = [
   'achievement_claim',
   'event_start',
   'event_clear',
+  'arena_start',
+  'arena_clear',
+  'share_challenge',
   'revive',
   'settings_change',
 ] as const;

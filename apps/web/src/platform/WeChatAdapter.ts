@@ -1,7 +1,9 @@
 // WeChat Mini Game adapter for the zero-DOM canvas client.
 // Mirrors WebPlatformAdapter without touching document/window.
-import type { CanvasMetrics, PlatformAdapter, SoundName, TouchPoint } from '../PlatformAdapter';
-import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from '../PlatformAdapter';
+import type {
+  CanvasMetrics, ChallengeSharePayload, LaunchChallengeQuery, PlatformAdapter, SoundName, TouchPoint,
+} from '../PlatformAdapter';
+import { LOGICAL_HEIGHT, LOGICAL_WIDTH, parseChallengeQuery } from '../PlatformAdapter';
 
 declare const wx: any;
 
@@ -51,8 +53,15 @@ export class WeChatAdapter implements PlatformAdapter {
   private interstitialAd: any = null;
   private rewardedBusy = false;
   private rewardedResolve: ((ok: boolean) => void) | null = null;
+  private launchChallenge: LaunchChallengeQuery | null = null;
 
   constructor() {
+    try {
+      const launch = wx.getLaunchOptionsSync?.();
+      this.launchChallenge = parseChallengeQuery(launch?.query);
+    } catch {
+      this.launchChallenge = null;
+    }
     const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
     this.dpr = Math.min(3, Math.max(1, info.pixelRatio || 2));
     const screenW = info.windowWidth || LOGICAL_WIDTH;
@@ -379,7 +388,11 @@ export class WeChatAdapter implements PlatformAdapter {
   }
 
   onShow(handler: () => void): () => void {
-    const cb = () => {
+    const cb = (res?: { query?: Record<string, unknown> }) => {
+      const parsed = parseChallengeQuery(res?.query);
+      if (parsed) {
+        this.launchChallenge = parsed;
+      }
       handler();
       if (this.audio?.state === 'running') this.startBgm();
     };
@@ -387,6 +400,40 @@ export class WeChatAdapter implements PlatformAdapter {
       wx.onShow?.(cb);
     } catch { /* optional */ }
     return () => { try { wx.offShow?.(cb); } catch { /* optional */ } };
+  }
+
+  getLaunchChallenge(): LaunchChallengeQuery | null {
+    if (this.launchChallenge) return this.launchChallenge;
+    try {
+      const enter = wx.getEnterOptionsSync?.();
+      const parsedEnter = parseChallengeQuery(enter?.query);
+      if (parsedEnter) {
+        this.launchChallenge = parsedEnter;
+        return parsedEnter;
+      }
+      const launch = wx.getLaunchOptionsSync?.();
+      const parsedLaunch = parseChallengeQuery(launch?.query);
+      if (parsedLaunch) {
+        this.launchChallenge = parsedLaunch;
+        return parsedLaunch;
+      }
+    } catch { /* optional */ }
+    return null;
+  }
+
+  async shareChallenge(payload: ChallengeSharePayload): Promise<boolean> {
+    if (typeof wx.shareAppMessage !== 'function') return false;
+    try {
+      const secText = (Math.round(payload.seconds * 10) / 10).toFixed(1);
+      const query = `seed=${Math.trunc(payload.seed)}&score=${secText}&moves=${Math.max(0, Math.round(payload.moves))}`;
+      wx.shareAppMessage({
+        title: `我在 ${secText} 秒点亮了全城，来挑战同一条电路！`,
+        query,
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async shareScoreCard(
