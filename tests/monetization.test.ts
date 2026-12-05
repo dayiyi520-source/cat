@@ -71,21 +71,6 @@ test('first level coach mark clears on the first rotate and persists its flag', 
   assert.equal(game.session.progress.tutorialFlags & TUTORIAL_FLAGS.rotate, TUTORIAL_FLAGS.rotate);
 });
 
-test('event run finishes after three stages, awards the badge and opens the event board', () => {
-  const { game } = makeCore();
-  const event = game.getActiveEvent();
-  assert(event);
-  game.session.startRun('event', LEVELS[0], { steps: 10, time: null }, 3, 2);
-  game.session.run!.stage = 2;
-  game.session.phase = 'won';
-
-  game.advanceRunStage();
-  assert.equal(game.session.overlay, 'event');
-  assert.equal(game.session.running, false);
-  assert(game.session.progress.eventBadges.includes(event.badgeId));
-  assert.equal(game.getEventState().badgeOwned, true);
-});
-
 test('progress book lists goals and claims them through GameCore', () => {
   const { game } = makeCore();
   game.session.progress.stars[0] = 3;
@@ -102,7 +87,7 @@ test('progress book lists goals and claims them through GameCore', () => {
   assert.equal(game.session.progress.coins, coins + 30);
   assert.equal(game.claimGoal('quests', 'q_first'), false);
   assert(game.getGoalRows('quests')[0].claimed);
-  assert.equal(game.getCollectionGroups().length, 6);
+  assert.equal(game.getCollectionGroups().length, 5);
 });
 
 test('local dashboard counters follow level and hint events', () => {

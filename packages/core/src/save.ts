@@ -147,6 +147,9 @@ export interface Progress {
   adRewarded: number;
   adRewardedAt: number;
   adInterstitialAt: number;
+  adDailyRevive: number;
+  adDailySteps: number;
+  adToolRefill: number;
   tutorialFlags: number;
   installDay: string;
   onboarded: boolean;
@@ -154,10 +157,6 @@ export interface Progress {
   totalToolsUsed: number;
   questClaimed: string[];
   achievementClaimed: string[];
-  eventDay: string;
-  eventCleared: number;
-  eventRewardsDay: string;
-  eventBadges: string[];
   statOpens: number;
   statLevelStarts: number;
   statLevelWins: number;
@@ -285,7 +284,7 @@ export function defaultProgress(): Progress {
     houseCapDay: '', houseDailyCoins: 0, houseDailyShards: 0,
     gearShards: 0,
     weatherPreset: 'auto',
-    adDay: '', adRewarded: 0, adRewardedAt: 0, adInterstitialAt: 0,
+    adDay: '', adRewarded: 0, adRewardedAt: 0, adInterstitialAt: 0, adDailyRevive: 0, adDailySteps: 0, adToolRefill: 0,
     tutorialFlags: 0,
     installDay: '',
     onboarded: false,
@@ -293,10 +292,6 @@ export function defaultProgress(): Progress {
     totalToolsUsed: 0,
     questClaimed: [],
     achievementClaimed: [],
-    eventDay: '',
-    eventCleared: 0,
-    eventRewardsDay: '',
-    eventBadges: [],
     statOpens: 0,
     statLevelStarts: 0,
     statLevelWins: 0,
@@ -393,6 +388,9 @@ export function parseProgress(raw: string | null): Progress {
     if (integer(data.adRewarded, 0, 999)) base.adRewarded = data.adRewarded;
     if (integer(data.adRewardedAt, 0, 10_000_000_000_000)) base.adRewardedAt = data.adRewardedAt;
     if (integer(data.adInterstitialAt, 0, 10_000_000_000_000)) base.adInterstitialAt = data.adInterstitialAt;
+    if (integer(data.adDailyRevive, 0, 1)) base.adDailyRevive = data.adDailyRevive;
+    if (integer(data.adDailySteps, 0, 1)) base.adDailySteps = data.adDailySteps;
+    if (integer(data.adToolRefill, 0, 2)) base.adToolRefill = data.adToolRefill;
     if (integer(data.tutorialFlags, 0, 1023)) base.tutorialFlags = data.tutorialFlags;
     if (typeof data.installDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.installDay)) base.installDay = data.installDay;
     base.onboarded = data.onboarded === true;
@@ -409,10 +407,6 @@ export function parseProgress(raw: string | null): Progress {
       const valid = new Set(FIRST_WEEK_QUESTS.map((def) => def.id));
       base.questClaimed = Array.from(new Set((data.questClaimed as unknown[]).filter((id): id is string => typeof id === 'string' && valid.has(id))));
     }
-    if (typeof data.eventDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.eventDay)) base.eventDay = data.eventDay;
-    if (integer(data.eventCleared, 0, 3)) base.eventCleared = data.eventCleared;
-    if (typeof data.eventRewardsDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.eventRewardsDay)) base.eventRewardsDay = data.eventRewardsDay;
-    if (Array.isArray(data.eventBadges)) base.eventBadges = Array.from(new Set((data.eventBadges as unknown[]).filter((id): id is string => typeof id === 'string' && id.startsWith('badge:'))));
     for (const key of ['statOpens', 'statLevelStarts', 'statLevelWins', 'statLevelLoses', 'statLevelQuits', 'statAdRequests', 'statAdResults', 'statAdSuccess', 'statHintUses', 'statUpgradePicks'] as const) {
       if (integer(data[key], 0, 1_000_000_000)) base[key] = data[key];
     }

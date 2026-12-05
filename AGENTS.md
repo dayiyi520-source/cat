@@ -53,7 +53,6 @@ when available and report skips otherwise.
 | Rotations, undo, hints and screen state | `packages/core/src/session.ts` |
 | Progress schema and save validation | `packages/core/src/save.ts` |
 | First-week quests, achievements and collection | `packages/core/src/goals.ts` |
-| Seasonal event rotation | `packages/core/src/events.ts` |
 | SAT-based hint search (used by tests) | `packages/core/src/solver.ts` |
 | Canvas renderer (all screens, juice, themes) | `apps/web/src/CanvasRenderer.ts` |
 | Screen state, input routing, meta loop | `apps/web/src/GameCore.ts` |

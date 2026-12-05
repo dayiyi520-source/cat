@@ -21,8 +21,6 @@ export const ANALYTICS_EVENTS = [
   'upgrade_reroll',
   'quest_claim',
   'achievement_claim',
-  'event_start',
-  'event_clear',
   'arena_start',
   'arena_clear',
   'share_challenge',

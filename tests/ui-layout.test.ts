@@ -63,7 +63,6 @@ test('CanvasRenderer renders all core screens, portrait controls, layered vector
   assert(renderer.includes('drawSettingsModal'));
   assert(renderer.includes('drawUpgradeModal'));
   assert(renderer.includes('drawProgressModal'));
-  assert(renderer.includes('drawEventModal'));
   assert(renderer.includes('drawIntroModal'));
   assert(renderer.includes("id: `upgrade-${choice.id}`"));
   assert(renderer.includes('drawGameScreen'));
@@ -413,7 +412,7 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
   assert(renderer.includes("core.t('weeklyTitle')"), 'daily modal renders weekly full-attendance progress bar section');
   assert(renderer.includes('weekly.displayRatio') && renderer.includes('core.weeklyParticles'), 'daily modal renders animated bar growth and golden 7-day unlock particles');
   assert(renderer.includes('const gameMode = core.session.mode;'), 'HUD checks GameMode state');
-  assert(renderer.includes("const toolsAllowed = gameMode === 'campaign' || gameMode === 'daily' || gameMode === 'endless' || gameMode === 'event';"), 'tactical tools & hint HUD enabled for Campaign, Daily, Endless and Event modes');
+  assert(renderer.includes("const toolsAllowed = gameMode === 'campaign' || gameMode === 'daily' || gameMode === 'endless';"), 'tactical tools & hint HUD enabled for Campaign, Daily and Endless modes');
   assert(renderer.includes('if (toolsAllowed) {'), 'HUD renders tools container across Campaign, Daily, Endless and Event modes');
   assert(!renderer.includes("if (weatherKind === 'rain' || theme === 'station'"), 'station no longer forces rain/lightning during sunny weather');
   assert(!renderer.includes('frameY + 6, 319, 32'), 'cat speech bubble no longer overlaps top of puzzle board');
@@ -1869,12 +1868,6 @@ test('daily 60s arena, same-seed friend challenge, share card, and honest no-clo
   assert(regions.has('daily-arena-start'), 'Daily Order Arena tab exposes Arena entry');
   assert(drawnText.some((t) => t.includes('今日 60 秒电路擂台')), 'Daily Order Arena tab shows Arena title');
 
-  game.session.setOverlay('event');
-  drawnText.length = 0;
-  regions.clear();
-  uiRenderer.render(ctx, game, res, 300);
-  assert(regions.has('event-arena-start'), 'Event modal exposes Arena entry');
-  game.closeOverlay();
 
   // 2. Arena uses deterministic daily seed, 60s countdown, and shows "差一点" + retry on timeout
   const expectedSeed = arenaSeedForDay('2026-12-05');

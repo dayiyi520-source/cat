@@ -22,8 +22,8 @@ import {
 import { isWeatherPreset } from './weather';
 import type { WeatherPreset } from './weather';
 
-export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | 'tech' | 'daily' | 'hintAsk' | 'upgrade' | 'progress' | 'event' | 'intro' | 'leaderboard' | null;
-export type RunKind = 'daily' | 'endless' | 'event' | 'arena';
+export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | 'tech' | 'daily' | 'hintAsk' | 'upgrade' | 'progress' | 'intro' | 'leaderboard' | null;
+export type RunKind = 'daily' | 'endless' | 'arena';
 
 export interface RunLimits {
   steps: number | null;
@@ -766,47 +766,6 @@ export class GameSession {
     this.progress.coins = Math.min(10_000_000, this.progress.coins + reward.power);
     if (reward.shards) this.progress.gearShards = Math.min(999, this.progress.gearShards + reward.shards);
     if (reward.tool) this.progress.tools[reward.tool] = Math.min(999, this.progress.tools[reward.tool] + 1);
-  }
-
-  refreshEvent(day: string): boolean {
-    let changed = false;
-    if (this.progress.eventDay !== day) {
-      this.progress.eventDay = day;
-      this.progress.eventCleared = 0;
-      changed = true;
-    }
-    if (changed) this.store();
-    return changed;
-  }
-
-  markEventClear(stage: number, day: string): number {
-    this.refreshEvent(day);
-    this.progress.eventCleared = Math.max(this.progress.eventCleared, Math.min(3, stage + 1));
-    this.store();
-    return this.progress.eventCleared;
-  }
-
-  completeEvent(badgeId: string, day: string): { power: number; shards: number; badgeNew: boolean } {
-    this.refreshEvent(day);
-    let power = 0;
-    let shards = 0;
-    if (this.progress.eventRewardsDay !== day) {
-      this.progress.eventRewardsDay = day;
-      power += 60;
-      shards += 2;
-    }
-    let badgeNew = false;
-    if (!this.progress.eventBadges.includes(badgeId)) {
-      this.progress.eventBadges.push(badgeId);
-      badgeNew = true;
-      power += 100;
-      shards += 5;
-    }
-    this.progress.coins = Math.min(10_000_000, this.progress.coins + power);
-    this.progress.gearShards = Math.min(999, this.progress.gearShards + shards);
-    this.store();
-    this.emit({ type: 'box' });
-    return { power, shards, badgeNew };
   }
 
   get canClaimWeeklyReward(): boolean {

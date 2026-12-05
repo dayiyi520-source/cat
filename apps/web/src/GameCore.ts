@@ -25,9 +25,10 @@ import type { Change, RunKind } from '@circuit/core/session';
 import { computeWeatherEffects, getWeatherBackdrop, resolveWeather } from '@circuit/core/weather';
 import type { WeatherBackdropSpec, WeatherEffects, WeatherPreset, WeatherState } from '@circuit/core/weather';
 import {
-  AD_CONFIG, interstitialDue, markInterstitial, markRewarded, refreshAdDay, rewardedReady,
+  AD_CONFIG, interstitialDue, markInterstitial, markPlacement, markRewarded, placementReady, refreshAdDay, rewardedReady,
 } from '@circuit/core/ads';
 import { Tracker } from '@circuit/core/analytics';
+import type { AdPlacement } from '@circuit/core/ads';
 import type { AnalyticsEvent } from '@circuit/core/analytics';
 import {
   applyRunUpgrade, createRunUpgradeState, rollRunUpgrades, upgradeDefinition,
@@ -35,7 +36,6 @@ import {
 import type { RunUpgradeId, RunUpgradeState } from '@circuit/core/upgrades';
 import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, claimableGoals, goalState } from '@circuit/core/goals';
 import type { GoalReward } from '@circuit/core/goals';
-import { SEASONAL_EVENTS, activeEvent, eventWindow, nextEventWindow, upcomingEvents } from '@circuit/core/events';
 import { drawArenaShareCard, drawShareCard } from './ShareCard';
 import {
   calculateCampaignStageReward, calculateDailyStageReward, calculateEndlessStageReward, ECONOMY_WEIGHTS, HOUSE_EXPANSION, PRESTIGE,
@@ -435,7 +435,6 @@ export class GameCore {
     this.session.refreshDailyHints(today);
     this.session.refreshDailyChallenge(today);
     this.session.refreshDailyBox(today);
-    this.session.refreshEvent(today);
     this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier, today);
     this.session.openHome();
     if (!this.session.progress.onboarded) {
@@ -964,11 +963,6 @@ export class GameCore {
             this.session.addGearShards(1);
             this.runShardsEarned += 1;
           }
-        } else if (this.session.run.kind === 'event') {
-          this.runCoinsEarned = Math.round(
-            this.session.applyTechEnergyBonus(20 + this.session.run.stage * 10) * this.prestigePowerMultiplier(),
-          );
-          this.session.markEventClear(this.session.run.stage, this.adapter.getDayKey());
         } else if (this.session.run.kind === 'arena') {
           const remaining = this.session.timeLeft ?? 0;
           const elapsed = Math.max(0.1, Math.min(60, Math.round((60 - remaining) * 10) / 10));
@@ -1134,7 +1128,6 @@ export class GameCore {
     const today = this.adapter.getDayKey();
     this.session.refreshDailyChallenge(today);
     this.session.refreshDailyBox(today);
-    this.session.refreshEvent(today);
     this.dailySection = 'today';
     this.dailyOrderTab = 'today';
     this.dailyLogScrollY = 0;
@@ -1946,10 +1939,10 @@ export class GameCore {
     const w = this.getWeatherState();
     const isAdverseOrNight = w.weather === 'rain' || w.weather === 'snow' || w.timeOfDay === 'night';
     const labels: string[] = [];
-    if (b.extraSteps > 0 && (mode === 'daily' || mode === 'endless' || mode === 'event')) {
+    if (b.extraSteps > 0 && (mode === 'daily' || mode === 'endless')) {
       labels.push(this.t('feedExtraSteps', { n: b.extraSteps }));
     }
-    if (b.extraTools > 0 && (mode === 'campaign' || mode === 'daily' || mode === 'endless' || mode === 'event')) {
+    if (b.extraTools > 0 && (mode === 'campaign' || mode === 'daily' || mode === 'endless')) {
       labels.push(this.t('feedExtraTools', { n: b.extraTools }));
     }
     if (b.powerPct > 0) {
@@ -1958,7 +1951,7 @@ export class GameCore {
     if (b.weatherShieldPct > 0 && isAdverseOrNight) {
       labels.push(this.t('feedWeatherShield', { n: b.weatherShieldPct }));
     }
-    if (b.obstacleReduction > 0 && (mode === 'daily' || mode === 'endless' || mode === 'event')) {
+    if (b.obstacleReduction > 0 && (mode === 'daily' || mode === 'endless')) {
       labels.push(this.t('feedObstacleReduction', { n: b.obstacleReduction }));
     }
     if (b.shardOn3Star && mode === 'campaign' && !this.session.running && (this.session.progress.stars[this.session.levelIndex] ?? 0) === 0) {
@@ -2538,7 +2531,6 @@ export class GameCore {
   // User Actions
   openHome(): void {
     this.play('select');
-    this.settleEventReward();
     if (this.session.screen === 'game' && this.session.phase === 'playing') {
       this.track('level_quit', {
         mode: this.session.mode,
@@ -2580,130 +2572,6 @@ export class GameCore {
   goBackFromLevels(): void {
     this.play('select');
     this.session.goBack();
-  }
-
-  private eventAnchorDay(): string {
-    return this.session.progress.installDay || this.adapter.getDayKey();
-  }
-
-  getActiveEvent() {
-    return activeEvent(this.adapter.getDayKey(), this.eventAnchorDay());
-  }
-
-  getEventSchedule() {
-    const today = this.adapter.getDayKey();
-    const anchor = this.eventAnchorDay();
-    const current = eventWindow(today, anchor);
-    const next = nextEventWindow(today, anchor);
-    return {
-      active: current?.event ?? null,
-      current,
-      next: next?.event ?? null,
-      nextWindow: next,
-      upcoming: upcomingEvents(today, anchor, 3),
-      daysUntil: next ? Math.max(0, calendarDayDiff(today, next.startDay)) : 0,
-    };
-  }
-
-  getEventState(): {
-    event: ReturnType<typeof activeEvent>;
-    cleared: number;
-    badgeOwned: boolean;
-    canStart: boolean;
-    stageLabel: string;
-    window: ReturnType<typeof eventWindow>;
-  } {
-    const today = this.adapter.getDayKey();
-    const event = activeEvent(today, this.eventAnchorDay());
-    this.session.refreshEvent(today);
-    const cleared = event ? Math.max(0, Math.min(3, this.session.progress.eventCleared)) : 0;
-    return {
-      event,
-      cleared,
-      badgeOwned: Boolean(event && this.session.progress.eventBadges.includes(event.badgeId)),
-      canStart: Boolean(event) && cleared < 3,
-      stageLabel: this.t('eventStages', { stage: Math.min(3, cleared + 1) }),
-      window: eventWindow(today, this.eventAnchorDay()),
-    };
-  }
-
-  private settleEventReward(): void {
-    const event = this.getActiveEvent();
-    if (!event) return;
-    const today = this.adapter.getDayKey();
-    this.session.refreshEvent(today);
-    if (this.session.progress.eventCleared < 3) return;
-    const reward = this.session.completeEvent(event.badgeId, today);
-    if (reward.power > 0 || reward.shards > 0 || reward.badgeNew) {
-      this.showToast(this.t('eventReward', { power: reward.power, shards: reward.shards }));
-      this.track('event_clear', { id: event.id });
-      if (reward.badgeNew) {
-        this.showCatSpeech(this.t('eventBadgeEarned', { badge: this.t(event.badgeKey) }), 'celebrate', 4.6);
-      }
-    }
-  }
-
-  openEvent(): void {
-    this.play('select');
-    this.settleEventReward();
-    const today = this.adapter.getDayKey();
-    this.session.refreshEvent(today);
-    this.session.setOverlay('event');
-  }
-
-  startEventPatrol(): void {
-    const event = this.getActiveEvent();
-    if (!event) {
-      this.showToast(this.t('eventEnded'));
-      return;
-    }
-    this.session.refreshEvent(this.adapter.getDayKey());
-    if (this.session.progress.eventCleared >= 3) {
-      this.showToast(this.t('eventNoReward'));
-      return;
-    }
-    this.startEventRun(event);
-  }
-
-  private startEventRun(event: NonNullable<ReturnType<typeof activeEvent>>): void {
-    this.play('select');
-    this.armedTool = null;
-    this.runUpgradeState = createRunUpgradeState();
-    this.upgradeChoices = [];
-    this.runFreeReviveUsed = false;
-    this.dailyStageWeather = null;
-    const today = this.adapter.getDayKey();
-    const stage = Math.min(2, this.session.progress.eventCleared);
-    this.runSeed = hashStr(`event-${event.id}-${today}`);
-    this.runModifier = 'none';
-    const plan = this.stagePlan('event', stage);
-    this.session.startRun('event', plan.level, { steps: plan.steps, time: plan.time }, 3, stage);
-    this.track('event_start', { id: event.id });
-    this.trackLevelStart();
-    const activeBuffs = this.getActiveLevelTechBuffLabels();
-    const eventIntro = this.t('eventIntro');
-    const speech = activeBuffs.length > 0
-      ? `${eventIntro}｜${this.t('stageBuffBubble', { buffs: activeBuffs.join(' · ') })}`
-      : eventIntro;
-    this.showCatSpeech(speech, 'celebrate', 4.4);
-  }
-
-  private finishEventRun(): void {
-    const event = this.getActiveEvent();
-    if (!event) {
-      this.session.endRun(true);
-      return;
-    }
-    const today = this.adapter.getDayKey();
-    const reward = this.session.completeEvent(event.badgeId, today);
-    this.session.endRun(true);
-    this.play('complete');
-    this.track('event_clear', { id: event.id });
-    this.showToast(this.t('eventReward', { power: reward.power, shards: reward.shards }));
-    if (reward.badgeNew) {
-      this.showCatSpeech(this.t('eventBadgeEarned', { badge: this.t(event.badgeKey) }), 'celebrate', 4.6);
-    }
-    this.openEvent();
   }
 
   openProgress(tab: 'quests' | 'achievements' | 'collection' = 'quests'): void {
@@ -2850,13 +2718,6 @@ export class GameCore {
         title: this.t('collectionHouse'), icon: 'chair',
         items: HOUSE_ITEMS.map((item) => ({ name: this.houseItemName(item.id), owned: p.house.includes(item.id) })),
       },
-      {
-        title: this.t('collectionBadges'), icon: 'medal',
-        items: SEASONAL_EVENTS.map((event) => ({
-          name: this.t(event.badgeKey),
-          owned: p.eventBadges.includes(event.badgeId),
-        })),
-      },
     ];
   }
 
@@ -2915,7 +2776,6 @@ export class GameCore {
     this.session.refreshDailyHints(today);
     this.session.refreshDailyChallenge(today);
     this.session.refreshDailyBox(today);
-    this.session.refreshEvent(today);
     this.session.syncHouseProduction(
       this.adapter.now(),
       this.getWeatherEffects().efficiencyMultiplier,
@@ -3253,10 +3113,6 @@ export class GameCore {
     if (!this.session.run) return;
     if (this.session.overlay === 'upgrade') return;
     this.play('select');
-    if (this.session.run.kind === 'event' && this.session.run.stage + 1 >= this.session.run.total) {
-      this.finishEventRun();
-      return;
-    }
     if (this.session.run.kind === 'endless' && (this.session.run.stage + 1) % 3 === 0) {
       this.openRunUpgrade();
       return;
@@ -3300,13 +3156,13 @@ export class GameCore {
     return this.session.run?.kind === 'endless'
       && this.session.overlay === 'upgrade'
       && !this.runUpgradeRerollUsed
-      && this.canWatchRewarded();
+      && this.canWatchPlacement('endless-reroll');
   }
 
   async rerollRunUpgrades(): Promise<boolean> {
     if (!this.canRerollRunUpgrade()) return false;
     this.play('select');
-    const ok = await this.showRewarded('upgrade-reroll');
+    const ok = await this.showRewarded('endless-reroll');
     if (!ok) {
       this.showToast(this.t('adUnavailable'));
       return false;
@@ -3364,19 +3220,7 @@ export class GameCore {
     let seed: number;
     let modifier = 'none';
 
-    if (kind === 'event') {
-      const stage = Math.min(index, 2);
-      seed = this.runSeed + index * 7919;
-      size = 5 + stage;
-      bulbs = 2 + stage;
-      obstacles = 1 + stage;
-      locked = 1;
-      bridges = stage >= 1 ? 1 : 0;
-      links = stage >= 2 ? 1 : 0;
-      rocks = stage >= 1 ? 1 : 0;
-      pits = stage >= 2 ? 1 : 0;
-      modifier = 'none';
-    } else if (kind === 'daily') {
+    if (kind === 'daily') {
       const stage = Math.min(index, 2);
       seed = this.runSeed + index * 1337;
       size = 5 + (seed % 3);
@@ -3429,21 +3273,15 @@ export class GameCore {
     const dailyReq = kind === 'daily' ? this.getDailyTownRequests()[Math.max(0, Math.min(2, index))] : null;
     const name = dailyReq
       ? `${dailyReq.resident} · ${dailyReq.title}`
-      : kind === 'event'
-        ? `${this.t(this.getActiveEvent()?.nameKey ?? 'event')} ${index + 1}`
-        : `${this.t('endless')} ${index + 1}`;
+      : `${this.t('endless')} ${index + 1}`;
     const backdrop = this.getWeatherBackdrop();
     const region = kind === 'daily'
       ? (backdrop.matchedRegions[(seed + index) % backdrop.matchedRegions.length] ?? 0)
-      : kind === 'event'
-        ? Math.min(3, 1 + index)
-        : Math.min(3, Math.max(0, size - 4));
+      : Math.min(3, Math.max(0, size - 4));
     const level = generateLevel(seed, { size, bulbs, obstacles, rocks, pits, bridges, locked, links, oneWay, color, name, region });
-    const baseSteps = kind === 'event'
-      ? Math.max(level.reference + 10, Math.ceil(level.reference * 1.9))
-      : modifier === 'tight'
-        ? Math.max(level.reference + 4, Math.ceil(level.reference * 1.45))
-        : Math.max(level.reference + 8, Math.ceil(level.reference * 1.9));
+    const baseSteps = modifier === 'tight'
+      ? Math.max(level.reference + 4, Math.ceil(level.reference * 1.45))
+      : Math.max(level.reference + 8, Math.ceil(level.reference * 1.9));
     const stepMods = this.session.computeStageModifiers({
       steps: baseSteps,
       obstacles,
@@ -3527,7 +3365,7 @@ export class GameCore {
       this.session.mode !== 'campaign'
       && this.session.mode !== 'daily'
       && this.session.mode !== 'endless'
-      && this.session.mode !== 'event'
+      
     ) {
       this.armedTool = null;
       this.showToast(this.t('toolOnlyEndless'));
@@ -3597,18 +3435,23 @@ export class GameCore {
       && rewardedReady(this.session.progress, this.adapter.now(), day);
   }
 
-  private async showRewarded(reason: string): Promise<boolean> {
-    if (!this.rewardedReadyNow()) return false;
-    this.track('ad_request', { reason, mode: this.session.mode });
+  private canWatchPlacement(placement: AdPlacement): boolean {
+    return this.rewardedReadyNow() && placementReady(this.session.progress, placement);
+  }
+
+  private async showRewarded(placement: AdPlacement): Promise<boolean> {
+    if (!this.canWatchPlacement(placement)) return false;
+    this.track('ad_request', { reason: placement, mode: this.session.mode });
     let ok = false;
     try {
       ok = await this.adapter.showRewardedAd();
     } catch {
       ok = false;
     }
-    this.track('ad_result', { reason, ok });
+    this.track('ad_result', { reason: placement, ok });
     if (ok) {
       markRewarded(this.session.progress, this.adapter.now(), this.adapter.getDayKey());
+      markPlacement(this.session.progress, placement);
       this.session.persistNow();
     }
     return ok;
@@ -3616,7 +3459,7 @@ export class GameCore {
 
   requestHint(): void {
     if (!this.session.active || this.session.hintBusy) return;
-    if (this.session.mode !== 'campaign' && this.session.mode !== 'endless' && this.session.mode !== 'event') {
+    if (this.session.mode !== 'campaign' && this.session.mode !== 'endless' ) {
       this.showToast(this.t('hintDailyUnavailable'));
       return;
     }
@@ -3682,21 +3525,27 @@ export class GameCore {
 
   reviveLabel(kind: 'run' | 'steps'): string {
     if (this.runUpgradeState.shields > 0) return this.t('upgradeShieldReady');
-    if (this.canAdRevive()) return this.t(kind === 'steps' ? 'reviveStepsAdBtn' : 'reviveAdBtn');
+    if (this.canAdRevive(kind)) return this.t(kind === 'steps' ? 'reviveStepsAdBtn' : 'reviveAdBtn');
     return this.t(kind === 'steps' ? 'reviveStepsCost' : 'reviveCost', {
       count: AD_CONFIG.reviveCoinCost,
     });
   }
 
-  private canAdRevive(): boolean {
-    return !this.runFreeReviveUsed && this.canWatchRewarded();
+  private revivePlacement(kind: 'run' | 'steps'): AdPlacement {
+    if (this.session.mode === 'daily') return kind === 'steps' ? 'daily-steps' : 'daily-revive';
+    return 'endless-revive';
+  }
+
+  private canAdRevive(kind: 'run' | 'steps' = 'run'): boolean {
+    if (this.session.mode === 'arena') return false;
+    return !this.runFreeReviveUsed && this.canWatchPlacement(this.revivePlacement(kind));
   }
 
   async reviveRun(): Promise<void> {
     if (!this.session.run) return;
     if (this.useShieldRevive('run')) return;
-    if (this.canAdRevive()) {
-      const ok = await this.showRewarded('revive');
+    if (this.canAdRevive('run')) {
+      const ok = await this.showRewarded(this.revivePlacement('run'));
       if (!ok) {
         this.showToast(this.t('adUnavailable'));
         return;
@@ -3712,8 +3561,8 @@ export class GameCore {
 
   async reviveSteps(): Promise<void> {
     if (this.useShieldRevive('steps')) return;
-    if (this.canAdRevive()) {
-      const ok = await this.showRewarded('revive-steps');
+    if (this.canAdRevive('steps')) {
+      const ok = await this.showRewarded(this.revivePlacement('steps'));
       if (!ok) {
         this.showToast(this.t('adUnavailable'));
         return;
@@ -3749,12 +3598,32 @@ export class GameCore {
     return true;
   }
 
+  canWatchToolRefill(): boolean {
+    return this.canWatchPlacement('tool-refill');
+  }
+
+  async watchToolRefill(tool: ToolKind): Promise<boolean> {
+    if (!this.canWatchToolRefill()) {
+      this.showToast(this.t('adUnavailable'));
+      return false;
+    }
+    const ok = await this.showRewarded('tool-refill');
+    if (!ok) {
+      this.showToast(this.t('adUnavailable'));
+      return false;
+    }
+    this.session.addTool(tool, 1);
+    const name = this.t(tool === 'drill' ? 'toolDrill' : tool === 'patch' ? 'toolPatch' : 'toolWrench');
+    this.showToast(this.t('toolRefillToast', { tool: name }));
+    return true;
+  }
+
   async claimDoubleCoins(): Promise<void> {
     if (this.doubleClaimed || this.runCoinsEarned <= 0) return;
     this.doubleClaimed = true;
     this.play('select');
     if (this.canWatchRewarded()) {
-      const ok = await this.showRewarded('double-coins');
+      const ok = await this.showRewarded('double');
       if (!ok) {
         this.doubleClaimed = false;
         this.showToast(this.t('adUnavailable'));
@@ -3792,9 +3661,6 @@ export class GameCore {
       }
       if (this.session.run.kind === 'daily') {
         return '';
-      }
-      if (this.session.run.kind === 'event') {
-        return `${this.t('event')} · ${this.t('eventStages', { stage: this.session.run.stage + 1 })}`;
       }
       const modKey: TextKey | null = this.runModifier === 'tight'
         ? 'modTight'

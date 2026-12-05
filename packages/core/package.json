@@ -20,8 +20,7 @@
     "./ads": "./src/ads.ts",
     "./analytics": "./src/analytics.ts",
     "./upgrades": "./src/upgrades.ts",
-    "./goals": "./src/goals.ts",
-    "./events": "./src/events.ts"
+    "./goals": "./src/goals.ts"
   },
   "dependencies": {
     "logic-solver": "2.0.1"

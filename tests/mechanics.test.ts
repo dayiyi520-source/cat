@@ -302,7 +302,7 @@ test('tools never consume moves or trigger step loss at 1 step left, and preserv
   const rockIdx = 1 * 4 + 1;
   level.tiles[rockIdx] = { kind: 'rock', initial: 0, solution: 0, required: false };
 
-  for (const mode of ['campaign', 'daily', 'endless', 'event'] as const) {
+  for (const mode of ['campaign', 'daily', 'endless'] as const) {
     const session = new GameSession(defaultProgress(), () => {});
     session.addTool('drill', 2);
     if (mode === 'campaign') {

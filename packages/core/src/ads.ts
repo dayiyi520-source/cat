@@ -18,17 +18,56 @@ export const AD_CONFIG = {
   reviveCoinCost: 25,
 } as const;
 
+export type AdPlacement =
+  | 'hint'
+  | 'daily-revive'
+  | 'daily-steps'
+  | 'endless-revive'
+  | 'endless-reroll'
+  | 'double'
+  | 'tool-refill';
+
+export const AD_PLACEMENT_CAPS = {
+  'daily-revive': 1,
+  'daily-steps': 1,
+  'tool-refill': 2,
+} as const satisfies Partial<Record<AdPlacement, number>>;
+
 export interface AdProgress {
   adDay: string;
   adRewarded: number;
   adRewardedAt: number;
   adInterstitialAt: number;
+  adDailyRevive?: number;
+  adDailySteps?: number;
+  adToolRefill?: number;
+}
+
+export function placementUsed(progress: AdProgress, placement: AdPlacement): number {
+  if (placement === 'daily-revive') return progress.adDailyRevive ?? 0;
+  if (placement === 'daily-steps') return progress.adDailySteps ?? 0;
+  if (placement === 'tool-refill') return progress.adToolRefill ?? 0;
+  return 0;
+}
+
+export function placementReady(progress: AdProgress, placement: AdPlacement): boolean {
+  const cap = (AD_PLACEMENT_CAPS as Record<string, number>)[placement];
+  return cap === undefined || placementUsed(progress, placement) < cap;
+}
+
+export function markPlacement(progress: AdProgress, placement: AdPlacement): void {
+  if (placement === 'daily-revive') progress.adDailyRevive = Math.min(1, (progress.adDailyRevive ?? 0) + 1);
+  else if (placement === 'daily-steps') progress.adDailySteps = Math.min(1, (progress.adDailySteps ?? 0) + 1);
+  else if (placement === 'tool-refill') progress.adToolRefill = Math.min(2, (progress.adToolRefill ?? 0) + 1);
 }
 
 export function refreshAdDay(progress: AdProgress, day: string): boolean {
   if (progress.adDay === day) return false;
   progress.adDay = day;
   progress.adRewarded = 0;
+  progress.adDailyRevive = 0;
+  progress.adDailySteps = 0;
+  progress.adToolRefill = 0;
   return true;
 }
 

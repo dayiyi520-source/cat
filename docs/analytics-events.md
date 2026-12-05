@@ -16,7 +16,7 @@
 | `level_quit` | `mode`, `stage`, `moves` | 未通关就返回选关/结束本轮 |
 | `hint_use` | `source`(free/stock/ad), `mode` | 使用提示 |
 | `shuffle_use` | `source`(coins/ad), `mode` | 使用重排 |
-| `ad_request` | `reason`(hint/reshuffle/double-coins/revive), `mode` | 点击需要广告的按钮 |
+| `ad_request` | `reason`(hint/daily-revive/daily-steps/endless-revive/endless-reroll/double/tool-refill), `mode` | 点击需要广告的按钮 |
 | `ad_result` | `reason`, `ok`(0/1), `ms`, `mode` | 激励视频结束/失败 |
 | `revive` | `mode` | 复活成功 |
 | `coin_gain` / `coin_spend` | `amount`, `source`(clear/run/double/shuffle/…) | 金币变动 |

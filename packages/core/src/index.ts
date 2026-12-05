@@ -13,5 +13,4 @@ export * from './ads';
 export * from './analytics';
 export * from './upgrades';
 export * from './goals';
-export * from './events';
 export { default as geometry } from './geometry';

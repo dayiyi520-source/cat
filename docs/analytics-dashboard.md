@@ -14,7 +14,7 @@ http://localhost:3000/?dashboard=1
 - 关卡开始 / 胜利 / 失败 / 退出与胜率
 - 广告请求 / 结果 / 成功与填充胜率
 - 提示次数、无尽三选一次数
-- 通关数、星星、无尽最佳、每日/周签到、任务/成就、灯会纪念章、猫窝扩建
+- 通关数、星星、无尽最佳、每日/周签到、任务/成就、猫窝扩建
 
 这些计数保存在本地存档（`Progress.stat*`、`activeDays`），仅用于开发调试，不上传、不包含个人信息。正式留存/漏斗仍以微信自定义分析为准。
 
@@ -31,7 +31,6 @@ http://localhost:3000/?dashboard=1
 | 周签到 | 每日 1 关盖章率、补签使用率、5 天完成率 | `daily_clear`（可补 `quest_claim`） |
 | 无尽 | 每轮 `endless_end.streak`、三选一选择率 | `endless_end`、`upgrade_pick` |
 | 经济 | `coin_gain` / `coin_spend` 的 source 分布 | 金币事件 |
-| 灯会 | 每 3 天一轮的活动参与率、`event_start`、`event_clear`、纪念章获得 | 事件表 |
 
 ## 3. 调优决策
 
