@@ -613,20 +613,27 @@ test('weekly make-up stamp fills one missed day and is consumed once per week', 
   assert.equal(session.progress.weeklyMidClaimed, true, 'make-up can reach the day-3 milestone');
 });
 
-test('daily town requests rotate deterministically by day with 3 distinct neighbor telegrams and city electrification tracks progress', () => {
+test('daily town requests rotate deterministically by day with 3 distinct neighbor telegrams across 3 districts and city electrification tracks progress', () => {
   assert(TOWN_REQUEST_POOL.length >= 6);
   const a1 = getDailyTownRequests('2026-12-05');
   const a2 = getDailyTownRequests('2026-12-05');
   assert.deepEqual(a1, a2, 'same day produces identical neighbor telegrams');
   assert.equal(new Set(a1.map((r) => r.id)).size, 3, 'all 3 daily neighbor requests are distinct');
+  assert.equal(new Set(a1.map((r) => r.district)).size, 3, 'all 3 daily neighbor requests bind 3 distinct districts');
+  for (const day of ['2026-12-06', '2026-07-04', '2027-01-01']) {
+    const picked = getDailyTownRequests(day);
+    assert.equal(new Set(picked.map((r) => r.district)).size, 3, `${day} covers 3 distinct districts`);
+  }
   for (const req of a1) {
     assert(req.resident.length > 0 && req.title.length > 0 && req.telegram.length > 0 && req.thankYou.length > 0);
+    assert(['street', 'campus', 'station', 'square'].includes(req.district));
   }
 
   const b = getDailyTownRequests('2026-12-06');
   assert.notDeepEqual(a1.map((r) => r.id), b.map((r) => r.id), 'different days rotate neighbor requests');
 
   assert.equal(calculateCityElectrificationPct(0, []), 0);
+  assert(calculateCityElectrificationPct(0, [], 1) > 0, 'completing a daily order advances city electrification');
   assert.equal(calculateCityElectrificationPct(120, HOUSE_ITEMS.map((h) => h.id)), 100);
 
   // Town Order Log records completions per day+stage, deduplicates, summarizes residents, and persists cleanly

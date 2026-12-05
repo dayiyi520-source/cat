@@ -1,7 +1,8 @@
 import { LEVELS, LEVELS_PER_REGION } from '@circuit/core/campaign';
 import { endlessStageProfile, generateLevel } from '@circuit/core/generate';
 import {
-  ACCESSORY_NAMES, CAT_SCENE_LINES, levelName, OUTFIT_NAMES, POSE_NAMES, REGION_NAMES, SKIN_NAMES, text,
+  ACCESSORY_NAMES, CAMPAIGN_NARRATIVE_LINES, CAT_SCENE_LINES, levelName, OUTFIT_NAMES, POSE_NAMES, REGION_NAMES,
+  SKIN_NAMES, text,
 } from '@circuit/core/i18n';
 import type { TextKey } from '@circuit/core/i18n';
 import { REGIONS } from '@circuit/core/levels';
@@ -14,10 +15,12 @@ import {
 import type { CatPoseId, Progress, ProgressStore, SmelterRecipe, TownOrderLogEntry } from '@circuit/core/save';
 import { GameSession } from '@circuit/core/session';
 import {
-  CORE_ATTIC_IDS, HOUSE_ITEMS, calculateCityElectrificationPct, getDailyTownRequests,
+  CAT_HOUSE_TECH_TREE, CORE_ATTIC_IDS, HOUSE_ITEMS, TOWN_DISTRICTS, calculateCityElectrificationPct, getDailyTownRequests,
   getTownRequestById, houseDailyCaps, houseProductionRates, nextCoreAtticItem,
 } from '@circuit/core/house';
-import type { CatHouseTechTreeBuffs, TechTreeNodeState, TownOrderSummary, TownRequest } from '@circuit/core/house';
+import type {
+  CatHouseTechTreeBuffs, TechTreeNodeState, TownDistrictId, TownOrderSummary, TownRequest,
+} from '@circuit/core/house';
 import type { Change, RunKind } from '@circuit/core/session';
 import { computeWeatherEffects, getWeatherBackdrop, resolveWeather } from '@circuit/core/weather';
 import type { WeatherBackdropSpec, WeatherEffects, WeatherPreset, WeatherState } from '@circuit/core/weather';
@@ -59,8 +62,11 @@ function mapToolToCatTool(tool: ToolKind): CatToolId {
 
 export interface TownDistrictStatus {
   index: number;
+  id: TownDistrictId;
   name: string;
   cleared: number;
+  dailyOrders: number;
+  progressPct: number;
   total: number;
   lit: boolean;
   active: boolean;
@@ -330,6 +336,7 @@ export class GameCore {
   techButtonGlowTtl = 0;
   private orderEnergyArrivalPending = false;
   private pendingStarterPowerBubble = false;
+  private pendingDailyDistrictBubble: string | null = null;
   private viewportWidth = LOGICAL_WIDTH;
   private viewportHeight = LOGICAL_HEIGHT;
   private viewportSafeTop = SAFE_TOP;
@@ -800,13 +807,16 @@ export class GameCore {
         const buffText = activeBuffs.length > 0
           ? this.t('stageBuffBubble', { buffs: activeBuffs.join(' · ') })
           : '';
+        const storyLine = !this.session.running && this.session.levelIndex >= 0 && this.session.levelIndex < CAMPAIGN_NARRATIVE_LINES.length
+          ? CAMPAIGN_NARRATIVE_LINES[this.session.levelIndex]
+          : '';
         if (this.session.mode === 'daily') {
           const weatherText = `${this.weatherLabel()} · ${this.weatherBackdropDesc()}`;
           const line = buffText ? `${weatherText}｜${buffText}` : weatherText;
           this.showCatSpeech(line, 'salute', buffText ? 4.4 : 3.6);
-        } else if (!this.session.running && this.session.levelIndex === 0
-          && this.session.moves === 0 && this.session.progress.stars[0] === 0) {
-          this.showCatSpeech(this.t('introTapHint'), 'wave', 4.6);
+        } else if (storyLine) {
+          const line = buffText ? `${storyLine}｜${buffText}` : storyLine;
+          this.showCatSpeech(line, this.session.levelIndex === 0 ? 'wave' : 'salute', 4.6);
         } else if (buffText) {
           this.showCatSpeech(buffText, 'salute', 4.2);
         } else if (this.session.running && this.session.run?.kind === 'endless' && this.runModifier === 'tactical') {
@@ -965,6 +975,16 @@ export class GameCore {
               this.pendingOrderEnergyTransfer = true;
               this.triggerLightShake(0.15, true);
             }
+            const districtKey: TextKey = req.district === 'campus'
+              ? 'dailyDistrictClearCampus'
+              : req.district === 'station'
+                ? 'dailyDistrictClearStation'
+                : req.district === 'square'
+                  ? 'dailyDistrictClearSquare'
+                  : 'dailyDistrictClearStreet';
+            const districtBubble = this.t(districtKey, { resident: req.resident });
+            this.pendingDailyDistrictBubble = districtBubble;
+            this.showCatSpeech(districtBubble, 'celebrate', 4.8);
           }
           const nextWeekly = this.session.progress.weeklyStreak;
           if (nextWeekly !== prevWeekly) {
@@ -1672,13 +1692,8 @@ export class GameCore {
       this.catBubbleText = this.furnitureSpeechLine(id);
       this.catBubbleTtl = 4.6;
       this.triggerHouseUpgradeParticles(id, origin);
-      const buffKey: TextKey = id === 'feeder' ? 'buffFeeder'
-        : id === 'post' ? 'buffPost'
-          : id === 'lamp' ? 'buffLamp'
-            : id === 'pinwheel' ? 'buffPinwheel'
-              : id === 'cushion' ? 'buffCushion'
-                : 'buffShelf';
-      this.showToast(`${this.houseItemName(id)} · ${this.t(buffKey)}`);
+      const effect = this.getTechNodeEffectLabel(id);
+      this.showToast(this.t('techConnectedToast', { effect: effect || this.houseItemName(id) }));
       return;
     }
     this.play('locked');
@@ -1774,13 +1789,30 @@ export class GameCore {
   getCityElectrificationPct(): number {
     const p = this.session.progress;
     const cleared = p.stars.filter((s, i) => s > 0 || p.bestMoves[i] !== null).length;
-    return calculateCityElectrificationPct(cleared, p.house);
+    return calculateCityElectrificationPct(cleared, p.house, p.townOrderLog.length);
+  }
+
+  districtName(district: TownDistrictId): string {
+    const idx = TOWN_DISTRICTS.indexOf(district);
+    return REGION_NAMES[idx] ?? REGION_NAMES[0];
   }
 
   getTownStatus(): TownStatus {
     const p = this.session.progress;
     const pct = this.getCityElectrificationPct();
+    const dailyOrdersByDistrict: Record<TownDistrictId, number> = {
+      street: 0,
+      campus: 0,
+      station: 0,
+      square: 0,
+    };
+    for (const entry of p.townOrderLog) {
+      const req = getTownRequestById(entry.requestId);
+      if (req) dailyOrdersByDistrict[req.district] += 1;
+    }
+
     const districts: TownDistrictStatus[] = REGIONS.map((region, index) => {
+      const id = TOWN_DISTRICTS[index] ?? 'street';
       const start = index * LEVELS_PER_REGION;
       const end = Math.min(LEVELS.length, start + LEVELS_PER_REGION);
       let cleared = 0;
@@ -1790,10 +1822,15 @@ export class GameCore {
         }
       }
       const total = Math.max(1, end - start);
+      const dailyOrders = dailyOrdersByDistrict[id];
+      const progressPct = Math.min(100, Math.round(((cleared + dailyOrders * 2) / total) * 100));
       return {
         index,
+        id,
         name: region.name,
         cleared,
+        dailyOrders,
+        progressPct,
         total,
         lit: cleared >= total,
         active: false,
@@ -1806,9 +1843,12 @@ export class GameCore {
     if (allLit) {
       currentDistrict = districts[districts.length - 1];
     } else {
-      const withProgress = unlit.filter((d) => d.cleared > 0);
+      const withProgress = unlit.filter((d) => d.cleared > 0 || d.dailyOrders > 0);
       if (withProgress.length > 0) {
-        currentDistrict = withProgress.reduce((best, d) => (d.cleared >= best.cleared ? d : best), withProgress[0]);
+        currentDistrict = withProgress.reduce(
+          (best, d) => ((d.cleared + d.dailyOrders) >= (best.cleared + best.dailyOrders) ? d : best),
+          withProgress[0],
+        );
       } else {
         currentDistrict = unlit[0];
       }
@@ -1826,6 +1866,19 @@ export class GameCore {
       houseLitCount,
       houseTotal,
     };
+  }
+
+  getTechNodeEffectLabel(id: string): string {
+    const node = CAT_HOUSE_TECH_TREE.find((entry) => entry.id === id);
+    if (!node) return '';
+    switch (node.stat) {
+      case 'extraSteps': return this.t('feedExtraSteps', { n: node.value });
+      case 'extraTools': return this.t('feedExtraTools', { n: node.value });
+      case 'powerPct': return this.t('feedPowerPct', { n: node.value });
+      case 'weatherShieldPct': return this.t('feedWeatherShield', { n: node.value });
+      case 'obstacleReduction': return this.t('feedObstacleReduction', { n: node.value });
+      case 'shardOn3Star': return this.t('feedShardOn3Star', { n: node.value });
+    }
   }
 
   getOwnedTechBuffLabels(): string[] {
@@ -1849,7 +1902,7 @@ export class GameCore {
     if (b.extraSteps > 0 && (mode === 'daily' || mode === 'endless' || mode === 'event')) {
       labels.push(this.t('feedExtraSteps', { n: b.extraSteps }));
     }
-    if (b.extraTools > 0 && (mode === 'campaign' || mode === 'endless' || mode === 'event')) {
+    if (b.extraTools > 0 && (mode === 'campaign' || mode === 'daily' || mode === 'endless' || mode === 'event')) {
       labels.push(this.t('feedExtraTools', { n: b.extraTools }));
     }
     if (b.powerPct > 0) {
@@ -2456,6 +2509,10 @@ export class GameCore {
     if (this.pendingStarterPowerBubble && this.session.screen === 'home' && this.session.overlay === null) {
       this.pendingStarterPowerBubble = false;
       this.showCatSpeech(this.t('starterPowerBubble'), 'celebrate', 5.0);
+    } else if (this.pendingDailyDistrictBubble && this.session.screen === 'home' && this.session.overlay === null) {
+      const bubble = this.pendingDailyDistrictBubble;
+      this.pendingDailyDistrictBubble = null;
+      this.showCatSpeech(bubble, 'celebrate', 4.8);
     }
     if (this.pendingOrderEnergyTransfer && this.session.screen === 'home' && this.session.overlay === null) {
       this.triggerOrderToTechTransfer('home');
@@ -3207,8 +3264,7 @@ export class GameCore {
 
     if (!this.session.rotate(index) && tile.kind !== 'empty') {
       this.play('locked');
-      const canUseToolsHere = (this.session.mode === 'campaign' || this.session.mode === 'endless')
-        && this.session.toolsRemainingThisLevel > 0;
+      const canUseToolsHere = this.session.toolsRemainingThisLevel > 0;
       if (tile.locked || (tile.linkGroup ?? 0) > 0) {
         this.showCatSpeech(this.t('ruleCampus'), 'salute', 2.8);
         if (canUseToolsHere) {
@@ -3233,7 +3289,12 @@ export class GameCore {
 
   toggleTool(tool: ToolKind): void {
     this.play('select');
-    if (this.session.mode !== 'campaign' && this.session.mode !== 'endless' && this.session.mode !== 'event') {
+    if (
+      this.session.mode !== 'campaign'
+      && this.session.mode !== 'daily'
+      && this.session.mode !== 'endless'
+      && this.session.mode !== 'event'
+    ) {
       this.armedTool = null;
       this.showToast(this.t('toolOnlyEndless'));
       return;

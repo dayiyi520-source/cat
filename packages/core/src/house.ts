@@ -277,14 +277,26 @@ export function nextCoreAtticItem(house: readonly string[]): HouseItem | null {
   return null;
 }
 
-export function calculateCityElectrificationPct(clearedLevelsCount: number, house: readonly string[]): number {
-  const levelProgress = Math.min(70, (Math.max(0, clearedLevelsCount) / 120) * 70);
+export function calculateCityElectrificationPct(
+  clearedLevelsCount: number,
+  house: readonly string[],
+  dailyOrdersCount = 0,
+): number {
+  const effectiveCleared = Math.min(
+    120,
+    Math.max(0, clearedLevelsCount) + Math.min(24, Math.max(0, dailyOrdersCount) * 2),
+  );
+  const levelProgress = Math.min(70, (effectiveCleared / 120) * 70);
   const houseProgress = Math.min(30, (house.length / Math.max(1, HOUSE_ITEMS.length)) * 30);
   return Math.min(100, Math.round(levelProgress + houseProgress));
 }
 
+export type TownDistrictId = 'street' | 'campus' | 'station' | 'square';
+export const TOWN_DISTRICTS: readonly TownDistrictId[] = ['street', 'campus', 'station', 'square'];
+
 export interface TownRequest {
   readonly id: string;
+  readonly district: TownDistrictId;
   readonly catEmoji: string;
   readonly resident: string;
   readonly title: string;
@@ -295,6 +307,7 @@ export interface TownRequest {
 export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   {
     id: 'cafe-neon',
+    district: 'street',
     catEmoji: 'bowl',
     resident: '咖啡厅波斯猫',
     title: '修复招牌霓虹灯',
@@ -303,6 +316,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'alley-lamp',
+    district: 'street',
     catEmoji: 'lantern',
     resident: '街角小橘子',
     title: '点亮深夜小巷路灯',
@@ -311,6 +325,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'bakery-oven',
+    district: 'street',
     catEmoji: 'bowl',
     resident: '面包坊三花猫',
     title: '抢修烤箱温控电路',
@@ -319,6 +334,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'bookshop-desk',
+    district: 'campus',
     catEmoji: 'book',
     resident: '旧书店暹罗猫',
     title: '接通阅览室台灯',
@@ -327,6 +343,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'station-signal',
+    district: 'station',
     catEmoji: 'bridge',
     resident: '车站布偶猫',
     title: '修复月台到站信号灯',
@@ -335,6 +352,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'rooftop-stars',
+    district: 'campus',
     catEmoji: 'sparkle',
     resident: '天台奶牛猫',
     title: '点亮天台星光灯串',
@@ -343,6 +361,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'florist-warm',
+    district: 'square',
     catEmoji: 'pinwheel',
     resident: '花房虎斑猫',
     title: '恢复温室补光电路',
@@ -351,6 +370,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'oden-stall',
+    district: 'station',
     catEmoji: 'bowl',
     resident: '夜宵摊狸花猫',
     title: '接通关东煮暖锅灯',
@@ -359,6 +379,7 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
   {
     id: 'clock-tower',
+    district: 'square',
     catEmoji: 'clock',
     resident: '钟楼长毛白猫',
     title: '校准街区报时钟楼',
@@ -373,13 +394,27 @@ export function getDailyTownRequests(dayKey: string): readonly [TownRequest, Tow
     hash ^= dayKey.charCodeAt(i);
     hash = Math.imul(hash, 16777619) >>> 0;
   }
-  const n = TOWN_REQUEST_POOL.length;
-  const i0 = hash % n;
-  const i1 = (i0 + 1 + ((hash >>> 4) % (n - 1))) % n;
-  let i2 = (i1 + 1 + ((hash >>> 9) % (n - 2))) % n;
-  if (i2 === i0) i2 = (i2 + 1) % n;
-  if (i2 === i1) i2 = (i2 + 1) % n;
-  return [TOWN_REQUEST_POOL[i0], TOWN_REQUEST_POOL[i1], TOWN_REQUEST_POOL[i2]];
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x85ebca6b) >>> 0;
+  hash ^= hash >>> 13;
+
+  const districts = [...TOWN_DISTRICTS];
+  const d0 = districts.splice(hash % districts.length, 1)[0];
+  const d1 = districts.splice(((hash >>> 4) + 1) % districts.length, 1)[0];
+  const d2 = districts.splice(((hash >>> 9) + 1) % districts.length, 1)[0];
+  const chosenDistricts = [d0, d1, d2] as const;
+
+  const pickFromDistrict = (district: TownDistrictId, salt: number): TownRequest => {
+    const bucket = TOWN_REQUEST_POOL.filter((entry) => entry.district === district);
+    const mixed = Math.imul(hash ^ (salt * 0x9e3779b1), 0x45d9f3b) >>> 0;
+    return bucket[(mixed >>> 3) % bucket.length] ?? TOWN_REQUEST_POOL[0];
+  };
+
+  return [
+    pickFromDistrict(chosenDistricts[0], 1),
+    pickFromDistrict(chosenDistricts[1], 2),
+    pickFromDistrict(chosenDistricts[2], 3),
+  ];
 }
 
 export function getTownRequestById(id: string): TownRequest | null {

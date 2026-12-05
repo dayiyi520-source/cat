@@ -410,11 +410,11 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
   assert(renderer.includes("core.t('weeklyTitle')"), 'daily modal renders weekly full-attendance progress bar section');
   assert(renderer.includes('weekly.displayRatio') && renderer.includes('core.weeklyParticles'), 'daily modal renders animated bar growth and golden 7-day unlock particles');
   assert(renderer.includes('const gameMode = core.session.mode;'), 'HUD checks GameMode state');
-  assert(renderer.includes("const toolsAllowed = gameMode === 'campaign' || gameMode === 'endless' || gameMode === 'event';"), 'tactical tools & hint HUD enabled for Campaign, Endless and Event modes');
-  assert(renderer.includes('if (toolsAllowed) {'), 'HUD renders tools container for Campaign & Endless and hides in Daily mode');
+  assert(renderer.includes("const toolsAllowed = gameMode === 'campaign' || gameMode === 'daily' || gameMode === 'endless' || gameMode === 'event';"), 'tactical tools & hint HUD enabled for Campaign, Daily, Endless and Event modes');
+  assert(renderer.includes('if (toolsAllowed) {'), 'HUD renders tools container across Campaign, Daily, Endless and Event modes');
   assert(!renderer.includes("if (weatherKind === 'rain' || theme === 'station'"), 'station no longer forces rain/lightning during sunny weather');
   assert(!renderer.includes('frameY + 6, 319, 32'), 'cat speech bubble no longer overlaps top of puzzle board');
-  assert(renderer.includes('const bubbleY = this.vh - 146;'), 'cat speech bubble sits between board and bottom buttons');
+  assert(renderer.includes('const bubbleY = this.vh - 150;'), 'cat speech bubble sits between board and bottom buttons');
   assert(renderer.includes("const ty = core.session.screen === 'game' ? this.vh - 146 : this.vh - 206;"), 'toast sits cleanly below board in game view');
 
   // 2. Behavioral verification in GameCore
@@ -517,7 +517,7 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
   game.session.restart();
   assert.equal(game.session.toolsRemainingThisLevel, 3);
 
-  // Daily mode still rejects tools and hint, keeps a deterministic stage
+  // Daily mode supports tools without consuming moves, rejects hints, keeps deterministic stage
   // weather, clears the subtitle, and claims the supply box once
   game.startRun('daily');
   assert.equal(game.session.mode, 'daily');
@@ -527,9 +527,12 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
   assert(renderer.includes('core.getDailyTownRequests()') && renderer.includes('core.getTechTreeState()') && renderer.includes('core.getTownBlessingKey('), 'UI renders neighbor cat requests and town blessings');
   assert(game.dailyStageWeather !== null, 'daily stage assigns deterministic weather');
   const stage1Weather = game.dailyStageWeather;
-  game.toggleTool('wrench');
-  assert.equal(game.armedTool, null);
-  assert.equal(game.toastText, game.t('toolOnlyEndless'));
+  game.session.progress.tools.drill += 2;
+  const rockCell = game.session.level.tiles.findIndex((t) => t.kind === 'rock');
+  const toolTargetIdx = rockCell >= 0 ? rockCell : 1;
+  game.session.level.tiles[toolTargetIdx] = { kind: 'rock', initial: 0, solution: 0, required: false };
+  game.toggleTool('drill');
+  assert.equal(game.armedTool, 'drill', 'daily mode supports arming tools');
   game.requestHint();
   assert.equal(game.session.usedHint, false);
   assert.equal(game.toastText, game.t('hintDailyUnavailable'));
@@ -1541,16 +1544,16 @@ test('Cat House Feed buffs render only when owned on Home and display active sta
   ]);
   assert(game.catBubbleText.includes('猫窝加持：每关道具 +1 · 关卡电量 +15% · 首次三星齿轮碎片 +1'));
 
-  // Daily stage during rain night: includes extraSteps, powerPct, weatherShieldPct, obstacleReduction; excludes extraTools & 3-star shard
+  // Daily stage during rain night: includes extraSteps, extraTools, powerPct, weatherShieldPct, obstacleReduction; excludes 3-star shard
   clock = new Date(2026, 6, 4, 22, 0, 0).getTime();
   game.startRun('daily');
   game.dailyStageWeather = 'rain';
   const dailyBuffs = game.getActiveLevelTechBuffLabels();
   assert(dailyBuffs.includes('初始步数 +1'));
+  assert(dailyBuffs.includes('每关道具 +1'));
   assert(dailyBuffs.includes('关卡电量 +15%'));
   assert(dailyBuffs.includes('天气防护 10%'));
   assert(dailyBuffs.includes('障碍减免 1'));
-  assert(!dailyBuffs.includes('每关道具 +1'));
   assert(!dailyBuffs.includes('首次三星齿轮碎片 +1'));
   game.loadLevel(1);
   clock = new Date(2026, 6, 4, 22, 0, 0).getTime();
@@ -1648,6 +1651,138 @@ test('Starter power grants +20 coins once after 5 campaign clears without feeder
   assert.equal(gameWithFeeder.checkStarterPowerGrant(), false);
   assert.equal(gameWithFeeder.session.progress.starterPowerGranted, false);
 });
+
+test('Daily order district loop, HUD active buffs (max 2), tech connection toast, campaign 1-10 narrative, and free-move tools render end-to-end', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.progress.onboarded = true;
+  game.session.setOverlay(null);
+
+  const drawnText: string[] = [];
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 28 });
+      if (key === 'fillText' || key === 'strokeText') {
+        return (text: string) => { drawnText.push(text); };
+      }
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  // 1. Daily order modal displays district + resident + title across 3 different districts
+  const reqs = game.getDailyTownRequests();
+  assert.equal(new Set(reqs.map((r) => r.district)).size, 3, 'Daily orders bind 3 distinct districts');
+  game.openDailyFeature();
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 1000);
+  for (const req of reqs) {
+    const dName = game.districtName(req.district);
+    assert(
+      drawnText.some((t) => t.includes(dName) && t.includes(req.resident) && t.includes(req.title)),
+      `Daily modal renders district [${dName}], resident [${req.resident}], and title [${req.title}]`,
+    );
+  }
+  game.closeOverlay();
+
+  // 2. Completing a daily order updates district lighting progress, town status pct, and cat speech bubble
+  const townBefore = game.getTownStatus();
+  assert.equal(townBefore.pct, 0);
+  game.startRun('daily');
+  const stage0Tiles = game.session.level.tiles;
+  stage0Tiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+      game.session.rotate(idx);
+    }
+  });
+  assert.equal(game.session.phase, 'won');
+  const d0Name = game.districtName(reqs[0].district);
+  assert(
+    game.catBubbleText.includes(d0Name) || game.catBubbleText.includes(reqs[0].resident),
+    `Daily win triggers district-related cat bubble: "${game.catBubbleText}"`,
+  );
+  const townAfter = game.getTownStatus();
+  assert(townAfter.pct > townBefore.pct, 'Daily order completion raises city electrification percentage');
+  const clearedDistrict = townAfter.districts.find((d) => d.id === reqs[0].district)!;
+  assert.equal(clearedDistrict.dailyOrders, 1);
+  assert(clearedDistrict.progressPct > 0);
+  game.openHome();
+  assert(
+    game.catBubbleText.includes(d0Name) || game.catBubbleText.includes(reqs[0].resident),
+    'District celebration line stays visible on return Home',
+  );
+
+  // 3. Purchasing tech tree item shows "已接入电网：{effect}" and renders max 2 active buffs in level HUD
+  game.session.addCoins(3000);
+  game.buyHouseItem('feeder');
+  assert.equal(game.toastText, '已接入电网：初始步数 +1');
+  game.buyHouseItem('post');
+  assert.equal(game.toastText, '已接入电网：每关道具 +1');
+  game.buyHouseItem('shelf');
+  assert.equal(game.toastText, '已接入电网：关卡电量 +15%');
+
+  game.session.progress.unlocked = 12;
+  game.loadLevel(1);
+  const activeBuffs = game.getActiveLevelTechBuffLabels();
+  assert(activeBuffs.length >= 2);
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 1200);
+  const hudRenderedBuffs = drawnText.filter((t) => activeBuffs.includes(t));
+  assert.equal(hudRenderedBuffs.length, 2, 'Level HUD displays at most 2 active Cat House buffs');
+  assert(drawnText.includes('使用道具不消耗步数'), 'Gameplay toolbar displays free-move tool note');
+
+  // Help modal also displays free-move tool note
+  game.session.setOverlay('help');
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 1300);
+  assert(
+    drawnText.some((t) => t.includes('不消耗步数')),
+    'Help modal documents that tools do not consume moves',
+  );
+  game.closeOverlay();
+
+  // 4. Campaign levels 1-10 feature continuous "恢复街角供电" narrative
+  game.loadLevel(0);
+  assert(game.catBubbleText.includes('橘师傅') && game.catBubbleText.includes('街角'), 'Level 1 introduces 橘师傅 and 街角');
+  game.loadLevel(4);
+  assert(game.catBubbleText.includes('街角') && game.catBubbleText.includes('亮'), 'Level 5 highlights first street light');
+  game.loadLevel(9);
+  assert(game.catBubbleText.includes('街角') && game.catBubbleText.includes('猫窝工坊'), 'Level 10 concludes 街角 and guides to 猫窝工坊');
+});
+
 
 
 

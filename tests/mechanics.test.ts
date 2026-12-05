@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { LEVELS, difficultyScore } from '../packages/core/src/campaign';
 import { endlessStageProfile, generateLevel } from '../packages/core/src/generate';
 import { buildLevel } from '../packages/core/src/levels';
-import { evaluate, tilePorts, turnsToTileRotation } from '../packages/core/src/rules';
+import { evaluate, score, tilePorts, turnsToTileRotation } from '../packages/core/src/rules';
 import { GameSession } from '../packages/core/src/session';
 import { findHint, solveCircuit, solveOptimal } from '../packages/core/src/solver';
 import { defaultProgress } from '../packages/core/src/save';
@@ -288,4 +288,38 @@ test('using tools does not consume moves and is supported in daily mode', () => 
   assert.equal(session.moves, movesBefore, 'using tool does NOT increment moves');
   assert.equal(session.toolsUsedThisLevel, 1);
   assert.equal(session.level.tiles[rockIdx].kind, 'cross');
+});
+
+test('tools never consume moves or trigger step loss at 1 step left, and preserve 3-star par scoring separately from hint', () => {
+  const level = buildLevel({
+    id: 0,
+    name: '道具与三星评分测试',
+    region: 0,
+    size: 4,
+    routes: [[[0, 1], [3, 1]]],
+    obstacles: [],
+  });
+  const rockIdx = 1 * 4 + 1;
+  level.tiles[rockIdx] = { kind: 'rock', initial: 0, solution: 0, required: false };
+
+  for (const mode of ['campaign', 'daily', 'endless', 'event'] as const) {
+    const session = new GameSession(defaultProgress(), () => {});
+    session.addTool('drill', 2);
+    if (mode === 'campaign') {
+      session.load(0);
+      session.level.tiles[rockIdx] = { kind: 'rock', initial: 0, solution: 0, required: false };
+    } else {
+      session.startRun(mode, level, { steps: 1, time: null });
+      session.level.tiles[rockIdx] = { kind: 'rock', initial: 0, solution: 0, required: false };
+    }
+    const beforeMoves = session.moves;
+    assert.equal(session.useTool('drill', rockIdx), true, `${mode} allows using tool`);
+    assert.equal(session.moves, beforeMoves, `${mode} does not consume moves`);
+    assert.equal(session.phase, 'playing', `${mode} does not trigger step-exhaustion loss on tool use`);
+    assert.equal(session.usedHint, false, `${mode} tool use does not set usedHint`);
+  }
+
+  // Par & hint scoring separation: optimal moves without hint = 3 stars; with hint = capped at 2 stars
+  assert.equal(score(4, 4, false), 3);
+  assert.equal(score(4, 4, true), 2);
 });

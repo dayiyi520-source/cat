@@ -398,6 +398,12 @@ const zh = {
   feedShardOn3Star: '首次三星齿轮碎片 +{n}',
   stageBuffBubble: '猫窝加持：{buffs}',
   starterPowerBubble: '猫窝启动资金 +20 电量，去点亮自动喂食器吧！',
+  techConnectedToast: '已接入电网：{effect}',
+  toolFreeMoveHint: '使用道具不消耗步数',
+  dailyDistrictClearStreet: '街角又多了一户亮灯！{resident}发来电报致谢～',
+  dailyDistrictClearCampus: '校园电路再点亮一处！{resident}安心用上电啦～',
+  dailyDistrictClearStation: '车站信号更稳了！{resident}替全列车点赞喵～',
+  dailyDistrictClearSquare: '广场灯火更暖啦！{resident}发来五星好评喵～',
 } as const;
 
 export type TextKey = keyof typeof zh;
@@ -442,4 +448,17 @@ export const CAT_SCENE_LINES: readonly (readonly string[])[] = [
       '注意保持双色区域隔离不混接，顺着单向门方向引导电流！',
       '全城万家灯火就靠你了，橘师傅为你加油打气！',
     ],
-  ]
+  ];
+
+export const CAMPAIGN_NARRATIVE_LINES: readonly string[] = [
+  '我是橘师傅！街角大停电了，点一点导线转 90° 送电过去吧！',
+  '顺着电源右侧出口接线，把街角小巷的路灯一盏盏唤醒！',
+  '稳住节奏少走弯路，达成三星就能带走更多街区电量哦！',
+  '街角主干道就快通电了，留意转弯与分叉线的方向衔接！',
+  '街角第一盏主路灯点亮啦！猫窝工坊马上也能动起来喵～',
+  '主干线路已稳住！接着往巷尾巡检，别落下角落的小灯。',
+  '遇到岩石或锁块别硬转，使用电钻与扳手不会消耗步数！',
+  '街角的招牌和路灯接连放光，整条街越来越热闹啦！',
+  '最后一段支线抢修冲刺！街角全线点亮就在眼前喵～',
+  '街角供电恢复完成！快去【猫窝工坊】点亮家具馈电全城吧！',
+];

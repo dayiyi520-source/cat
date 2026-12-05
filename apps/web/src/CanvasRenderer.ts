@@ -2000,6 +2000,20 @@ export class CanvasRenderer {
         ctx.fill();
         ctx.stroke();
         ctx.restore();
+      } else if (d.cleared > 0 || d.dailyOrders > 0) {
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.32)';
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(dx, dy, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        const arcRatio = Math.max(0.18, Math.min(1, d.progressPct / 100));
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(dx, dy, 5.2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * arcRatio);
+        ctx.stroke();
       } else {
         ctx.fillStyle = 'rgba(100, 116, 139, 0.55)';
         ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
@@ -2425,7 +2439,47 @@ export class CanvasRenderer {
     const isDaily = Boolean(core.session.running && core.session.run?.kind === 'daily');
     const isDuplicateTitle = isDaily
       || (!core.session.running && (slotInDistrict > 10 || levelSub.replace(/\s*\/\s*/g, ' ') === levelTitle));
-    if (isDuplicateTitle) {
+    const hudBuffs = core.getActiveLevelTechBuffLabels().slice(0, 2);
+
+    if (hudBuffs.length > 0) {
+      if (isDuplicateTitle) {
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `900 14.5px ${FONT_FAMILY}`;
+        ctx.fillText(levelTitle, 60, headTop + 13.5, 218);
+
+        hudBuffs.forEach((label, idx) => {
+          const bx = idx === 0 ? 60 : 170;
+          const bw = hudBuffs.length === 1 ? 132 : idx === 0 ? 106 : 108;
+          const by = headTop + 23;
+          this.fillRoundRect(ctx, bx, by, bw, 16, 8, 'rgba(6, 78, 59, 0.88)', '#34d399', 1);
+          ctx.fillStyle = '#a7f3d0';
+          ctx.font = `800 8.5px ${FONT_FAMILY}`;
+          ctx.textAlign = 'center';
+          ctx.fillText(label, bx + bw / 2, by + 8.5, bw - 8);
+        });
+        ctx.textAlign = 'left';
+      } else {
+        ctx.fillStyle = '#dceeff';
+        ctx.font = `700 10.5px ${FONT_FAMILY}`;
+        ctx.fillText(levelSub, 60, headTop + 14, 106);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `900 14.5px ${FONT_FAMILY}`;
+        ctx.fillText(levelTitle, 60, headTop + 31, 106);
+
+        hudBuffs.forEach((label, idx) => {
+          const bx = 170;
+          const bw = 110;
+          const by = headTop + 4 + idx * 19;
+          this.fillRoundRect(ctx, bx, by, bw, 16, 8, 'rgba(6, 78, 59, 0.88)', '#34d399', 1);
+          ctx.fillStyle = '#a7f3d0';
+          ctx.font = `800 8.5px ${FONT_FAMILY}`;
+          ctx.textAlign = 'center';
+          ctx.fillText(label, bx + bw / 2, by + 8.5, bw - 8);
+        });
+        ctx.textAlign = 'left';
+      }
+    } else if (isDuplicateTitle) {
       ctx.fillStyle = '#ffffff';
       ctx.font = `900 18px ${FONT_FAMILY}`;
       ctx.fillText(levelTitle, 62, headTop + 22.5, 210);
@@ -2512,7 +2566,7 @@ export class CanvasRenderer {
 
     // Active weather & mapped backdrop description tag floating on the board frame edge
     const gameMode = core.session.mode;
-    const toolsAllowed = gameMode === 'campaign' || gameMode === 'endless' || gameMode === 'event';
+    const toolsAllowed = gameMode === 'campaign' || gameMode === 'daily' || gameMode === 'endless' || gameMode === 'event';
     const remTools = core.session.toolsRemainingThisLevel;
     const maxTools = core.session.maxToolsPerLevel;
     const limitLabel = core.t('toolStageLimit', { left: remTools, max: maxTools });
@@ -2557,12 +2611,17 @@ export class CanvasRenderer {
 
     // 4. Cat speech toast positioned strictly below board/weather chip and above action toolbar
     if (core.catBubbleText && core.catBubbleTtl > 0) {
-      const bubbleY = this.vh - 146;
-      this.fillRoundRect(ctx, 20, bubbleY, this.vw - 40, 32, 16, 'rgba(255, 253, 242, 0.96)', '#dfb457', 1.5);
+      const bubbleY = this.vh - 150;
+      this.fillRoundRect(ctx, 18, bubbleY, this.vw - 36, 34, 15, 'rgba(255, 253, 242, 0.96)', '#dfb457', 1.5);
       ctx.fillStyle = '#5b421f';
-      ctx.font = `700 11px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
-      ctx.fillText(core.catBubbleText, this.vw / 2, bubbleY + 16.5, this.vw - 56);
+      ctx.font = `700 10.5px ${FONT_FAMILY}`;
+      if (ctx.measureText(core.catBubbleText).width > this.vw - 56) {
+        ctx.font = `700 9.5px ${FONT_FAMILY}`;
+        this.drawWrappedText(ctx, core.catBubbleText, this.vw / 2, bubbleY + 17.5, this.vw - 54, 12.5, 2);
+      } else {
+        ctx.fillText(core.catBubbleText, this.vw / 2, bubbleY + 17.5, this.vw - 54);
+      }
     }
 
     if (toolsAllowed) {
@@ -2614,8 +2673,8 @@ export class CanvasRenderer {
       const startX = (this.vw - (btnW * actions.length + gap * (actions.length - 1))) / 2;
       actions.forEach((act, idx) => {
         const bx = startX + idx * (btnW + gap);
-        const by = this.vh - 109;
-        const bh = 84;
+        const by = this.vh - 112;
+        const bh = 76;
         const isArmedTool = core.armedTool === act.kind;
         const isHintedTool = core.pulseToolHint === act.kind && !act.capped;
         const isDisabled = act.capped || act.disabled;
@@ -2626,15 +2685,15 @@ export class CanvasRenderer {
         const border = isArmedTool ? '#b45309' : isHintedTool ? '#f59e0b' : act.kind === 'hint' ? '#d9a42e' : act.kind === 'undo' ? '#93c5fd' : '#7eb0da';
         this.fillRoundRect(ctx, bx, by, btnW, bh, 12, bg, border, isHintedTool ? 2.6 : 1.8);
         ctx.textAlign = 'center';
-        drawUiIcon(ctx, act.icon, bx + btnW / 2, by + 22, 22);
+        drawUiIcon(ctx, act.icon, bx + btnW / 2, by + 20, 21);
         ctx.fillStyle = isArmedTool ? '#ffffff' : act.kind === 'hint' ? '#8c5a12' : act.kind === 'undo' ? '#1e40af' : '#1f4e77';
         ctx.font = `800 11px ${FONT_FAMILY}`;
-        ctx.fillText(act.label, bx + btnW / 2, by + 48);
+        ctx.fillText(act.label, bx + btnW / 2, by + 44);
 
         if (act.count !== undefined) {
           ctx.fillStyle = act.capped ? '#dc2626' : act.count > 0 ? '#1e40af' : '#94a3b8';
           ctx.font = `800 10.5px ${FONT_FAMILY}`;
-          ctx.fillText(act.capped ? `${remTools}/${maxTools}` : `×${act.count}`, bx + btnW / 2, by + 68);
+          ctx.fillText(act.capped ? `${remTools}/${maxTools}` : `×${act.count}`, bx + btnW / 2, by + 62);
         }
 
         if (act.kind === 'hint' && core.session.usedHint) {
@@ -2646,6 +2705,12 @@ export class CanvasRenderer {
         ctx.restore();
         core.addRegion({ id: act.id, x: bx, y: by, w: btnW, h: bh + 4, onTap: act.onTap });
       });
+
+      this.fillRoundRect(ctx, this.vw / 2 - 84, this.vh - 28, 168, 18, 9, 'rgba(16, 42, 67, 0.72)', 'rgba(125, 211, 252, 0.35)', 1);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#bae6fd';
+      ctx.font = `800 9.5px ${FONT_FAMILY}`;
+      ctx.fillText(core.t('toolFreeMoveHint'), this.vw / 2, this.vh - 18.5, 156);
     }
   }
 
@@ -4954,10 +5019,10 @@ export class CanvasRenderer {
       ctx.textAlign = 'left';
       ctx.fillStyle = done ? '#065f46' : '#1e3a5f';
       ctx.font = `900 11px ${FONT_FAMILY}`;
-      ctx.fillText(`${req.resident} · ${req.title}`, mx + 56, ry + 14.5, mw - 152);
+      ctx.fillText(`[${core.districtName(req.district)}] ${req.resident} · ${req.title}`, mx + 56, ry + 14.5, mw - 142);
       ctx.fillStyle = '#5a7891';
       ctx.font = `700 9px ${FONT_FAMILY}`;
-      ctx.fillText(req.telegram, mx + 56, ry + 30.5, mw - 152);
+      ctx.fillText(req.telegram, mx + 56, ry + 30.5, mw - 142);
 
       const stReward = calculateDailyStageReward(i, 0);
       ctx.textAlign = 'right';
@@ -5534,7 +5599,9 @@ export class CanvasRenderer {
       ctx.textAlign = 'left';
       ctx.fillStyle = '#1e3a5f';
       ctx.font = `900 11px ${FONT_FAMILY}`;
-      const titleStr = request ? `${request.resident} · ${request.title}` : entry.requestId;
+      const titleStr = request
+        ? `[${core.districtName(request.district)}] ${request.resident} · ${request.title}`
+        : entry.requestId;
       ctx.fillText(titleStr, rx + 36, cy + 14, textMaxW);
 
       // Date + Weather Tag
