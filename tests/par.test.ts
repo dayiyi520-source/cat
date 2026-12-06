@@ -228,10 +228,10 @@ test('solveOptimal throws on infeasible circuits and honors timeoutMs', () => {
 });
 
 test('old save stars are preserved without retroactive downgrade and bestMoves updates on lower moves', () => {
-  // Level 69 has par=23 < reference=25.
-  const shortcutLevelIdx = 68;
+  // Level 70 has par=21 < reference=23.
+  const shortcutLevelIdx = 69;
   const shortcutLevel = LEVELS[shortcutLevelIdx];
-  assert(shortcutLevel.par < shortcutLevel.reference, 'Level 69 has par < reference');
+  assert(shortcutLevel.par < shortcutLevel.reference, 'Level 70 has par < reference');
 
   const prevBest = shortcutLevel.par + 2;
   const oldSave = defaultProgress();
