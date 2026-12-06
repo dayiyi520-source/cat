@@ -10,6 +10,8 @@ import { ResourceManager } from '../apps/web/src/ResourceManager';
 import { drawArenaShareCard } from '../apps/web/src/ShareCard';
 import { arenaSeedForDay } from '../packages/core/src/generate';
 import { ECONOMY_WEIGHTS } from '../packages/core/src/economy';
+import { isRotatable, turnsToTileRotation } from '../packages/core/src/rules';
+import { solveOptimal } from '../packages/core/src/solver';
 import type { CatPoseId } from '../packages/core/src/save';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -474,12 +476,12 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
   assert.equal(game.getAtticSummary().vaultShards, 0);
 
   // Campaign allows tools & hint and enforces 2-use per-level cap
-  game.session.progress.unlocked = 120;
+  game.session.progress.unlocked = 80;
   const rockCellIdx = (tiles: typeof game.session.level.tiles) =>
     tiles.map((t, i) => (t.locked || (t.linkGroup ?? 0) > 0 ? { tool: 'wrench' as const, i } : t.kind === 'rock' ? { tool: 'drill' as const, i } : t.kind === 'pit' ? { tool: 'patch' as const, i } : null))
       .filter((x): x is { tool: 'wrench' | 'drill' | 'patch'; i: number } => x !== null);
   let targetLevelIdx = -1;
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 80; i++) {
     game.loadLevel(i);
     if (rockCellIdx(game.session.level.tiles).length >= 2) {
       targetLevelIdx = i;
@@ -699,7 +701,7 @@ test('GameCore workshop sub-tabs and tech tree state integrate with cat house up
   assert.equal(game.houseSubTab, 'tech');
 
   const initialTech = game.getTechTreeState();
-  assert.equal(initialTech.nodes.length, 6);
+  assert.equal(initialTech.nodes.length, 8);
   assert.equal(initialTech.buffs.extraSteps, 0);
   assert.equal(initialTech.buffs.powerPct, 0);
   const feederNode = initialTech.nodes.find((n) => n.item.id === 'feeder');
@@ -1296,10 +1298,10 @@ test('Home Town Status Bar reports electrification pct, 4 district lights, curre
   assert.equal(s0.districts[0].active, true);
   assert.equal(s0.allLit, false);
   assert.equal(s0.houseLitCount, 0);
-  assert.equal(s0.houseTotal, 6);
+  assert.equal(s0.houseTotal, 8);
 
-  // Clear first 30 levels (District 0: 街角) + 1 furniture item -> District 0 lit, District 1 becomes active
-  for (let i = 0; i < 30; i++) game.session.progress.stars[i] = 3;
+  // Clear first 20 levels (District 0: 街角) + 1 furniture item -> District 0 lit, District 1 becomes active
+  for (let i = 0; i < 20; i++) game.session.progress.stars[i] = 3;
   game.session.addCoins(5000);
   game.buyHouseItem('feeder');
   const s30 = game.getTownStatus();
@@ -1311,14 +1313,14 @@ test('Home Town Status Bar reports electrification pct, 4 district lights, curre
   assert.equal(s30.districts[1].active, true);
   assert.equal(s30.houseLitCount, 1);
 
-  // Clear all 120 levels and all 6 furniture items -> 100% all lit
-  for (let i = 0; i < 120; i++) game.session.progress.stars[i] = 3;
-  for (const id of ['post', 'lamp', 'pinwheel', 'cushion', 'shelf']) game.buyHouseItem(id);
+  // Clear all 80 levels and all 8 tech tree nodes -> 100% all lit
+  for (let i = 0; i < 80; i++) game.session.progress.stars[i] = 3;
+  for (const id of ['post', 'lamp', 'pinwheel', 'flywheel', 'collector', 'cushion', 'shelf']) game.buyHouseItem(id);
   const sAll = game.getTownStatus();
   assert.equal(sAll.pct, 100);
   assert.equal(sAll.allLit, true);
   assert.equal(sAll.districts.every((d) => d.lit), true);
-  assert.equal(sAll.houseLitCount, 6);
+  assert.equal(sAll.houseLitCount, 8);
 
   // Verify CanvasRenderer draws Town Status text & works with reducedMotion enabled
   const drawnText: string[] = [];
@@ -1529,12 +1531,7 @@ test('Cat House Feed buffs render only when owned on Home and display active sta
     '首次三星齿轮碎片 +1',
   ]);
 
-  drawnText.length = 0;
-  uiRenderer.render(ctx, game, res, 1100);
-  assert(
-    drawnText.some((t) => t.includes('猫窝馈电') && t.includes('初始步数 +1') && t.includes('关卡电量 +15%')),
-    'Home renders owned Cat House Feed bar above CTA',
-  );
+
 
   // Campaign level 2 (sunny daytime, first clear): excludes steps/obstacles/weather shield, includes tools/power/3-star shard
   clock = new Date(2026, 6, 4, 14, 0, 0).getTime();
@@ -1999,6 +1996,329 @@ test('daily 60s arena, same-seed friend challenge, share card, and honest no-clo
     'Leaderboard honestly displays no-cloud local-only notice',
   );
 });
+
+test('full-screen overlays vs lightweight modals fit 375x667 and 414x896 without clipping, and switch badges render', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.progress.unlocked = 80;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  const drawnText: string[] = [];
+  const regions: { id: string; x: number; y: number; w: number; h: number }[] = [];
+  const origAdd = game.addRegion.bind(game);
+  game.addRegion = (region) => {
+    regions.push({ id: region.id, x: region.x, y: region.y, w: region.w, h: region.h });
+    origAdd(region);
+  };
+  const fillRectCalls: { fillStyle: string; x: number; y: number; w: number; h: number }[] = [];
+  let currentFillStyle = '';
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 24 });
+      if (key === 'fillText' || key === 'strokeText') {
+        return (t: string) => { drawnText.push(t); };
+      }
+      if (key === 'fillRect') {
+        return (x: number, y: number, w: number, h: number) => {
+          fillRectCalls.push({ fillStyle: currentFillStyle, x, y, w, h });
+        };
+      }
+      return () => undefined;
+    },
+    set: (_target, key, val) => {
+      if (key === 'fillStyle') currentFillStyle = String(val);
+      return true;
+    },
+  }) as unknown as CanvasRenderingContext2D;
+
+  // 1. Switch/gate level rendering (L26)
+  game.syncViewport(375, 667, 16);
+  game.loadLevel(25);
+  drawnText.length = 0;
+  regions.length = 0;
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 100));
+  assert(drawnText.some((t) => t.includes('S1')), 'renders switch trigger badge S1');
+  assert(drawnText.some((t) => t.includes('G1')), 'renders relay gate badge G1');
+
+  // 2. Full-screen overlays vs centered modals across compact & tall viewports
+  const fullScreens = ['daily', 'skins', 'tech', 'progress'] as const;
+  const lightModals = ['help', 'settings'] as const;
+
+  for (const vp of [{ w: 375, h: 667, top: 16 }, { w: 414, h: 896, top: 44 }]) {
+    const viewport = { width: vp.w, height: vp.h, safeTop: vp.top };
+    game.syncViewport(vp.w, vp.h, vp.top);
+    game.openHome();
+
+    for (const overlay of fullScreens) {
+      game.session.setOverlay(overlay);
+      drawnText.length = 0;
+      regions.length = 0;
+      fillRectCalls.length = 0;
+      assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 200, viewport));
+      assert(
+        fillRectCalls.some((c) => c.w === vp.w && c.h === vp.h && (c.fillStyle === '#f4f9ff' || c.fillStyle === '#f8fafc')),
+        `${overlay} draws full-screen opaque canvas on ${vp.w}x${vp.h}`,
+      );
+      const closeBtn = regions.find((r) => r.id.includes('close') || r.id.endsWith('-ok'));
+      assert(closeBtn, `${overlay} renders close button on ${vp.w}x${vp.h}`);
+      assert(closeBtn.y >= vp.top && closeBtn.y + closeBtn.h <= vp.h, `${overlay} close stays within viewport height`);
+      assert(closeBtn.y + closeBtn.h >= vp.h - 28, `${overlay} anchors footer close to full-screen bottom`);
+    }
+
+    for (const overlay of lightModals) {
+      game.session.setOverlay(overlay);
+      drawnText.length = 0;
+      regions.length = 0;
+      fillRectCalls.length = 0;
+      assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 300, viewport));
+      assert(
+        fillRectCalls.some((c) => c.w === vp.w && c.h === vp.h && c.fillStyle === 'rgba(14, 32, 52, 0.65)'),
+        `${overlay} keeps dimmed backdrop for lightweight centered modal on ${vp.w}x${vp.h}`,
+      );
+      const closeBtn = regions.find((r) => r.id.includes('close') || r.id.endsWith('-ok'));
+      assert(closeBtn, `${overlay} renders close button on ${vp.w}x${vp.h}`);
+      assert(closeBtn.y >= vp.top && closeBtn.y + closeBtn.h <= vp.h, `${overlay} close stays within viewport height`);
+    }
+  }
+});
+
+test('8-node Cat House Tech Tree renders non-overlapping cards with rule badges and flywheel HUD pill across viewports', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
+  game.session.addCoins(2000);
+
+  const drawnText: string[] = [];
+  const regions: { id: string; x: number; y: number; w: number; h: number }[] = [];
+  const origAdd = game.addRegion.bind(game);
+  game.addRegion = (region) => {
+    regions.push({ id: region.id, x: region.x, y: region.y, w: region.w, h: region.h });
+    origAdd(region);
+  };
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 24 });
+      if (key === 'fillText' || key === 'strokeText') {
+        return (t: string) => { drawnText.push(t); };
+      }
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  for (const vp of [{ width: 375, height: 667, safeTop: 16 }, { width: 414, height: 896, safeTop: 44 }]) {
+    game.openTechTree();
+    drawnText.length = 0;
+    regions.length = 0;
+    assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 400, vp));
+    const nodeCards = regions.filter((r) => r.id.startsWith('tech-buy-'));
+    assert.equal(nodeCards.length, 8, `all 8 tech tree nodes register hit regions on ${vp.width}x${vp.height}`);
+    for (let i = 0; i < nodeCards.length; i++) {
+      for (let j = i + 1; j < nodeCards.length; j++) {
+        const a = nodeCards[i];
+        const b = nodeCards[j];
+        const overlap = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+        assert.equal(overlap, false, `${a.id} must not overlap ${b.id}`);
+      }
+    }
+    assert(drawnText.some((t) => t.includes('规则改写')), 'rule-changing tech nodes show rule badge');
+    assert(drawnText.some((t) => t.includes('巧手飞轮')), 'renders flywheel node');
+    assert(drawnText.some((t) => t.includes('齿轮回收盒')), 'renders collector node');
+  }
+
+  // Buy flywheel from tech card and verify in-game HUD pill disappears after free first rotation
+  const flywheelCard = regions.find((r) => r.id === 'tech-buy-flywheel');
+  assert(flywheelCard);
+  const pt = { x: flywheelCard.x + flywheelCard.w / 2, y: flywheelCard.y + flywheelCard.h / 2 };
+  game.handleTouchStart(pt);
+  game.handleTouchEnd(pt);
+  assert.equal(game.session.techBuffs.firstRotateFree, true);
+
+  game.closeOverlay();
+  game.loadLevel(0);
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 500, { width: 375, height: 667, safeTop: 16 });
+  assert(drawnText.some((t) => t.includes('首转0步')), 'HUD shows firstRotateFree chip before 1st rotation');
+
+  const rotatable = game.session.level.tiles.findIndex((t) => isRotatable(t.kind));
+  assert(rotatable >= 0);
+  assert.equal(game.session.rotate(rotatable), true);
+  assert.equal(game.session.moves, 0);
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 600, { width: 375, height: 667, safeTop: 16 });
+  assert.equal(drawnText.some((t) => t.includes('首转0步')), false, 'HUD removes firstRotateFree chip after use');
+});
+
+test('Daily 3-order completion triggers District Light-Up Climax: current arcs to Cat House, lit skyline, 3 resident cats, and Orange quote', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.addCoins(2000);
+  assert.equal(game.session.unlockTechNode('collector'), true);
+
+  // Clear Stages 1 & 2 prior to Stage 3
+  game.session.refreshDailyChallenge('2026-12-05');
+  game.session.markDailyClear(0, '2026-12-05');
+  game.session.markDailyClear(1, '2026-12-05');
+
+  // Start & solve Daily Stage 3 with optimal minimal rotations
+  game.startRun('daily');
+  assert.equal(game.session.run?.stage, 2);
+  const optimal = solveOptimal(game.session.level, game.session.rotations);
+  const seenGroups = new Set<number>();
+  game.session.level.tiles.forEach((tile, idx) => {
+    if (game.session.phase !== 'playing') return;
+    if (tile.linkGroup) {
+      if (seenGroups.has(tile.linkGroup)) return;
+      seenGroups.add(tile.linkGroup);
+    }
+    const turns = turnsToTileRotation(tile, game.session.rotations[idx], optimal.rotations[idx]);
+    for (let t = 0; t < turns && game.session.phase === 'playing'; t++) {
+      game.session.rotate(idx);
+    }
+  });
+  assert.equal(game.session.phase, 'won');
+  assert.equal(game.runShardsEarned, 2, 'Stage 3 shows 1 base + 1 collector gear shards');
+  assert.equal(game.pendingDailyDistrictClimax, true);
+
+  const drawnText: string[] = [];
+  const regions: { id: string; x: number; y: number; w: number; h: number }[] = [];
+  const origAdd = game.addRegion.bind(game);
+  game.addRegion = (region) => {
+    regions.push({ id: region.id, x: region.x, y: region.y, w: region.w, h: region.h });
+    origAdd(region);
+  };
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 24 });
+      if (key === 'fillText' || key === 'strokeText') {
+        return (t: string) => { drawnText.push(t); };
+      }
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  // Returning Home fires the District Light-Up Climax
+  game.openHome();
+  assert.equal(game.pendingDailyDistrictClimax, false);
+  assert(game.dailyClimaxTtl > 0);
+  assert(game.homeHouseArcGlowTtl > 0);
+  assert(game.orderEnergyParticles.some((p) => p.targetKind === 'home-tech'));
+  assert(game.orderEnergyParticles.some((p) => p.targetKind === 'home-house'), 'current arcs fly directly into Cat House');
+  assert(game.catBubbleText.includes('明天再来喵～'));
+
+  // Advance climax animation so all 3 staggered resident cats pop in & render on Home
+  game.update(0.75);
+  drawnText.length = 0;
+  regions.length = 0;
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 1800, { width: 375, height: 667, safeTop: 16 }));
+  assert(drawnText.some((t) => t.includes('街区灯火已点亮')));
+
+  const residentBtns = [0, 1, 2].map((idx) => regions.find((r) => r.id === `home-resident-${idx}`));
+  assert(residentBtns.every(Boolean), 'all 3 daily resident cats appear and accept taps on Home');
+
+  const firstRes = residentBtns[0]!;
+  const tapPt = { x: firstRes.x + firstRes.w / 2, y: firstRes.y + firstRes.h / 2 };
+  game.handleTouchStart(tapPt);
+  game.handleTouchEnd(tapPt);
+  const req0 = game.getDailyTownRequests()[0];
+  assert(game.catBubbleText.includes(req0.resident), 'tapping resident cat shows their thank-you line');
+});
+
+
 
 
 

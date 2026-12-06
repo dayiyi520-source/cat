@@ -24,8 +24,13 @@ interface TileChoice {
   symbol: string;
 }
 
+export interface SolutionCountResult {
+  count: number;
+  exact: boolean;
+}
+
 interface CircuitSatModel {
-  solver: any;
+  solver: InstanceType<typeof Logic.Solver>;
   groupSymbols: Map<number, string[]>;
   options: TileChoice[][];
 }
@@ -92,11 +97,13 @@ function buildCircuitModel(level: Level, current: readonly number[]): CircuitSat
     Logic.or(options[index].filter((choice) => choice.inMask & bit).map((choice) => choice.symbol));
 
   const nodeIds: string[] = [];
+  const nodeCell: number[] = [];
   const nodeIndex = new Map<string, number>();
-  const addNode = (key: string) => {
+  const addNode = (key: string, cell: number) => {
     if (nodeIndex.has(key)) return nodeIndex.get(key)!;
     const id = nodeIds.length;
     nodeIds.push(key);
+    nodeCell.push(cell);
     nodeIndex.set(key, id);
     return id;
   };
@@ -104,12 +111,30 @@ function buildCircuitModel(level: Level, current: readonly number[]): CircuitSat
   level.tiles.forEach((tile, index) => {
     if (!options[index].some((choice) => choice.mask !== 0)) return;
     if (tile.kind === 'bridge') {
-      addNode(`${index}:h`);
-      addNode(`${index}:v`);
+      addNode(`${index}:h`, index);
+      addNode(`${index}:v`, index);
     } else {
-      addNode(`${index}:all`);
+      addNode(`${index}:all`, index);
     }
   });
+
+  const triggerNodeForGate = new Map<number, number>();
+  level.tiles.forEach((tile, index) => {
+    if (tile.switchId !== undefined) {
+      const trigNode = nodeIndex.get(`${index}:all`);
+      if (trigNode !== undefined) triggerNodeForGate.set(tile.switchId, trigNode);
+    }
+  });
+  // null = regular node; -1 = gate with missing trigger (permanently blocked); >= 0 = trigger node id
+  const nodeGateTrigger: (number | null)[] = nodeCell.map((cell) => {
+    const gateId = level.tiles[cell]?.gateId;
+    if (gateId === undefined) return null;
+    return triggerNodeForGate.get(gateId) ?? -1;
+  });
+  const switchCount = triggerNodeForGate.size;
+  const maxDepth = switchCount > 0
+    ? Math.min(nodeIds.length * (switchCount + 1), nodeIds.length + switchCount * 14)
+    : nodeIds.length;
 
   // Directed incoming adjacency: incoming[v] holds { prev: u, edge: u->v }
   const incoming: { prev: number; edge: string }[][] = nodeIds.map(() => []);
@@ -135,16 +160,20 @@ function buildCircuitModel(level: Level, current: readonly number[]): CircuitSat
     const sourceNode = nodeIndex.get(`${level.source}:all`);
     if (sourceNode === undefined) throw new Error(`Invalid source in level ${level.id}`);
 
-    let previous: string[] = nodeIds.map((_key, id) => (id === sourceNode ? Logic.TRUE : Logic.FALSE));
-    for (let depth = 1; depth < nodeIds.length; depth++) {
+    let previous: string[] = nodeIds.map((_key, id) => (id === sourceNode && nodeGateTrigger[id] === null ? Logic.TRUE : Logic.FALSE));
+    for (let depth = 1; depth < maxDepth; depth++) {
       const nextLayer = [...previous];
       for (let id = 0; id < nodeIds.length; id++) {
         if (id === sourceNode) continue;
+        const trigNode = nodeGateTrigger[id];
+        if (trigNode === -1) {
+          nextLayer[id] = Logic.FALSE;
+          continue;
+        }
         const reached = `reach_${depth}_${id}`;
-        solver.require(Logic.equiv(
-          reached,
-          Logic.or(previous[id], incoming[id].map(({ prev, edge }) => Logic.and(edge, previous[prev]))),
-        ));
+        const terms = incoming[id].map(({ prev, edge }) =>
+          trigNode !== null ? Logic.and(edge, previous[prev], previous[trigNode]) : Logic.and(edge, previous[prev]));
+        solver.require(Logic.equiv(reached, Logic.or(previous[id], terms)));
         nextLayer[id] = reached;
       }
       previous = nextLayer;
@@ -169,27 +198,35 @@ function buildCircuitModel(level: Level, current: readonly number[]): CircuitSat
     throw new Error(`Colored circuit requires both red and blue sources in level ${level.id}`);
   }
 
-  let redPrev: string[] = nodeIds.map((_key, id) => (redSourceNodes.has(id) ? Logic.TRUE : Logic.FALSE));
-  let bluePrev: string[] = nodeIds.map((_key, id) => (blueSourceNodes.has(id) ? Logic.TRUE : Logic.FALSE));
-  for (let depth = 1; depth < nodeIds.length; depth++) {
+  let redPrev: string[] = nodeIds.map((_key, id) => (redSourceNodes.has(id) && nodeGateTrigger[id] === null ? Logic.TRUE : Logic.FALSE));
+  let bluePrev: string[] = nodeIds.map((_key, id) => (blueSourceNodes.has(id) && nodeGateTrigger[id] === null ? Logic.TRUE : Logic.FALSE));
+  for (let depth = 1; depth < maxDepth; depth++) {
     const nextRed = [...redPrev];
     const nextBlue = [...bluePrev];
     for (let id = 0; id < nodeIds.length; id++) {
+      const trigNode = nodeGateTrigger[id];
+      const trigLit = trigNode !== null && trigNode >= 0 ? Logic.or(redPrev[trigNode], bluePrev[trigNode]) : null;
       if (!redSourceNodes.has(id)) {
-        const r = `red_${depth}_${id}`;
-        solver.require(Logic.equiv(
-          r,
-          Logic.or(redPrev[id], incoming[id].map(({ prev, edge }) => Logic.and(edge, redPrev[prev]))),
-        ));
-        nextRed[id] = r;
+        if (trigNode === -1) {
+          nextRed[id] = Logic.FALSE;
+        } else {
+          const r = `red_${depth}_${id}`;
+          const terms = incoming[id].map(({ prev, edge }) =>
+            trigLit ? Logic.and(edge, redPrev[prev], trigLit) : Logic.and(edge, redPrev[prev]));
+          solver.require(Logic.equiv(r, Logic.or(redPrev[id], terms)));
+          nextRed[id] = r;
+        }
       }
       if (!blueSourceNodes.has(id)) {
-        const b = `blue_${depth}_${id}`;
-        solver.require(Logic.equiv(
-          b,
-          Logic.or(bluePrev[id], incoming[id].map(({ prev, edge }) => Logic.and(edge, bluePrev[prev]))),
-        ));
-        nextBlue[id] = b;
+        if (trigNode === -1) {
+          nextBlue[id] = Logic.FALSE;
+        } else {
+          const b = `blue_${depth}_${id}`;
+          const terms = incoming[id].map(({ prev, edge }) =>
+            trigLit ? Logic.and(edge, bluePrev[prev], trigLit) : Logic.and(edge, bluePrev[prev]));
+          solver.require(Logic.equiv(b, Logic.or(bluePrev[id], terms)));
+          nextBlue[id] = b;
+        }
       }
     }
     redPrev = nextRed;
@@ -209,6 +246,25 @@ function buildCircuitModel(level: Level, current: readonly number[]): CircuitSat
   });
 
   return { solver, groupSymbols, options };
+}
+
+function extractRotationsFromModel(
+  level: Level,
+  baseCurrent: readonly number[],
+  solution: any,
+  groupSymbols: Map<number, string[]>,
+  options: TileChoice[][],
+): number[] {
+  return level.tiles.map((tile, index) => {
+    if (!canRotateTile(tile)) return tile.initial;
+    if (tile.linkGroup) {
+      const syms = groupSymbols.get(tile.linkGroup)!;
+      const turns = syms.findIndex((sym) => solution.evaluate(sym));
+      return (baseCurrent[index] + Math.max(0, turns)) % 4;
+    }
+    const chosen = options[index].find((choice) => solution.evaluate(choice.symbol))!;
+    return (baseCurrent[index] + chosen.turns) % 4;
+  });
 }
 
 export function solveCircuit(level: Level, current: number[], preserve = true): number[] {
@@ -251,19 +307,68 @@ export function solveCircuit(level: Level, current: number[], preserve = true): 
     }
   }
 
-  const rotations = level.tiles.map((tile, index) => {
-    if (!canRotateTile(tile)) return tile.initial;
-    if (tile.linkGroup) {
-      const syms = groupSymbols.get(tile.linkGroup)!;
-      const turns = syms.findIndex((sym) => solution.evaluate(sym));
-      return (baseCurrent[index] + Math.max(0, turns)) % 4;
-    }
-    const chosen = options[index].find((choice) => solution.evaluate(choice.symbol))!;
-    return (baseCurrent[index] + chosen.turns) % 4;
-  });
-
+  const rotations = extractRotationsFromModel(level, baseCurrent, solution, groupSymbols, options);
   if (!evaluate(level, rotations).solved) throw new Error('Solver returned a disconnected answer');
   return rotations;
+}
+
+export function countSolutions(
+  level: Level,
+  maxSolutions = 6,
+  timeoutMs = 200,
+): SolutionCountResult {
+  const startedAt = Date.now();
+  const baseCurrent = level.tiles.map((tile) => ((tile.initial % 4) + 4) % 4);
+  const { solver, groupSymbols, options } = buildCircuitModel(level, baseCurrent);
+  let count = 0;
+
+  while (count < maxSolutions) {
+    if (Date.now() - startedAt > timeoutMs) {
+      return { count, exact: false };
+    }
+    const solution = solver.solve();
+    if (!solution) {
+      return { count, exact: true };
+    }
+    const rotations = extractRotationsFromModel(level, baseCurrent, solution, groupSymbols, options);
+    const evaluated = evaluate(level, rotations);
+    if (!evaluated.solved) {
+      // Defensive guard: exclude anomalous state and keep searching
+      count++;
+      break;
+    }
+    count++;
+
+    const activeChosenSymbols: string[] = [];
+    const seenGroups = new Set<number>();
+    level.tiles.forEach((tile, index) => {
+      if (!canRotateTile(tile)) return;
+      if (tile.linkGroup) {
+        if (seenGroups.has(tile.linkGroup)) return;
+        const groupActive = level.tiles.some((other, idx) => other.linkGroup === tile.linkGroup && evaluated.powered.has(idx));
+        if (!groupActive) return;
+        seenGroups.add(tile.linkGroup);
+        const syms = groupSymbols.get(tile.linkGroup)!;
+        const chosen = syms.find((sym) => solution.evaluate(sym));
+        if (chosen) activeChosenSymbols.push(chosen);
+        return;
+      }
+      if (!evaluated.powered.has(index)) return;
+      const chosen = options[index].find((choice) => solution.evaluate(choice.symbol));
+      if (chosen) activeChosenSymbols.push(chosen.symbol);
+    });
+
+    if (activeChosenSymbols.length === 0) {
+      return { count: 1, exact: true };
+    }
+    solver.require(Logic.or(activeChosenSymbols.map((sym) => Logic.not(sym))));
+  }
+
+  if (Date.now() - startedAt > timeoutMs) {
+    return { count, exact: false };
+  }
+  const hasMore = Boolean(solver.solve());
+  return { count, exact: !hasMore };
 }
 
 export function solveOptimal(
@@ -384,18 +489,46 @@ export function findHint(level: Level, current: number[]): Hint | null {
     return { parents, stateMap };
   };
 
-  const traceHintForGoal = (bulb: number, tree: { parents: Map<string, string | null>; stateMap: Map<string, State> }): Hint | null => {
+  const tracePathTo = (targetCell: number, tree: { parents: Map<string, string | null>; stateMap: Map<string, State> }): number[] => {
     const path: number[] = [];
-    let cursor: string | null = `${bulb}:all`;
+    let cursor: string | null = `${targetCell}:all`;
     while (cursor) {
       const st = tree.stateMap.get(cursor);
       if (!st) break;
       path.unshift(st.index);
       cursor = tree.parents.get(cursor) ?? null;
     }
-    const cell = path.find((index) =>
-      canRotateTile(level.tiles[index])
-      && (curPorts[index].inMask !== solPorts[index].inMask || curPorts[index].outMask !== solPorts[index].outMask));
+    return path;
+  };
+
+  const firstMismatchOn = (path: readonly number[]) => path.find((index) =>
+    canRotateTile(level.tiles[index])
+    && (curPorts[index].inMask !== solPorts[index].inMask || curPorts[index].outMask !== solPorts[index].outMask));
+
+  const traceHintForGoal = (bulb: number, tree: { parents: Map<string, string | null>; stateMap: Map<string, State> }): Hint | null => {
+    const path = tracePathTo(bulb, tree);
+    // If path to this unlit bulb crosses a closed relay gate whose switch trigger is not yet powered,
+    // guide the player to complete the trigger path first!
+    for (const stepCell of path) {
+      const gateId = level.tiles[stepCell]?.gateId;
+      if (gateId !== undefined && !existing.openGates?.has(gateId)) {
+        const triggerCell = level.tiles.findIndex((t) => t.switchId === gateId);
+        if (triggerCell >= 0) {
+          const trigPath = tracePathTo(triggerCell, tree);
+          const trigMismatch = firstMismatchOn(trigPath);
+          if (trigMismatch !== undefined) {
+            return {
+              cell: trigMismatch,
+              bulb,
+              solution,
+              turns: turnsToTileRotation(level.tiles[trigMismatch], current[trigMismatch], solution[trigMismatch]),
+              path: trigPath,
+            };
+          }
+        }
+      }
+    }
+    const cell = firstMismatchOn(path);
     if (cell === undefined) return null;
     return {
       cell,
@@ -418,7 +551,37 @@ export function findHint(level: Level, current: number[]): Hint | null {
   const redTree = bfsFrom(level.sources.filter((s) => s.color === 'red').map((s) => s.cell));
   const blueTree = bfsFrom(level.sources.filter((s) => s.color === 'blue').map((s) => s.cell));
 
-  // Prioritize unlit goals first; if all goals look right-colored yet a side branch mixes, find any rotatable tile differing from solution
+  // First guide any closed switch trigger needed across red/blue trees before direct bulb paths
+  for (let i = 0; i < level.goals.length; i++) {
+    const bulb = level.goals[i];
+    if (existing.lit.has(bulb)) continue;
+    const want = level.goalColors?.[i] ?? 'red';
+    const primaryTree = want === 'red' ? redTree : blueTree;
+    const path = tracePathTo(bulb, primaryTree);
+    for (const stepCell of path) {
+      const gateId = level.tiles[stepCell]?.gateId;
+      if (gateId !== undefined && !existing.openGates?.has(gateId)) {
+        const triggerCell = level.tiles.findIndex((t) => t.switchId === gateId);
+        if (triggerCell >= 0) {
+          for (const trigTree of [redTree, blueTree]) {
+            const trigPath = tracePathTo(triggerCell, trigTree);
+            const trigMismatch = firstMismatchOn(trigPath);
+            if (trigMismatch !== undefined) {
+              return {
+                cell: trigMismatch,
+                bulb,
+                solution,
+                turns: turnsToTileRotation(level.tiles[trigMismatch], current[trigMismatch], solution[trigMismatch]),
+                path: trigPath,
+              };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Prioritize unlit goals; if all goals look right-colored yet a side branch mixes, find any rotatable tile differing from solution
   for (let i = 0; i < level.goals.length; i++) {
     const bulb = level.goals[i];
     if (existing.lit.has(bulb)) continue;

@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LEVELS, difficultyScore } from '../packages/core/src/campaign';
-import { endlessStageProfile, generateLevel } from '../packages/core/src/generate';
+import { checkEssentialMechanics, endlessStageProfile, evaluateLevelQuality, generateLevel } from '../packages/core/src/generate';
 import { buildLevel } from '../packages/core/src/levels';
 import { evaluate, score, tilePorts, turnsToTileRotation } from '../packages/core/src/rules';
 import { GameSession } from '../packages/core/src/session';
-import { findHint, solveCircuit, solveOptimal } from '../packages/core/src/solver';
+import { countSolutions, findHint, solveCircuit, solveOptimal } from '../packages/core/src/solver';
 import { defaultProgress } from '../packages/core/src/save';
 
 test('oneWay gate conducts only from inlet to outlet and blocks reverse flow', () => {
@@ -95,19 +95,19 @@ test('generateLevel places functional oneWay gates on source-to-bulb routes', ()
   }
 });
 
-test('campaign 1-120 global difficulty curve progresses continuously and L91-120 combines oneWay + color', () => {
+test('campaign 1-80 global difficulty curve progresses continuously and L61-80 combines oneWay + switches + color', () => {
+  assert.equal(LEVELS.length, 80);
   const scores = LEVELS.map((level) => difficultyScore(level));
 
-  assert(scores[30] >= scores[29], `L31 (${scores[30]}) >= L30 (${scores[29]})`);
+  assert(scores[20] >= scores[0], `L21 (${scores[20]}) >= L1 (${scores[0]})`);
+  assert(scores[40] >= scores[20], `L41 (${scores[40]}) >= L21 (${scores[20]})`);
   assert(scores[60] >= scores[59], `L61 (${scores[60]}) >= L60 (${scores[59]})`);
-  assert(scores[80] >= scores[79], `L81 (${scores[80]}) >= L80 (${scores[79]})`);
-  assert(scores[90] >= scores[89], `L91 (${scores[90]}) >= L90 (${scores[89]})`);
 
-  // Every 10-level tier average climbs strictly from L1-10 up to L111-120
+  // Every 10-level tier average climbs strictly from L1-10 up to L71-80
   const avg = (start: number, end: number) =>
     scores.slice(start, end).reduce((sum, s) => sum + s, 0) / (end - start);
   let prevTierAvg = 0;
-  for (let tier = 0; tier < 12; tier++) {
+  for (let tier = 0; tier < 8; tier++) {
     const tierAvg = avg(tier * 10, (tier + 1) * 10);
     assert(tierAvg > prevTierAvg, `Tier ${tier * 10 + 1}-${(tier + 1) * 10} avg (${tierAvg.toFixed(1)}) > prev (${prevTierAvg.toFixed(1)})`);
     prevTierAvg = tierAvg;
@@ -117,21 +117,28 @@ test('campaign 1-120 global difficulty curve progresses continuously and L91-120
     assert(LEVELS[i].goals.length <= 2, `L${i + 1} <= 2 bulbs`);
     assert.equal(LEVELS[i].tiles.some((t) => t.kind === 'rock' || t.kind === 'pit' || t.locked), false);
   }
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 25; i++) {
+    assert.equal(LEVELS[i].tiles.some((t) => t.switchId !== undefined), false, `L${i + 1} has no switches yet`);
+  }
+  for (let i = 0; i < 40; i++) {
     assert.equal(LEVELS[i].tiles.some((t) => t.kind === 'oneWay'), false, `L${i + 1} has no oneWay yet`);
   }
-  for (let i = 0; i < 75; i++) {
+  for (let i = 0; i < 60; i++) {
     assert.equal(LEVELS[i].sources, undefined, `L${i + 1} stays monochrome`);
   }
-  assert(LEVELS[60].tiles.some((t) => t.kind === 'oneWay'), 'L61 introduces oneWay');
-  assert((LEVELS[75].sources?.length ?? 0) === 2, 'L76 introduces dual-color sources');
+  assert(LEVELS[25].tiles.some((t) => t.switchId !== undefined), 'L26 introduces switch nodes');
+  assert(LEVELS[40].tiles.some((t) => t.kind === 'oneWay'), 'L41 introduces oneWay');
+  assert((LEVELS[60].sources?.length ?? 0) === 2, 'L61 introduces dual-color sources');
 
-  // L91-120 combine oneWay gates + dual-color circuits cleanly
-  for (let i = 90; i < 120; i++) {
+  // L61-80 combine oneWay gates + dual-color circuits cleanly; L66-80 add switches too
+  for (let i = 60; i < 80; i++) {
     const lv = LEVELS[i];
     assert(lv.tiles.some((t) => t.kind === 'oneWay'), `L${i + 1} has oneWay`);
     assert.equal(lv.sources?.length, 2, `L${i + 1} has dual-color sources`);
     assert(lv.goalColors?.includes('red') && lv.goalColors?.includes('blue'), `L${i + 1} has both red and blue bulbs`);
+    if (i >= 65) {
+      assert(lv.tiles.some((t) => t.switchId !== undefined), `L${i + 1} combines switches with oneWay + color`);
+    }
     const refEval = evaluate(lv, lv.tiles.map((t) => t.solution));
     assert.equal(refEval.solved, true, `L${i + 1} reference solves cleanly`);
     assert.equal(refEval.mixed?.size ?? 0, 0, `L${i + 1} reference has no color mix`);
@@ -241,10 +248,16 @@ test('generateLevel creates valid non-mixing dual-color circuits for color: true
   }
 });
 
-test('Endless progressive plan introduces oneWay at stage 6, color at stage 12, and combined at stage 18+', () => {
+test('Endless progressive plan introduces switches at stage 5, oneWay at stage 6, color at stage 12, and combined at stage 18+', () => {
   const s0 = endlessStageProfile(0, 9001);
+  assert.equal(s0.switches, 0);
   assert.equal(s0.oneWay, 0);
   assert.equal(s0.color, false);
+
+  const s4 = endlessStageProfile(4, 9001); // player stage 5 (first 5x5 grid)
+  assert(s4.switches >= 1 && s4.oneWay === 0 && s4.color === false);
+  const lv4 = generateLevel(s4.seed, { ...s4, skipPar: true });
+  assert(lv4.tiles.some((t) => t.switchId !== undefined), 'Endless stage 5 places switch node');
 
   const s5 = endlessStageProfile(5, 9001); // player stage 6
   assert(s5.oneWay >= 1 && s5.color === false);
@@ -257,9 +270,10 @@ test('Endless progressive plan introduces oneWay at stage 6, color at stage 12, 
   assert.equal(lv11.sources?.length, 2, 'Endless stage 12 enables dual-color circuits');
 
   const s17 = endlessStageProfile(17, 9001); // player stage 18
-  assert(s17.color === true && s17.oneWay >= 1);
+  assert(s17.color === true && s17.oneWay >= 1 && s17.switches >= 2);
   const lv17 = generateLevel(s17.seed, { ...s17, skipPar: true });
   assert(lv17.tiles.some((t) => t.kind === 'oneWay'), 'Endless stage 18+ has oneWay');
+  assert(lv17.tiles.some((t) => t.switchId !== undefined), 'Endless stage 18+ has switch nodes');
   assert.equal(lv17.sources?.length, 2, 'Endless stage 18+ has dual-color');
   const solved = evaluate(lv17, lv17.tiles.map((t) => t.solution));
   assert.equal(solved.solved, true);
@@ -322,4 +336,106 @@ test('tools never consume moves or trigger step loss at 1 step left, and preserv
   // Par & hint scoring separation: optimal moves without hint = 3 stars; with hint = capped at 2 stars
   assert.equal(score(4, 4, false), 3);
   assert.equal(score(4, 4, true), 2);
+});
+
+test('switch triggers unlock relay gates causally, prevent self-loops, and guide hints to prerequisites first', () => {
+  const level = buildLevel({
+    id: 500,
+    name: '开关解锁测试',
+    region: 1,
+    size: 5,
+    routes: [
+      [[0, 2], [3, 2], [3, 0]],
+      [[1, 2], [1, 4], [2, 4], [2, 3]],
+    ],
+    obstacles: [],
+    switches: [{ trigger: [1, 4], gate: [2, 2] }],
+  });
+
+  const triggerIdx = 4 * 5 + 1;
+  const gateIdx = 2 * 5 + 2;
+  assert.equal(level.tiles[triggerIdx].switchId, 1);
+  assert.equal(level.tiles[gateIdx].gateId, 1);
+
+  const solved = level.tiles.map((t) => t.solution);
+  const ok = evaluate(level, solved);
+  assert.equal(ok.solved, true);
+  assert.equal(ok.litSwitches?.has(1), true);
+  assert.equal(ok.openGates?.has(1), true);
+
+  // Disconnecting the switch trigger closes the relay gate even if the main line is aligned
+  const disconnected = [...solved];
+  disconnected[triggerIdx] = (solved[triggerIdx] + 1) % 4;
+  const blocked = evaluate(level, disconnected);
+  assert.equal(blocked.solved, false);
+  assert.equal(blocked.litSwitches?.has(1), false);
+  assert.equal(blocked.openGates?.has(1), false);
+  assert.equal(blocked.powered.has(gateIdx), false);
+
+  // Self-loop check: buildLevel rejects upstream-gated switch loops, and evaluate() refuses self-supporting gates at runtime
+  assert.throws(() => buildLevel({
+    id: 501,
+    name: '禁止自举回路',
+    region: 1,
+    size: 4,
+    routes: [[[0, 2], [3, 2], [3, 0]]],
+    obstacles: [],
+    switches: [{ trigger: [2, 2], gate: [1, 2] }],
+  }), /Invalid solution/);
+  const upstreamGated = {
+    ...level,
+    tiles: level.tiles.map((t, i) => (i === 2 * 5 + 1 ? { ...t, gateId: 1 } : t)),
+  };
+  const selfEval = evaluate(upstreamGated, solved);
+  assert.equal(selfEval.solved, false);
+  assert.equal(selfEval.litSwitches?.has(1), false);
+  assert.equal(selfEval.openGates?.has(1), false);
+
+  // Solver & Hint: when both main branch and switch branch need fixing, hint prioritizes energizing the trigger
+  const cur = level.tiles.map((t) => t.initial);
+  const sat = solveCircuit(level, cur, false);
+  assert.equal(evaluate(level, sat).solved, true);
+  const opt = solveOptimal(level, cur);
+  assert.equal(evaluate(level, opt.rotations).solved, true);
+  const hint = findHint(level, cur);
+  assert(hint, 'hint resolves switch dependency');
+  assert(evaluate(level, hint.solution).solved);
+  assert.equal(checkEssentialMechanics(level).ok, true);
+});
+
+test('evaluateLevelQuality enforces uniqueness, non-triviality, and essential mechanics across all 80 campaign levels', () => {
+  // Reject a synthetic 1-click brute-force board
+  const trivial = buildLevel({
+    id: 10,
+    name: '单步秒解反例',
+    region: 0,
+    size: 4,
+    routes: [[[0, 2], [2, 2], [2, 1]]],
+    obstacles: [],
+  });
+  // Force every rotatable tile except the first to already sit in its solved orientation -> 1-click solve!
+  const firstRot = trivial.tiles.findIndex((t) => t.required && t.kind !== 'power' && t.kind !== 'bulb');
+  trivial.tiles.forEach((t, i) => {
+    t.initial = i === firstRot ? (t.solution + 3) % 4 : t.solution;
+  });
+  const badReport = evaluateLevelQuality(trivial);
+  assert.equal(badReport.trivialBruteForceRisk, true);
+  assert.equal(badReport.accepted, false);
+
+  // Verify countSolutions respects blocking clauses (single unique route gives exact count 1)
+  const uniqueCheck = countSolutions(LEVELS[0], 4, 200);
+  assert.equal(uniqueCheck.count, 1);
+  assert.equal(uniqueCheck.exact, true);
+
+  // Every level in the curated 80-level campaign must pass all quality gates
+  let uniqueCount = 0;
+  for (const level of LEVELS) {
+    const report = evaluateLevelQuality(level, { maxSolutionsCap: 6, timeoutMs: 500 });
+    assert.equal(report.solvable, true, `L${level.id} solvable`);
+    assert.equal(report.essentialMechanicsOk, true, `L${level.id} essential mechanics ok: ${report.issues.join(',')}`);
+    assert.equal(report.optimalMovesReasonable, true, `L${level.id} optimalMovesReasonable (${report.optimalMoves}): ${report.issues.join(',')}`);
+    assert.equal(report.trivialBruteForceRisk, false, `L${level.id} no single-click brute force`);
+    if (report.solutionCount === 1) uniqueCount++;
+  }
+  assert(uniqueCount >= 70, `High unique-solution ratio across 80-level campaign (${uniqueCount}/80 unique)`);
 });

@@ -44,7 +44,12 @@ export const CORE_ATTIC_IDS = ['feeder', 'post', 'lamp', 'pinwheel'] as const;
 export const HOUSE_IDS = HOUSE_ITEMS.map((item) => item.id);
 
 export function housePowerBonus(house: readonly string[]): number {
-  return HOUSE_ITEMS.reduce((sum, item) => (house.includes(item.id) ? sum + item.power : sum), 0);
+  const furnBonus = HOUSE_ITEMS.reduce((sum, item) => (house.includes(item.id) ? sum + item.power : sum), 0);
+  const ruleBonus = CAT_HOUSE_TECH_TREE.reduce(
+    (sum, node) => (node.powerBonus && !HOUSE_ITEMS.some((h) => h.id === node.id) && house.includes(node.id) ? sum + node.powerBonus : sum),
+    0,
+  );
+  return furnBonus + ruleBonus;
 }
 
 export function houseProductionRates(house: readonly string[]): {
@@ -94,7 +99,9 @@ export type TechTreeBuffStat =
   | 'weatherShieldPct'
   | 'shardOn3Star'
   | 'obstacleReduction'
-  | 'powerPct';
+  | 'powerPct'
+  | 'firstRotateFree'
+  | 'dailyThirdOrderShard';
 
 export interface TechTreeNode {
   readonly id: string;
@@ -102,8 +109,19 @@ export interface TechTreeNode {
   readonly prereqId: string | null;
   readonly stat: TechTreeBuffStat;
   readonly value: number;
-  readonly buffKey: 'buffFeeder' | 'buffPost' | 'buffLamp' | 'buffPinwheel' | 'buffCushion' | 'buffShelf';
+  readonly buffKey:
+    | 'buffFeeder'
+    | 'buffPost'
+    | 'buffLamp'
+    | 'buffPinwheel'
+    | 'buffCushion'
+    | 'buffShelf'
+    | 'buffFlywheel'
+    | 'buffCollector';
   readonly branch: 'core' | 'grid';
+  readonly cost?: number;
+  readonly powerBonus?: number;
+  readonly ruleChanging?: boolean;
 }
 
 export const CAT_HOUSE_TECH_TREE: readonly TechTreeNode[] = [
@@ -111,9 +129,30 @@ export const CAT_HOUSE_TECH_TREE: readonly TechTreeNode[] = [
   { id: 'post', tier: 2, prereqId: 'feeder', stat: 'extraTools', value: 1, buffKey: 'buffPost', branch: 'core' },
   { id: 'lamp', tier: 3, prereqId: 'post', stat: 'weatherShieldPct', value: 10, buffKey: 'buffLamp', branch: 'core' },
   { id: 'pinwheel', tier: 4, prereqId: 'lamp', stat: 'shardOn3Star', value: 1, buffKey: 'buffPinwheel', branch: 'core' },
-  { id: 'cushion', tier: 5, prereqId: null, stat: 'obstacleReduction', value: 1, buffKey: 'buffCushion', branch: 'grid' },
-  { id: 'shelf', tier: 6, prereqId: null, stat: 'powerPct', value: 15, buffKey: 'buffShelf', branch: 'grid' },
+  { id: 'flywheel', tier: 5, prereqId: null, stat: 'firstRotateFree', value: 1, buffKey: 'buffFlywheel', branch: 'grid', cost: 150, powerBonus: 4, ruleChanging: true },
+  { id: 'collector', tier: 6, prereqId: null, stat: 'dailyThirdOrderShard', value: 1, buffKey: 'buffCollector', branch: 'grid', cost: 240, powerBonus: 5, ruleChanging: true },
+  { id: 'cushion', tier: 7, prereqId: null, stat: 'obstacleReduction', value: 1, buffKey: 'buffCushion', branch: 'grid' },
+  { id: 'shelf', tier: 8, prereqId: null, stat: 'powerPct', value: 15, buffKey: 'buffShelf', branch: 'grid' },
 ] as const;
+
+export const TECH_NODE_IDS = CAT_HOUSE_TECH_TREE.map((node) => node.id);
+
+export function findTechNodeUnlockItem(id: string): HouseItem | null {
+  const furn = HOUSE_ITEMS.find((entry) => entry.id === id);
+  if (furn) return furn;
+  const node = CAT_HOUSE_TECH_TREE.find((entry) => entry.id === id);
+  if (!node || node.cost === undefined) return null;
+  return {
+    id: node.id,
+    cost: node.cost,
+    power: node.powerBonus ?? 0,
+    coinsPerHour: 0,
+    shardsPerHour: 0,
+    dailyCoinsCap: 0,
+    dailyShardsCap: 0,
+    actionPose: 'celebrate',
+  };
+}
 
 export interface TechTreeNodeState {
   readonly node: TechTreeNode;
@@ -134,6 +173,10 @@ export interface HouseBuffs {
   shardOn3Star: boolean;
   /** Obstacles removed from generated run stages. */
   obstacleReduction: number;
+  /** First tile rotation in every level costs 0 moves. */
+  firstRotateFree: boolean;
+  /** Extra gear shards awarded on completing Daily Stage 3. */
+  dailyThirdOrderShard: number;
 }
 
 export interface CatHouseTechTreeBuffs extends HouseBuffs {
@@ -149,6 +192,8 @@ export function computeTechTreeBuffs(house: readonly string[]): CatHouseTechTree
   let shardOn3Star = false;
   let obstacleReduction = 0;
   let weatherShieldPct = 0;
+  let firstRotateFree = false;
+  let dailyThirdOrderShard = 0;
 
   for (const node of CAT_HOUSE_TECH_TREE) {
     if (!owned.has(node.id)) continue;
@@ -159,6 +204,8 @@ export function computeTechTreeBuffs(house: readonly string[]): CatHouseTechTree
       case 'shardOn3Star': shardOn3Star = shardOn3Star || node.value > 0; break;
       case 'obstacleReduction': obstacleReduction += node.value; break;
       case 'weatherShieldPct': weatherShieldPct += node.value; break;
+      case 'firstRotateFree': firstRotateFree = firstRotateFree || node.value > 0; break;
+      case 'dailyThirdOrderShard': dailyThirdOrderShard += node.value; break;
     }
   }
 
@@ -169,14 +216,15 @@ export function computeTechTreeBuffs(house: readonly string[]): CatHouseTechTree
     shardOn3Star,
     obstacleReduction,
     weatherShieldPct,
+    firstRotateFree,
+    dailyThirdOrderShard,
   };
 }
 
 export function getCatHouseTechTree(house: readonly string[]): TechTreeNodeState[] {
   const owned = new Set(house);
-  const itemById = new Map(HOUSE_ITEMS.map((item) => [item.id, item]));
   return CAT_HOUSE_TECH_TREE.map((node) => {
-    const item = itemById.get(node.id)!;
+    const item = findTechNodeUnlockItem(node.id)!;
     const unlocked = owned.has(node.id);
     const prereqMet = node.prereqId === null || owned.has(node.prereqId);
     return {
@@ -242,6 +290,8 @@ export function houseBuffs(house: readonly string[]): HouseBuffs {
     powerPct: buffs.powerPct,
     shardOn3Star: buffs.shardOn3Star,
     obstacleReduction: buffs.obstacleReduction,
+    firstRotateFree: buffs.firstRotateFree,
+    dailyThirdOrderShard: buffs.dailyThirdOrderShard,
   };
 }
 
@@ -283,11 +333,11 @@ export function calculateCityElectrificationPct(
   dailyOrdersCount = 0,
 ): number {
   const effectiveCleared = Math.min(
-    120,
-    Math.max(0, clearedLevelsCount) + Math.min(24, Math.max(0, dailyOrdersCount) * 2),
+    80,
+    Math.max(0, clearedLevelsCount) + Math.min(16, Math.max(0, dailyOrdersCount) * 2),
   );
-  const levelProgress = Math.min(70, (effectiveCleared / 120) * 70);
-  const houseProgress = Math.min(30, (house.length / Math.max(1, HOUSE_ITEMS.length)) * 30);
+  const levelProgress = Math.min(70, (effectiveCleared / 80) * 70);
+  const houseProgress = Math.min(30, (house.length / Math.max(1, CAT_HOUSE_TECH_TREE.length)) * 30);
   return Math.min(100, Math.round(levelProgress + houseProgress));
 }
 

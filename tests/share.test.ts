@@ -21,7 +21,7 @@ test('share card renders to an arbitrary 2D context without DOM access', () => {
     totalStars: 12,
     streak: 4,
     cleared: 8,
-    total: 120,
+    total: 80,
     coins: 88,
     accessory: 'goggles',
     outfit: 'overalls',

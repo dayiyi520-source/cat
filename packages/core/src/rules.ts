@@ -16,6 +16,8 @@ export interface Tile {
   required: boolean;
   locked?: boolean;
   linkGroup?: number;
+  switchId?: number;
+  gateId?: number;
 }
 
 export interface Level {
@@ -141,6 +143,8 @@ export interface Circuit {
   blueChannels?: Map<number, ChannelPower>;
   mixed?: Set<number>;
   bulbStates?: Map<number, BulbColorState>;
+  litSwitches?: Set<number>;
+  openGates?: Set<number>;
 }
 
 type Channel = 'all' | 'h' | 'v';
@@ -149,6 +153,7 @@ function traverseColorSources(
   level: Level,
   ports: readonly TilePorts[],
   startCells: readonly number[],
+  openGates: ReadonlySet<number>,
 ): {
   cells: Set<number>;
   channels: Map<number, ChannelPower>;
@@ -171,6 +176,8 @@ function traverseColorSources(
   };
 
   for (const start of startCells) {
+    const startGate = level.tiles[start]?.gateId;
+    if (startGate !== undefined && !openGates.has(startGate)) continue;
     const key = `${start}:all`;
     if (visited.has(key)) continue;
     visited.add(key);
@@ -186,6 +193,8 @@ function traverseColorSources(
       if (!(ports[index].outMask & d.bit)) return;
       const next = neighbor(index, direction, level.size);
       if (next === null || !(ports[next].inMask & d.opposite)) return;
+      const nextGate = level.tiles[next].gateId;
+      if (nextGate !== undefined && !openGates.has(nextGate)) return;
       const a = Math.min(index, next);
       const b = Math.max(index, next);
       const edgeKey = `${a}:${b}`;
@@ -211,9 +220,34 @@ function traverseColorSources(
 export function evaluate(level: Level, rotations: readonly number[]): Circuit {
   const ports = level.tiles.map((tile, index) => tilePorts(tile, rotations[index] ?? tile.initial));
   const masks = ports.map((p) => p.inMask | p.outMask);
+  const switchIndices: { index: number; switchId: number }[] = [];
+  let hasGate = false;
+  level.tiles.forEach((tile, index) => {
+    if (tile.switchId !== undefined) switchIndices.push({ index, switchId: tile.switchId });
+    if (tile.gateId !== undefined) hasGate = true;
+  });
+  const hasSwitches = switchIndices.length > 0 || hasGate;
+  const openGates = new Set<number>();
+  const litSwitches = new Set<number>();
 
   if (!level.sources || level.sources.length === 0) {
-    const mono = traverseColorSources(level, ports, [level.source]);
+    let mono = traverseColorSources(level, ports, [level.source], openGates);
+    if (hasSwitches) {
+      for (let round = 0; round <= switchIndices.length; round++) {
+        let openedNew = false;
+        for (const sw of switchIndices) {
+          if (mono.cells.has(sw.index)) {
+            litSwitches.add(sw.switchId);
+            if (!openGates.has(sw.switchId)) {
+              openGates.add(sw.switchId);
+              openedNew = true;
+            }
+          }
+        }
+        if (!openedNew) break;
+        mono = traverseColorSources(level, ports, [level.source], openGates);
+      }
+    }
     const lit = new Set(level.goals.filter((index) => mono.cells.has(index)));
     return {
       powered: mono.cells,
@@ -222,13 +256,33 @@ export function evaluate(level: Level, rotations: readonly number[]): Circuit {
       masks,
       edges: mono.edges,
       solved: lit.size === level.goals.length,
+      ...(hasSwitches ? { litSwitches, openGates } : {}),
     };
   }
 
   const redStarts = level.sources.filter((s) => s.color === 'red').map((s) => s.cell);
   const blueStarts = level.sources.filter((s) => s.color === 'blue').map((s) => s.cell);
-  const red = traverseColorSources(level, ports, redStarts);
-  const blue = traverseColorSources(level, ports, blueStarts);
+  let red = traverseColorSources(level, ports, redStarts, openGates);
+  let blue = traverseColorSources(level, ports, blueStarts, openGates);
+  if (hasSwitches) {
+    for (let round = 0; round <= switchIndices.length; round++) {
+      let openedNew = false;
+      for (const sw of switchIndices) {
+        const hasRed = red.cells.has(sw.index);
+        const hasBlue = blue.cells.has(sw.index);
+        if ((hasRed || hasBlue) && !(hasRed && hasBlue)) {
+          litSwitches.add(sw.switchId);
+          if (!openGates.has(sw.switchId)) {
+            openGates.add(sw.switchId);
+            openedNew = true;
+          }
+        }
+      }
+      if (!openedNew) break;
+      red = traverseColorSources(level, ports, redStarts, openGates);
+      blue = traverseColorSources(level, ports, blueStarts, openGates);
+    }
+  }
 
   const powered = new Set<number>([...red.cells, ...blue.cells]);
   const poweredChannels = new Map<number, ChannelPower>();
@@ -284,6 +338,7 @@ export function evaluate(level: Level, rotations: readonly number[]): Circuit {
     blueChannels: blue.channels,
     mixed,
     bulbStates,
+    ...(hasSwitches ? { litSwitches, openGates } : {}),
   };
 }
 

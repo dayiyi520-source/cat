@@ -11,7 +11,7 @@ import {
 } from '../packages/core/src/economy';
 import { CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, defaultProgress, parseProgress, SKINS } from '../packages/core/src/save';
 import {
-  CAT_HOUSE_TECH_TREE, HOUSE_ITEMS, TOWN_REQUEST_POOL, applyHousePowerBonus, calculateCityElectrificationPct,
+  CAT_HOUSE_TECH_TREE, HOUSE_ITEMS, TECH_NODE_IDS, TOWN_REQUEST_POOL, applyHousePowerBonus, calculateCityElectrificationPct,
   canUnlockTechNode, computeStageModifiers, computeTechTreeBuffs, getCatHouseTechTree, getDailyTownRequests,
   getTechTreeProgress, houseBuffs, houseDailyCaps, houseProductionRates, nextCoreAtticItem,
 } from '../packages/core/src/house';
@@ -256,6 +256,8 @@ test('attic furniture grants readable in-level buffs and a third tool slot', () 
     powerPct: 0,
     shardOn3Star: false,
     obstacleReduction: 0,
+    firstRotateFree: false,
+    dailyThirdOrderShard: 0,
   });
 
   const feeder = houseBuffs(['feeder']);
@@ -635,7 +637,7 @@ test('daily town requests rotate deterministically by day with 3 distinct neighb
 
   assert.equal(calculateCityElectrificationPct(0, []), 0);
   assert(calculateCityElectrificationPct(0, [], 1) > 0, 'completing a daily order advances city electrification');
-  assert.equal(calculateCityElectrificationPct(120, HOUSE_ITEMS.map((h) => h.id)), 100);
+  assert.equal(calculateCityElectrificationPct(80, TECH_NODE_IDS), 100);
 
   // Town Order Log records completions per day+stage, deduplicates, summarizes residents, and persists cleanly
   const logSession = new GameSession(defaultProgress(), () => {});
@@ -674,8 +676,8 @@ test('daily town requests rotate deterministically by day with 3 distinct neighb
   assert.equal(restored.townOrderLog[1].power, 42);
 });
 
-test('cat house tech tree defines numerical buffs, prerequisite chain, and session integration', () => {
-  assert.equal(CAT_HOUSE_TECH_TREE.length, 6);
+test('cat house tech tree defines numerical + rule buffs, prerequisite chain, and session integration', () => {
+  assert.equal(CAT_HOUSE_TECH_TREE.length, 8);
   assert.deepEqual(computeTechTreeBuffs([]), {
     extraSteps: 0,
     extraTools: 0,
@@ -683,9 +685,11 @@ test('cat house tech tree defines numerical buffs, prerequisite chain, and sessi
     shardOn3Star: false,
     obstacleReduction: 0,
     weatherShieldPct: 0,
+    firstRotateFree: false,
+    dailyThirdOrderShard: 0,
   });
 
-  const allBuffs = computeTechTreeBuffs(['feeder', 'post', 'lamp', 'pinwheel', 'cushion', 'shelf']);
+  const allBuffs = computeTechTreeBuffs(TECH_NODE_IDS);
   assert.deepEqual(allBuffs, {
     extraSteps: 1,
     extraTools: 1,
@@ -693,6 +697,8 @@ test('cat house tech tree defines numerical buffs, prerequisite chain, and sessi
     shardOn3Star: true,
     obstacleReduction: 1,
     weatherShieldPct: 10,
+    firstRotateFree: true,
+    dailyThirdOrderShard: 1,
   });
 
   const emptyTree = getCatHouseTechTree([]);
@@ -700,6 +706,8 @@ test('cat house tech tree defines numerical buffs, prerequisite chain, and sessi
   assert.equal(emptyTree.find((n) => n.node.id === 'post')?.prereqMet, false);
   assert.equal(emptyTree.find((n) => n.node.id === 'post')?.available, false);
   assert.equal(emptyTree.find((n) => n.node.id === 'shelf')?.available, true);
+  assert.equal(emptyTree.find((n) => n.node.id === 'flywheel')?.available, true);
+  assert.equal(emptyTree.find((n) => n.node.id === 'collector')?.available, true);
 
   const session = new GameSession(defaultProgress(), () => {});
   session.addCoins(5000);
@@ -716,7 +724,7 @@ test('cat house tech tree defines numerical buffs, prerequisite chain, and sessi
   const gated = new GameSession(defaultProgress(), () => {});
   gated.addCoins(5000);
   assert.equal(gated.techProgress.unlockedCount, 0);
-  assert.equal(gated.techProgress.totalCount, 6);
+  assert.equal(gated.techProgress.totalCount, 8);
   assert.equal(gated.techProgress.completionRatio, 0);
   assert.equal(gated.techProgress.nextCoreNode?.node.id, 'feeder');
   assert.equal(canUnlockTechNode(gated.progress.house, 'post'), false);
@@ -727,12 +735,12 @@ test('cat house tech tree defines numerical buffs, prerequisite chain, and sessi
   assert.equal(canUnlockTechNode(gated.progress.house, 'post'), true);
   assert.equal(gated.unlockTechNode('post'), true);
   assert.equal(gated.techProgress.unlockedCount, 3);
-  assert.equal(gated.techProgress.completionRatio, 0.5);
+  assert.equal(gated.techProgress.completionRatio, 3 / 8);
   assert.equal(gated.techProgress.nextCoreNode?.node.id, 'lamp');
 
   const mods = computeStageModifiers(
     { steps: 12, obstacles: 2, powerReward: 100, firstClear3Star: true },
-    ['feeder', 'post', 'lamp', 'pinwheel', 'cushion', 'shelf'],
+    TECH_NODE_IDS,
   );
   assert.deepEqual(mods, {
     steps: 13,
@@ -815,4 +823,47 @@ test('parseChallengeQuery extracts seed/seconds/moves from URL strings and WeCha
   assert.equal(parseChallengeQuery({ seed: 'abc' }), null);
   assert.equal(parseChallengeQuery({ seed: '0' }), null);
 });
+
+test('rule-changing tech nodes alter move cost and daily stage 3 shard payout', () => {
+  let saved = '';
+  const session = new GameSession(defaultProgress(), (next) => { saved = JSON.stringify(next); });
+  session.addCoins(5000);
+  assert.equal(session.unlockTechNode('flywheel'), true);
+  assert.equal(session.unlockTechNode('collector'), true);
+  assert.equal(session.techBuffs.firstRotateFree, true);
+  assert.equal(session.techBuffs.dailyThirdOrderShard, 1);
+
+  // Flywheel: first rotation costs 0 moves, subsequent rotations cost 1 move; undo does not refund it
+  session.load(0);
+  const rotatableCell = session.level.tiles.findIndex((t) => isRotatable(t.kind));
+  assert(rotatableCell >= 0);
+  assert.equal(session.firstRotateFreeUsed, false);
+  assert.equal(session.rotate(rotatableCell), true);
+  assert.equal(session.firstRotateFreeUsed, true);
+  assert.equal(session.moves, 0, 'first rotation does not consume a move');
+
+  assert.equal(session.rotate(rotatableCell), true);
+  assert.equal(session.moves, 1, 'second rotation consumes 1 move');
+
+  assert.equal(session.undo(), true);
+  assert.equal(session.firstRotateFreeUsed, true, 'undo does not refund first free rotation');
+  assert.equal(session.rotate(rotatableCell), true);
+  assert.equal(session.moves, 2);
+
+  // Resume preserves firstRotateFreeUsed flag cleanly
+  const restored = new GameSession(parseProgress(saved), () => {});
+  assert.equal(restored.firstRotateFreeUsed, true);
+  restored.restart();
+  assert.equal(restored.firstRotateFreeUsed, false, 'restart restores free first rotate for new attempt');
+
+  // Collector: daily stage 3 pays +1 extra gear shard (1 base + 1 collector = 2)
+  session.refreshDailyChallenge('2026-12-05');
+  assert.equal(session.markDailyClear(0, '2026-12-05'), 0);
+  assert.equal(session.markDailyClear(1, '2026-12-05'), 0);
+  const shardsBefore = session.progress.gearShards;
+  const bonus = session.markDailyClear(2, '2026-12-05');
+  assert(bonus > 0);
+  assert.equal(session.progress.gearShards - shardsBefore, 2, 'daily 3rd order awards base 1 + collector 1 gear shards');
+});
+
 

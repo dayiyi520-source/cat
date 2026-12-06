@@ -18,7 +18,7 @@ test('legacy language fields are ignored without resetting progress', () => {
   assert.deepEqual(defaultProgress().stars, saved.stars.map(() => 0));
 });
 
-test('Chinese copy covers every menu key, 120 levels, four regions and all skins', () => {
+test('Chinese copy covers every menu key, 80 levels, four regions and all skins', () => {
   assert(Object.values(TEXT).every((value) => value.trim().length > 0));
   assert.equal(REGION_NAMES.length, 4);
   for (const skin of SKINS) assert(SKIN_NAMES[skin.id]);

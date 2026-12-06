@@ -1,6 +1,6 @@
 import { LEVELS } from './campaign';
 import { ECONOMY_COSTS, ECONOMY_WEIGHTS, PRESTIGE } from './economy';
-import { HOUSE_IDS } from './house';
+import { TECH_NODE_IDS } from './house';
 import { ACHIEVEMENTS, FIRST_WEEK_QUESTS } from './goals';
 import type { ToolKind } from './rules';
 import { isWeatherPreset } from './weather';
@@ -79,6 +79,7 @@ export interface HistoryEntry {
   before: number;
   cells?: number[];
   befores?: number[];
+  freeMove?: boolean;
 }
 
 export interface Resume {
@@ -87,6 +88,7 @@ export interface Resume {
   moves: number;
   usedHint: boolean;
   toolsUsed?: number;
+  firstRotateFreeUsed?: boolean;
   history: HistoryEntry[];
 }
 
@@ -187,6 +189,7 @@ export const TUTORIAL_FLAGS = {
   link: 16,
   oneWay: 32,
   color: 64,
+  switch: 128,
 } as const;
 export type TutorialFlag = (typeof TUTORIAL_FLAGS)[keyof typeof TUTORIAL_FLAGS];
 
@@ -350,7 +353,7 @@ export function parseProgress(raw: string | null): Progress {
   try {
     const data = JSON.parse(raw);
     if (!data || data.version !== 1 || typeof data !== 'object') return base;
-    if (integer(data.unlocked, 1, LEVELS.length)) base.unlocked = data.unlocked;
+    if (integer(data.unlocked, 1, 120)) base.unlocked = Math.min(LEVELS.length, data.unlocked);
     if (Array.isArray(data.stars)) base.stars = base.stars.map((_star, index) => integer(data.stars[index], 0, 3) ? data.stars[index] : 0);
     if (Array.isArray(data.bestMoves)) base.bestMoves = base.bestMoves.map((_moves, index) => integer(data.bestMoves[index], 0, 1_000_000) ? data.bestMoves[index] : null);
     if (integer(data.lastLevel, 0, base.unlocked - 1)) base.lastLevel = data.lastLevel;
@@ -373,7 +376,7 @@ export function parseProgress(raw: string | null): Progress {
     if (typeof data.weeklyWeekKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.weeklyWeekKey)) base.weeklyWeekKey = data.weeklyWeekKey;
     if (typeof data.weeklyStampDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.weeklyStampDay)) base.weeklyStampDay = data.weeklyStampDay;
     base.weeklyMakeupUsed = data.weeklyMakeupUsed === true;
-    if (Array.isArray(data.house)) base.house = (data.house as unknown[]).filter((id): id is string => typeof id === 'string' && HOUSE_IDS.includes(id));
+    if (Array.isArray(data.house)) base.house = Array.from(new Set((data.house as unknown[]).filter((id): id is string => typeof id === 'string' && TECH_NODE_IDS.includes(id))));
     if (integer(data.houseExpansionLevel, 0, 6)) base.houseExpansionLevel = data.houseExpansionLevel;
     if (integer(data.houseLastCollectAt, 0, 10_000_000_000_000)) base.houseLastCollectAt = data.houseLastCollectAt;
     if (nonNegFloat(data.houseVaultCoins, 9999)) base.houseVaultCoins = Math.round(data.houseVaultCoins * 1000) / 1000;
@@ -474,14 +477,21 @@ export function parseProgress(raw: string | null): Progress {
       base.resume = {
         level: resume.level, rotations: resume.rotations, moves: resume.moves, usedHint: resume.usedHint === true,
         ...(integer(resume.toolsUsed, 0, 99) ? { toolsUsed: resume.toolsUsed } : {}),
+        ...(resume.firstRotateFreeUsed === true ? { firstRotateFreeUsed: true } : {}),
         history: Array.isArray(resume.history) ? resume.history.slice(-1000).filter((entry: any) =>
           entry && integer(entry.cell, 0, resume.rotations.length - 1) && integer(entry.before, 0, 3)).map((entry: any) => {
           if (Array.isArray(entry.cells) && Array.isArray(entry.befores) && entry.cells.length === entry.befores.length
             && entry.cells.every((c: unknown) => integer(c, 0, resume.rotations.length - 1))
             && entry.befores.every((b: unknown) => integer(b, 0, 3))) {
-            return { cell: entry.cell, before: entry.before, cells: entry.cells, befores: entry.befores };
+            return {
+              cell: entry.cell, before: entry.before, cells: entry.cells, befores: entry.befores,
+              ...(entry.freeMove === true ? { freeMove: true } : {}),
+            };
           }
-          return { cell: entry.cell, before: entry.before };
+          return {
+            cell: entry.cell, before: entry.before,
+            ...(entry.freeMove === true ? { freeMove: true } : {}),
+          };
         }) : [],
       };
     }

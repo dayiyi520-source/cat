@@ -9,8 +9,8 @@ import type { CatPoseId, HistoryEntry, Progress, SmelterRecipe, TownOrderLogEntr
 import type { Hint } from './hint';
 import {
   HOUSE_ITEMS, applyHousePowerBonus, canUnlockTechNode, computeStageModifiers, computeTechTreeBuffs,
-  getCatHouseTechTree, getDailyTownRequests, getTechTreeProgress, houseDailyCaps, housePowerBonus,
-  houseProductionRates, summarizeTownOrderLog,
+  findTechNodeUnlockItem, getCatHouseTechTree, getDailyTownRequests, getTechTreeProgress, houseDailyCaps,
+  housePowerBonus, houseProductionRates, summarizeTownOrderLog,
 } from './house';
 import type { CatHouseTechTreeBuffs, StageAttributeModifiers, TechTreeNodeState, TechTreeProgress, TownOrderSummary } from './house';
 import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, goalState } from './goals';
@@ -45,6 +45,7 @@ export interface Change {
   newlyPowered?: number[];
   newlyEdges?: [number, number][];
   toolUsed?: ToolKind;
+  freeMove?: boolean;
 }
 
 export class GameSession {
@@ -53,6 +54,7 @@ export class GameSession {
   moves = 0;
   usedHint = false;
   toolsUsedThisLevel = 0;
+  firstRotateFreeUsed = false;
   history: HistoryEntry[] = [];
   phase: 'playing' | 'won' | 'lost' = 'playing';
   screen: 'home' | 'game' | 'levels' = 'game';
@@ -77,6 +79,7 @@ export class GameSession {
         this.usedHint = resume.usedHint;
         this.toolsUsedThisLevel = Math.min(this.maxToolsPerLevel, Math.max(0, resume.toolsUsed ?? 0));
         this.history = resume.history.filter((entry) => canRotateTile(this.level.tiles[entry.cell]));
+        this.firstRotateFreeUsed = resume.firstRotateFreeUsed === true || this.history.some((entry) => entry.freeMove === true) || this.moves > 0;
       } else this.rotations = this.level.tiles.map((tile) => tile.initial);
       this.circuit = evaluate(this.level, this.rotations);
     }
@@ -141,7 +144,9 @@ export class GameSession {
     if (this.run) { this.progress.resume = null; this.persist(this.progress); return; }
     this.progress.resume = this.phase === 'playing' ? {
       level: this.levelIndex, rotations: [...this.rotations], moves: this.moves,
-      usedHint: this.usedHint, toolsUsed: this.toolsUsedThisLevel, history: this.history.slice(-1000),
+      usedHint: this.usedHint, toolsUsed: this.toolsUsedThisLevel,
+      ...(this.firstRotateFreeUsed ? { firstRotateFreeUsed: true } : {}),
+      history: this.history.slice(-1000),
     } : null;
     this.persist(this.progress);
   }
@@ -158,6 +163,7 @@ export class GameSession {
     this.moves = 0;
     this.usedHint = false;
     this.toolsUsedThisLevel = 0;
+    this.firstRotateFreeUsed = false;
     this.history = [];
     this.phase = 'playing';
     this.screen = 'game';
@@ -230,6 +236,7 @@ export class GameSession {
     this.moves = 0;
     this.usedHint = false;
     this.toolsUsedThisLevel = 0;
+    this.firstRotateFreeUsed = false;
     this.history = [];
     this.phase = 'playing';
     this.screen = 'game';
@@ -262,18 +269,24 @@ export class GameSession {
     const tile = this.level.tiles[cell];
     if (!this.active || !tile || !canRotateTile(tile)) return false;
     const cells = linkedCells(this.level, cell);
+    const isFreeFirstRotate = !this.firstRotateFreeUsed && this.techBuffs.firstRotateFree;
     const entry: HistoryEntry = { cell, before: this.rotations[cell] };
     if (cells.length > 1) {
       entry.cells = cells;
       entry.befores = cells.map((c) => this.rotations[c]);
     }
+    if (isFreeFirstRotate) {
+      entry.freeMove = true;
+      this.firstRotateFreeUsed = true;
+    } else {
+      this.moves++;
+    }
     this.history.push(entry);
     for (const c of cells) this.rotations[c] = (this.rotations[c] + 1) % 4;
-    this.moves++;
     this.revision++;
     this.hint = null;
     this.hintBusy = false;
-    this.reconcile({ type: 'rotate', cell, cells });
+    this.reconcile({ type: 'rotate', cell, cells, ...(isFreeFirstRotate ? { freeMove: true } : {}) });
     if (this.run && this.phase === 'playing' && this.run.steps !== null && this.moves >= this.run.steps) this.fail('steps');
     return true;
   }
@@ -458,16 +471,17 @@ export class GameSession {
   }
 
   buyHouseItem(id: string, nowMs?: number): boolean {
-    const item = HOUSE_ITEMS.find((entry) => entry.id === id);
+    const item = findTechNodeUnlockItem(id);
     if (!item || this.progress.house.includes(id)) return false;
     if (this.progress.coins < item.cost) return false;
-    if (nowMs !== undefined) this.syncHouseProduction(nowMs);
+    const isAtticFurniture = HOUSE_ITEMS.some((entry) => entry.id === id);
+    if (isAtticFurniture && nowMs !== undefined) this.syncHouseProduction(nowMs);
     this.progress.coins -= item.cost;
     this.progress.house.push(id);
-    if (nowMs !== undefined && this.progress.houseLastCollectAt <= 0) {
+    if (isAtticFurniture && nowMs !== undefined && this.progress.houseLastCollectAt <= 0) {
       this.progress.houseLastCollectAt = Math.max(0, Math.round(nowMs));
     }
-    if (item.actionPose === 'salute' || item.actionPose === 'wave') {
+    if (isAtticFurniture && (item.actionPose === 'salute' || item.actionPose === 'wave')) {
       const poseKey = `pose:${item.actionPose}`;
       if (!this.progress.unlockedItems.includes(poseKey)) {
         this.progress.unlockedItems.push(poseKey);
@@ -671,11 +685,12 @@ export class GameSession {
     this.progress.dailyCleared = cleared;
     if (cleared > previousCleared) this.progress.totalDailyStages += 1;
     let bonus = 0;
+    const stage3Shards = ECONOMY_WEIGHTS.coins.dailyCompletionGearShards + this.techBuffs.dailyThirdOrderShard;
     if (cleared >= 3 && !this.progress.dailyRewarded) {
       this.progress.dailyRewarded = true;
       bonus = calculateDailyCompletionBonus(this.housePowerBonus);
       this.progress.coins += bonus;
-      this.progress.gearShards = Math.min(999, this.progress.gearShards + ECONOMY_WEIGHTS.coins.dailyCompletionGearShards);
+      this.progress.gearShards = Math.min(999, this.progress.gearShards + stage3Shards);
 
       if (activeDay && this.progress.dailyLastCompletedDay !== activeDay) {
         const gap = this.progress.dailyLastCompletedDay
@@ -696,7 +711,7 @@ export class GameSession {
           stage: clampedStage,
           requestId: req.id,
           power: logMeta?.power ?? bonus,
-          shards: logMeta?.shards ?? (clampedStage === 2 ? 1 : 0),
+          shards: logMeta?.shards ?? (clampedStage === 2 ? stage3Shards : 0),
           weather: logMeta?.weather ?? 'clear',
         });
       }

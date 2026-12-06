@@ -1,6 +1,7 @@
 import { buildLevel } from './levels';
 import { resolveOptimalPar } from './par-utils';
-import { canRotateTile, evaluate, isRotatable, referenceRotations } from './rules';
+import { canRotateTile, evaluate, isRotatable, neighbor, referenceRotations, DIRECTIONS } from './rules';
+import { countSolutions, solveOptimal } from './solver';
 import type { CircuitColor, Coordinate, Level } from './rules';
 
 export interface GenerateOptions {
@@ -13,11 +14,13 @@ export interface GenerateOptions {
   locked?: number;
   links?: number;
   oneWay?: number;
+  switches?: number;
   color?: boolean;
   id?: number;
   name?: string;
   region?: number;
   skipPar?: boolean;
+  qualityGate?: boolean;
 }
 
 export interface EndlessStageProfile {
@@ -30,12 +33,13 @@ export interface EndlessStageProfile {
   rocks: number;
   pits: number;
   oneWay: number;
+  switches: number;
   color: boolean;
   modifier: string;
   seed: number;
 }
 
-/** Progressive Endless stage plan: oneWay at stage 6+ (idx>=5), color at stage 12+ (idx>=11), combined at stage 18+ (idx>=17). */
+/** Progressive Endless stage plan: switches at stage 5+ (idx>=4), oneWay at stage 6+ (idx>=5), color at stage 12+ (idx>=11), combined at stage 18+ (idx>=17). */
 export function endlessStageProfile(index: number, runSeed: number): EndlessStageProfile {
   const isTactical = index > 0 && index % 4 === 3;
   const size = 4 + Math.min(3, Math.floor(index / 4));
@@ -53,20 +57,23 @@ export function endlessStageProfile(index: number, runSeed: number): EndlessStag
       ? (color ? 1 : Math.min(2, 1 + Math.floor((index - 5) / 4)))
       : 0;
   const oneWay = size <= 6 ? Math.min(2, rawOneWay) : rawOneWay;
+  const switches = index >= 16 ? 2 : index >= 3 && size >= 5 ? 1 : 0;
   const seed = runSeed + index * 7919;
   const pool = ['none', 'tight', 'timed', 'crowded'];
   const modifier = isTactical ? 'tactical' : (pool[seed % pool.length] ?? 'none');
-  return { size, bulbs, obstacles, locked, bridges, links, rocks, pits, oneWay, color, modifier, seed };
+  return { size, bulbs, obstacles, locked, bridges, links, rocks, pits, oneWay, switches, color, modifier, seed };
 }
 
 const generatedParCache = new Map<string, number>();
+const generatedLevelCache = new Map<string, Level>();
 
 function parCacheKey(seed: number, options: GenerateOptions): string {
-  return `${seed}:${options.id ?? ''}:${options.size}:${options.bulbs}:${options.obstacles}:${options.rocks ?? 0}:${options.pits ?? 0}:${options.bridges ?? 0}:${options.locked ?? 0}:${options.links ?? 0}:${options.oneWay ?? 0}:${options.color ? 1 : 0}`;
+  return `${seed}:${options.id ?? ''}:${options.size}:${options.bulbs}:${options.obstacles}:${options.rocks ?? 0}:${options.pits ?? 0}:${options.bridges ?? 0}:${options.locked ?? 0}:${options.links ?? 0}:${options.oneWay ?? 0}:${options.switches ?? 0}:${options.color ? 1 : 0}`;
 }
 
 export function clearGeneratedParCache(): void {
   generatedParCache.clear();
+  generatedLevelCache.clear();
 }
 
 export function getGeneratedParCacheSize(): number {
@@ -121,6 +128,43 @@ function computeRouteMasks(size: number, routes: Coordinate[][]): number[] {
     }
   }
   return masks;
+}
+
+function bfsOnMasks(
+  size: number,
+  masks: readonly number[],
+  bridgeSet: ReadonlySet<number>,
+  startCells: readonly number[],
+  blockedCells: ReadonlySet<number>,
+): Map<number, number> {
+  const dist = new Map<number, number>();
+  const visited = new Set<string>();
+  const queue: { cell: number; channel: 'all' | 'h' | 'v'; d: number }[] = [];
+  for (const s of startCells) {
+    if (blockedCells.has(s)) continue;
+    dist.set(s, 0);
+    visited.add(`${s}:all`);
+    queue.push({ cell: s, channel: 'all', d: 0 });
+  }
+  for (let head = 0; head < queue.length; head++) {
+    const { cell, channel, d } = queue[head];
+    DIRECTIONS.forEach((dir, dirIdx) => {
+      if (channel === 'v' && (dirIdx === 1 || dirIdx === 3)) return;
+      if (channel === 'h' && (dirIdx === 0 || dirIdx === 2)) return;
+      if (!(masks[cell] & dir.bit)) return;
+      const nxt = neighbor(cell, dirIdx, size);
+      if (nxt === null || blockedCells.has(nxt) || !(masks[nxt] & dir.opposite)) return;
+      const nxtChan: 'all' | 'h' | 'v' = bridgeSet.has(nxt)
+        ? (dirIdx === 0 || dirIdx === 2 ? 'v' : 'h')
+        : 'all';
+      const key = `${nxt}:${nxtChan}`;
+      if (visited.has(key)) return;
+      visited.add(key);
+      if (!dist.has(nxt)) dist.set(nxt, d + 1);
+      queue.push({ cell: nxt, channel: nxtChan, d: d + 1 });
+    });
+  }
+  return dist;
 }
 
 // Walk from `start` until reaching a cell (x, y) whose north neighbor (x, y - 1)
@@ -210,6 +254,7 @@ function attempt(seed: number, options: GenerateOptions): Level | null {
   const bulbsWanted = Math.max(isColor ? 2 : 1, options.bulbs);
   const wantBridges = options.bridges ?? 0;
   let protectedKeys: Set<number>;
+  let sourceKeys: number[];
 
   if (isColor) {
     const candidateRows = Array.from({ length: Math.max(2, size - 1) }, (_, i) => i + 1);
@@ -221,6 +266,7 @@ function attempt(seed: number, options: GenerateOptions): Level | null {
     const bluePowerKey = rowBlue * size;
     const blueFirstKey = rowBlue * size + 1;
     protectedKeys = new Set([redPowerKey, redFirstKey, bluePowerKey, blueFirstKey]);
+    sourceKeys = [redPowerKey, bluePowerKey];
 
     const redInitialBlocked = new Set([bluePowerKey, blueFirstKey]);
     const redWalk = walkToNorthBulb(
@@ -348,6 +394,7 @@ function attempt(seed: number, options: GenerateOptions): Level | null {
     const powerKey = startRow * size;
     const firstKey = startRow * size + 1;
     protectedKeys = new Set([powerKey, firstKey]);
+    sourceKeys = [powerKey];
     const mainWalk = walkToNorthBulb(
       next,
       size,
@@ -472,7 +519,65 @@ function attempt(seed: number, options: GenerateOptions): Level | null {
   const oneWayCoords = shuffle(straightCandidates, next).slice(0, wantOneWay);
   const oneWaySet = new Set(oneWayCoords.map(([x, y]) => y * size + x));
 
-  const nonGateRotatable = rotatableRouteCoords.filter(([x, y]) => !oneWaySet.has(y * size + x));
+  // Place causal switch/gate pairs: trigger must be reachable from source without passing through closed gates,
+  // and blocking the paired gate must disconnect at least one bulb.
+  const wantSwitches = Math.max(0, options.switches ?? 0);
+  const switches: { trigger: Coordinate; gate: Coordinate }[] = [];
+  const switchUsedCells = new Set<number>();
+  if (wantSwitches > 0) {
+    const switchPool = rotatableRouteCoords.filter(([x, y]) => {
+      const idx = y * size + x;
+      return !oneWaySet.has(idx);
+    });
+    const baseDist = bfsOnMasks(size, finalMasks, bridgeSet, sourceKeys, new Set());
+    const shuffledGates = shuffle(switchPool, next).sort((a, b) => {
+      const da = baseDist.get(a[1] * size + a[0]) ?? 0;
+      const db = baseDist.get(b[1] * size + b[0]) ?? 0;
+      return db - da;
+    });
+    for (let s = 0; s < wantSwitches; s++) {
+      let pickedPair: { trigger: Coordinate; gate: Coordinate } | null = null;
+      const existingGateCells = switches.map((p) => p.gate[1] * size + p.gate[0]);
+      for (const gateCoord of shuffledGates) {
+        const gIdx = gateCoord[1] * size + gateCoord[0];
+        if (switchUsedCells.has(gIdx)) continue;
+        // Essentiality: blocking gIdx alone must leave at least one bulb unreached
+        const withoutGate = bfsOnMasks(size, finalMasks, bridgeSet, sourceKeys, new Set([gIdx]));
+        let blocksAnyBulb = false;
+        for (const b of bulbSet) {
+          if (!withoutGate.has(b)) {
+            blocksAnyBulb = true;
+            break;
+          }
+        }
+        if (!blocksAnyBulb) continue;
+
+        // Causality: trigger must be reachable while this gate (and any later gates) stay closed
+        const closedSet = new Set<number>([gIdx]);
+        const reachWhileGateClosed = bfsOnMasks(size, finalMasks, bridgeSet, sourceKeys, closedSet);
+        // Trigger should also be reachable even when all already-selected gates aren't needed OR only existing gates open
+        const trigCandidates = shuffle(switchPool, next).filter(([tx, ty]) => {
+          const tIdx = ty * size + tx;
+          if (tIdx === gIdx || switchUsedCells.has(tIdx) || existingGateCells.includes(tIdx)) return false;
+          const d = reachWhileGateClosed.get(tIdx);
+          return d !== undefined && d >= 2;
+        });
+        if (trigCandidates.length === 0) continue;
+        // Prefer trigger on a branch distinct from gate neighbor or after an earlier branch point
+        const trigCoord = trigCandidates[0];
+        pickedPair = { trigger: trigCoord, gate: gateCoord };
+        switchUsedCells.add(gIdx);
+        switchUsedCells.add(trigCoord[1] * size + trigCoord[0]);
+        break;
+      }
+      if (pickedPair) switches.push(pickedPair);
+    }
+  }
+
+  const nonGateRotatable = rotatableRouteCoords.filter(([x, y]) => {
+    const idx = y * size + x;
+    return !oneWaySet.has(idx) && !switchUsedCells.has(idx);
+  });
   const shuffledRoute = shuffle(nonGateRotatable, next);
   const lockedCount = Math.min(options.locked ?? 0, Math.max(0, Math.floor(shuffledRoute.length * 0.35)));
   const lockedCoords = shuffledRoute.slice(0, lockedCount);
@@ -497,7 +602,10 @@ function attempt(seed: number, options: GenerateOptions): Level | null {
       return nx >= 0 && ny >= 0 && nx < size && ny < size && finalMasks[ny * size + nx] > 0;
     }).length;
   const freeSorted = shuffle(free, next).sort((a, b) => routeAdj(b) - routeAdj(a));
-  const rockCount = Math.min(options.rocks ?? 0, Math.floor(freeSorted.length * 0.25));
+  const rockCap = freeSorted.length >= 2 && (options.rocks ?? 0) > 0
+    ? Math.max(1, Math.floor(freeSorted.length * 0.25))
+    : Math.floor(freeSorted.length * 0.25);
+  const rockCount = Math.min(options.rocks ?? 0, rockCap);
   const rocks = freeSorted.slice(0, rockCount);
   const pitCount = Math.min(options.pits ?? 0, Math.max(0, Math.floor(freeSorted.length * 0.25)));
   const pits = freeSorted.slice(rockCount, rockCount + pitCount);
@@ -518,45 +626,295 @@ function attempt(seed: number, options: GenerateOptions): Level | null {
     locked: lockedCoords,
     linkGroups,
     oneWay: oneWayCoords,
+    switches,
   }, { skipPar: true });
 }
 
+export interface LevelQualityOptions {
+  expectedMechanics?: {
+    oneWay?: number;
+    switches?: number;
+    color?: boolean;
+    bridges?: number;
+    links?: number;
+  };
+  maxSolutionsCap?: number;
+  timeoutMs?: number;
+}
+
+export interface LevelQualityReport {
+  solvable: boolean;
+  solutionCount: number;
+  solutionCountExact: boolean;
+  uniquenessRatio: number;
+  optimalMoves: number;
+  rotatableRequired: number;
+  optimalMovesReasonable: boolean;
+  trivialBruteForceRisk: boolean;
+  essentialMechanicsOk: boolean;
+  expectedMechanicsOk: boolean;
+  issues: string[];
+  score: number;
+  accepted: boolean;
+}
+
+export function checkEssentialMechanics(level: Level): { ok: boolean; issues: string[] } {
+  const issues: string[] = [];
+  const ref = referenceRotations(level);
+  const refEval = evaluate(level, ref);
+  if (!refEval.solved || (refEval.mixed?.size ?? 0) > 0) {
+    issues.push('unsolvable_reference');
+    return { ok: false, issues };
+  }
+
+  // Every oneWay gate must lie on an active route (reversing it breaks the reference solution)
+  const oneWayIndices = level.tiles
+    .map((t, idx) => (t.kind === 'oneWay' ? idx : -1))
+    .filter((idx) => idx >= 0);
+  for (const gateIdx of oneWayIndices) {
+    const flipped = [...ref];
+    flipped[gateIdx] = (flipped[gateIdx] + 2) % 4;
+    if (evaluate(level, flipped).solved) {
+      issues.push(`nonessential_oneway_${gateIdx}`);
+    }
+  }
+
+  // Every switch trigger must ignite during reference solve and every relay gate must be essential
+  const switchTiles = level.tiles
+    .map((t, idx) => (t.switchId !== undefined ? { idx, id: t.switchId } : null))
+    .filter((entry): entry is { idx: number; id: number } => entry !== null);
+  for (const sw of switchTiles) {
+    if (!refEval.litSwitches?.has(sw.id)) {
+      issues.push(`unlit_switch_${sw.id}`);
+    }
+    const withoutSwitch: Level = {
+      ...level,
+      tiles: level.tiles.map((t) => (t.switchId === sw.id ? { ...t, switchId: undefined } : t)),
+    };
+    if (evaluate(withoutSwitch, ref).solved) {
+      issues.push(`nonessential_switch_${sw.id}`);
+    }
+  }
+
+  return { ok: issues.length === 0, issues };
+}
+
+export function evaluateLevelQuality(level: Level, opts: LevelQualityOptions = {}): LevelQualityReport {
+  const issues: string[] = [];
+  const ref = referenceRotations(level);
+  const refEval = evaluate(level, ref);
+  const initEval = evaluate(level, level.tiles.map((t) => t.initial));
+  const solvable = refEval.solved && (refEval.mixed?.size ?? 0) === 0;
+  if (!solvable) issues.push('not_solvable');
+  if (initEval.solved) issues.push('already_solved');
+
+  const rotatableRequired = level.tiles.filter((t) => t.required && canRotateTile(t)).length;
+  const essential = checkEssentialMechanics(level);
+  if (!essential.ok) issues.push(...essential.issues);
+
+  let expectedMechanicsOk = true;
+  if (opts.expectedMechanics) {
+    const exp = opts.expectedMechanics;
+    const oneWays = level.tiles.filter((t) => t.kind === 'oneWay').length;
+    const switches = level.tiles.filter((t) => t.switchId !== undefined).length;
+    const bridges = level.tiles.filter((t) => t.kind === 'bridge').length;
+    const links = new Set(level.tiles.map((t) => t.linkGroup).filter((g): g is number => (g ?? 0) > 0)).size;
+    const hasColor = (level.sources?.length ?? 0) >= 2 && (level.goalColors?.includes('red') ?? false) && (level.goalColors?.includes('blue') ?? false);
+    if (exp.oneWay && oneWays < Math.min(exp.oneWay, 2)) {
+      expectedMechanicsOk = false;
+      issues.push('missing_expected_oneWay');
+    }
+    if (exp.switches && switches < Math.min(exp.switches, 2)) {
+      expectedMechanicsOk = false;
+      issues.push('missing_expected_switch');
+    }
+    if (exp.bridges && bridges < 1) {
+      expectedMechanicsOk = false;
+      issues.push('missing_expected_bridge');
+    }
+    if (exp.links && links < 1) {
+      expectedMechanicsOk = false;
+      issues.push('missing_expected_link');
+    }
+    if (exp.color && !hasColor) {
+      expectedMechanicsOk = false;
+      issues.push('missing_expected_color');
+    }
+  }
+
+  let solutionCount = 0;
+  let solutionCountExact = false;
+  let optimalMoves = level.par > 0 ? level.par : level.reference;
+
+  if (solvable) {
+    const maxCap = opts.maxSolutionsCap ?? 6;
+    const solCount = countSolutions(level, maxCap, opts.timeoutMs ?? 350);
+    solutionCount = solCount.count;
+    solutionCountExact = solCount.exact;
+    try {
+      const opt = solveOptimal(level, undefined, { timeoutMs: opts.timeoutMs ?? 800 });
+      optimalMoves = opt.moves;
+    } catch {
+      issues.push('optimal_solve_timeout');
+    }
+  }
+
+  const uniquenessRatio = solutionCount > 0 ? Math.round((1 / solutionCount) * 1000) / 1000 : 0;
+  const minMovesForSize = level.id <= 3
+    ? 1
+    : level.size >= 5
+      ? Math.min(rotatableRequired, Math.max(4, level.size - 1))
+      : Math.min(rotatableRequired, 3);
+  const optimalMovesReasonable = optimalMoves >= minMovesForSize && optimalMoves <= Math.max(minMovesForSize, rotatableRequired * 2 + 2);
+  if (!optimalMovesReasonable) issues.push(`unreasonable_optimal_moves_${optimalMoves}_min_${minMovesForSize}`);
+
+  // Single-click brute-force check on any board beyond tutorial L1-3
+  let solvedInOneClick = false;
+  if (level.id > 3 && solvable) {
+    const baseInit = level.tiles.map((t) => t.initial);
+    for (let i = 0; i < level.tiles.length; i++) {
+      if (!canRotateTile(level.tiles[i])) continue;
+      const probe = [...baseInit];
+      probe[i] = (probe[i] + 1) % 4;
+      if (evaluate(level, probe).solved) {
+        solvedInOneClick = true;
+        break;
+      }
+    }
+  }
+
+  const underConstrained = level.size >= 4 && rotatableRequired >= 6 && solutionCount >= 6;
+  if (underConstrained) issues.push('too_many_solutions');
+  if (solvedInOneClick) issues.push('single_click_win');
+
+  const trivialBruteForceRisk =
+    (level.id > 3 && rotatableRequired <= 2)
+    || (level.id > 3 && optimalMoves <= (level.size >= 5 ? 3 : 2))
+    || solvedInOneClick
+    || underConstrained;
+  if (trivialBruteForceRisk && !issues.includes('too_many_solutions') && !issues.includes('single_click_win')) {
+    issues.push('trivial_brute_force_risk');
+  }
+
+  // Quality score out of 100
+  let qualityScore = 0;
+  if (solvable && !initEval.solved) qualityScore += 25;
+  qualityScore += solutionCount === 1 ? 30 : solutionCount === 2 ? 22 : solutionCount <= 4 ? 14 : 4;
+  qualityScore += optimalMovesReasonable ? 20 : 0;
+  qualityScore += !trivialBruteForceRisk ? 15 : 0;
+  qualityScore += essential.ok && expectedMechanicsOk ? 10 : 0;
+
+  const accepted =
+    solvable
+    && !initEval.solved
+    && essential.ok
+    && expectedMechanicsOk
+    && optimalMovesReasonable
+    && !trivialBruteForceRisk;
+
+  return {
+    solvable,
+    solutionCount,
+    solutionCountExact,
+    uniquenessRatio,
+    optimalMoves,
+    rotatableRequired,
+    optimalMovesReasonable,
+    trivialBruteForceRisk,
+    essentialMechanicsOk: essential.ok,
+    expectedMechanicsOk,
+    issues,
+    score: qualityScore,
+    accepted,
+  };
+}
+
 export function generateLevel(seed: number, options: GenerateOptions): Level {
-  let best: Level | null = null;
+  const cacheKey = parCacheKey(seed, options);
+  const cachedLevel = generatedLevelCache.get(cacheKey);
+  if (cachedLevel) {
+    return cloneLevel(cachedLevel, options.name);
+  }
+
+  const candidates: { level: Level; fit: number }[] = [];
   for (let i = 0; i < 64; i++) {
     const level = attemptSeed(seed + i * 7919, options);
     if (!level) continue;
-    if (!best) best = level;
     const hasWantedBridge = !options.bridges || level.tiles.some((t) => t.kind === 'bridge');
     const hasWantedLinks = !options.links || level.tiles.some((t) => (t.linkGroup ?? 0) > 0);
     const hasWantedLocked = !options.locked || level.tiles.some((t) => t.locked === true);
+    const hasWantedRocks = !options.rocks || level.tiles.some((t) => t.kind === 'rock');
     const oneWayCount = level.tiles.filter((t) => t.kind === 'oneWay').length;
     const hasWantedOneWay = !options.oneWay || oneWayCount >= Math.min(options.oneWay, 2);
+    const switchCount = level.tiles.filter((t) => t.switchId !== undefined).length;
+    const hasWantedSwitch = !options.switches || switchCount >= Math.min(options.switches, 2);
     const hasWantedColor = !options.color || ((level.sources?.length ?? 0) >= 2 && (level.goalColors?.includes('red') ?? false) && (level.goalColors?.includes('blue') ?? false));
     const scoreFit =
-      (level.goals.length >= options.bulbs ? 10 : level.goals.length)
+      (level.goals.length >= options.bulbs ? 12 : level.goals.length * 2)
       + (hasWantedBridge ? 4 : 0)
       + (hasWantedLinks ? 4 : 0)
       + (hasWantedLocked ? 2 : 0)
-      + (options.oneWay ? Math.min(options.oneWay, oneWayCount) * 4 : 0)
-      + (hasWantedColor ? 8 : 0);
-    const bestOneWayCount = best.tiles.filter((t) => t.kind === 'oneWay').length;
-    const bestColor = !options.color || ((best.sources?.length ?? 0) >= 2 && (best.goalColors?.includes('red') ?? false) && (best.goalColors?.includes('blue') ?? false));
-    const bestFit =
-      (best.goals.length >= options.bulbs ? 10 : best.goals.length)
-      + (!options.bridges || best.tiles.some((t) => t.kind === 'bridge') ? 4 : 0)
-      + (!options.links || best.tiles.some((t) => (t.linkGroup ?? 0) > 0) ? 4 : 0)
-      + (!options.locked || best.tiles.some((t) => t.locked === true) ? 2 : 0)
-      + (options.oneWay ? Math.min(options.oneWay, bestOneWayCount) * 4 : 0)
-      + (bestColor ? 8 : 0);
+      + (hasWantedRocks ? 3 : 0)
+      + (options.oneWay ? Math.min(options.oneWay, oneWayCount) * 5 : 0)
+      + (options.switches ? Math.min(options.switches, switchCount) * 6 : 0)
+      + (hasWantedColor ? 8 : 0)
+      + Math.min(8, Math.floor(level.reference / 2));
 
-    if (scoreFit > bestFit) best = level;
-    if (level.goals.length >= options.bulbs && hasWantedBridge && hasWantedLinks && hasWantedLocked && hasWantedOneWay && hasWantedColor) {
-      return attachGeneratedPar(level, seed, options);
+    candidates.push({ level, fit: scoreFit });
+    if (options.skipPar && !options.qualityGate && candidates.length >= 1
+      && level.goals.length >= options.bulbs && hasWantedBridge && hasWantedLinks
+      && hasWantedLocked && hasWantedRocks && hasWantedOneWay && hasWantedSwitch && hasWantedColor) {
+      const built = attachGeneratedPar(level, seed, options);
+      generatedLevelCache.set(cacheKey, cloneLevel(built));
+      return built;
     }
   }
-  if (best) return attachGeneratedPar(best, seed, options);
-  throw new Error(`Cannot generate level for seed ${seed}`);
+
+  candidates.sort((a, b) => b.fit - a.fit);
+  if (candidates.length === 0) {
+    throw new Error(`Cannot generate level for seed ${seed}`);
+  }
+
+  if (options.qualityGate || !options.skipPar) {
+    const expectedMechanics = {
+      oneWay: options.oneWay,
+      switches: options.switches,
+      color: options.color,
+      bridges: options.bridges,
+      links: options.links,
+    };
+    let bestPick: { level: Level; quality: LevelQualityReport; fit: number } | null = null;
+    for (const candidate of candidates.slice(0, 4)) {
+      const quality = evaluateLevelQuality(candidate.level, {
+        expectedMechanics,
+        maxSolutionsCap: 6,
+        timeoutMs: 600,
+      });
+      if (!bestPick
+        || (quality.accepted && !bestPick.quality.accepted)
+        || (quality.accepted === bestPick.quality.accepted && (quality.score > bestPick.quality.score || (quality.score === bestPick.quality.score && candidate.fit > bestPick.fit)))) {
+        bestPick = { level: candidate.level, quality, fit: candidate.fit };
+      }
+      if (quality.accepted && quality.solutionCount === 1 && candidate.fit >= candidates[0].fit - 2) {
+        break;
+      }
+    }
+    if (bestPick) {
+      if (!options.skipPar && bestPick.quality.optimalMoves > 0) {
+        bestPick.level.par = bestPick.quality.optimalMoves;
+        generatedParCache.set(cacheKey, bestPick.quality.optimalMoves);
+        generatedLevelCache.set(cacheKey, cloneLevel(bestPick.level));
+        return bestPick.level;
+      }
+      const built = attachGeneratedPar(bestPick.level, seed, options);
+      generatedLevelCache.set(cacheKey, cloneLevel(built));
+      return built;
+    }
+  }
+
+  const built = attachGeneratedPar(candidates[0].level, seed, options);
+  generatedLevelCache.set(cacheKey, cloneLevel(built));
+  return built;
 }
 
 function attachGeneratedPar(level: Level, seed: number, options: GenerateOptions): Level {
@@ -584,25 +942,24 @@ function attemptSeed(seed: number, options: GenerateOptions): Level | null {
     const solved = evaluate(level, ref);
     if (!solved.solved || (solved.mixed?.size ?? 0) > 0) return null;
     if (evaluate(level, level.tiles.map((t) => t.initial)).solved) return null;
-    if (level.reference < 1) return null;
-    // Ensure at least one rotatable unlocked tile exists
-    if (!level.tiles.some((t) => t.required && canRotateTile(t) && isRotatable(t.kind))) return null;
+    const rotatableCount = level.tiles.filter((t) => t.required && canRotateTile(t) && isRotatable(t.kind)).length;
+    if (rotatableCount < (options.size >= 5 ? 4 : 3)) return null;
+    if (level.reference < (options.size >= 5 ? 4 : 3)) return null;
+    // Reject obvious 1-click initial solves
+    const init = level.tiles.map((t) => t.initial);
+    for (let i = 0; i < level.tiles.length; i++) {
+      if (!canRotateTile(level.tiles[i])) continue;
+      const probe = [...init];
+      probe[i] = (probe[i] + 1) % 4;
+      if (evaluate(level, probe).solved) return null;
+    }
     if (options.color) {
       if ((level.sources?.length ?? 0) < 2) return null;
       if (!level.goalColors?.includes('red') || !level.goalColors?.includes('blue')) return null;
     }
-    if ((options.oneWay ?? 0) > 0) {
-      const gates = level.tiles
-        .map((t, idx) => (t.kind === 'oneWay' ? idx : -1))
-        .filter((idx) => idx >= 0);
-      if (gates.length === 0) return null;
-      // Every placed oneWay gate must carry essential current on a source->bulb path
-      for (const gateIdx of gates) {
-        const flipped = [...ref];
-        flipped[gateIdx] = (flipped[gateIdx] + 2) % 4;
-        if (evaluate(level, flipped).solved) return null;
-      }
-    }
+    if (!checkEssentialMechanics(level).ok) return null;
+    if ((options.oneWay ?? 0) > 0 && !level.tiles.some((t) => t.kind === 'oneWay')) return null;
+    if ((options.switches ?? 0) > 0 && !level.tiles.some((t) => t.switchId !== undefined)) return null;
     return level;
   } catch {
     return null;
@@ -619,6 +976,7 @@ export const ARENA_MEDIUM_OPTIONS: Readonly<GenerateOptions> = {
   rocks: 1,
   pits: 1,
   oneWay: 0,
+  switches: 1,
   color: false,
   region: 1,
 };

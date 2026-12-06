@@ -160,7 +160,7 @@ test('share result uses the platform share sheet and reports failure gracefully'
   await game.shareResult();
   assert.equal(game.toastText, game.t('shareUnavailable'));
 
-  game.session.progress.unlocked = 120;
+  game.session.progress.unlocked = 80;
   game.session.load(20); // a longer level for the card copy
   await game.shareResult();
   assert.equal(game.toastText, game.t('shareUnavailable'));

@@ -25,8 +25,8 @@ function finish(session: GameSession, rotations = referenceRotations(session.lev
   }
 }
 
-test('all 120 campaign boards start unsolved, have a validated solution and correct reference moves', () => {
-  assert.equal(LEVELS.length, 120);
+test('all 80 campaign boards start unsolved, have a validated solution and correct reference moves', () => {
+  assert.equal(LEVELS.length, 80);
   for (const level of LEVELS) {
     assert(level.size >= 4 && level.size <= 7, `Level ${level.id} size`);
     assert(Math.abs(level.size - (4 + level.region)) <= 1, `Level ${level.id} grows gradually`);
@@ -135,7 +135,7 @@ test('star boundaries, hint cap, retained best result and unlocking', () => {
 });
 
 test('SAT hints find feasible solutions without auto-rotating, and stale hints are discarded', () => {
-  for (const id of [1, 31, 60, 90, 120]) {
+  for (const id of [1, 21, 41, 61, 80]) {
     const level = LEVELS[id - 1];
     const current = level.tiles.map((tile) => tile.initial);
     const started = Date.now();
@@ -181,6 +181,9 @@ test('corrupt or unavailable save fields recover safely and locked cosmetics sta
   assert.equal(saved.skin, 'sunlight');
   assert.equal(saved.resume, null);
   assert(saved.stars.every((stars) => stars === 0));
+  const legacy120 = parseProgress(JSON.stringify({ version: 1, unlocked: 110, stars: Array.from({ length: 120 }, () => 3) }));
+  assert.equal(legacy120.unlocked, LEVELS.length);
+  assert.equal(legacy120.stars.length, LEVELS.length);
   const session = new GameSession(defaultProgress());
   const cell = session.level.tiles.findIndex((tile) => isRotatable(tile.kind));
   session.rotate(cell);
@@ -259,34 +262,43 @@ test('storage adapter round-trips attempts and preferences, and quota or access 
 });
 
 test('generated campaign levels follow each region profile', () => {
-  const generated = LEVELS.filter((level) => (level.id - 1) % 30 >= 10);
-  assert.equal(generated.length, 80);
+  const generated = LEVELS.filter((level) => (level.id - 1) % 20 >= 10);
+  assert.equal(generated.length, 40);
   for (const level of generated) {
-    if (level.region === 1) assert(level.goals.length >= 2, `campus ${level.id} branches`);
-    if (level.region === 2) assert(level.tiles.some((tile) => tile.kind === 'obstacle'), `station ${level.id} detours`);
-    if (level.region === 3) assert(level.goals.length >= 2, `square ${level.id} multi-bulb`);
+    if (level.region === 1) {
+      assert(level.goals.length >= 2, `campus ${level.id} branches`);
+      assert(level.tiles.some((tile) => tile.switchId !== undefined), `campus ${level.id} introduces switch`);
+    }
+    if (level.region === 2) {
+      assert(level.tiles.some((tile) => tile.kind === 'obstacle'), `station ${level.id} detours`);
+      assert(level.tiles.some((tile) => tile.kind === 'oneWay'), `station ${level.id} uses oneWay`);
+    }
+    if (level.region === 3) {
+      assert(level.goals.length >= 2, `square ${level.id} multi-bulb`);
+      assert.equal(level.sources?.length, 2, `square ${level.id} uses dual-color`);
+    }
     if (level.region === 0) assert(level.goals.length <= 2, `street ${level.id} stays simple`);
   }
 });
 
 test('locked wires, insulated bridges, linked groups and cat cosmetics work end-to-end', () => {
   const session = new GameSession(unlocked());
-  // Locked level (Region 2 level 31)
-  session.load(30);
+  // Locked level (Region 2 level 21)
+  session.load(20);
   const lockedIdx = session.level.tiles.findIndex((t) => t.locked);
   assert(lockedIdx >= 0);
   assert.equal(session.rotate(lockedIdx), false);
 
-  // Bridge level (Region 3 level 61)
-  const bridgeLevel = LEVELS[60];
+  // Bridge level (Region 3 level 41)
+  const bridgeLevel = LEVELS[40];
   const bridgeIdx = bridgeLevel.tiles.findIndex((t) => t.kind === 'bridge');
   assert(bridgeIdx >= 0);
   const res = evaluate(bridgeLevel, referenceRotations(bridgeLevel));
   assert(res.solved);
   assert.deepEqual(res.poweredChannels.get(bridgeIdx), { h: true, v: true });
 
-  // Linked group level (Region 4 level 91)
-  session.load(90);
+  // Linked group level (Region 4 level 61)
+  session.load(60);
   const linkedIdx = session.level.tiles.findIndex((t) => (t.linkGroup ?? 0) > 0);
   assert(linkedIdx >= 0);
   const groupId = session.level.tiles[linkedIdx].linkGroup!;
@@ -349,11 +361,11 @@ test('goBack returns to origin screen (home vs game) and tactical tools modify w
   assert.equal(LEVELS[pitLevelIdx].tiles[pitCell].kind, 'pit');
 
   // Wrench locked & linkGroup
-  session.load(30);
+  session.load(20);
   const lockedCell = session.level.tiles.findIndex((t) => t.locked);
   assert.equal(session.useTool('wrench', lockedCell), true);
   assert.equal(session.level.tiles[lockedCell].locked, false);
-  assert.equal(LEVELS[30].tiles[lockedCell].locked, true);
+  assert.equal(LEVELS[20].tiles[lockedCell].locked, true);
 
   // Buying tools requires coins
   assert.equal(session.buyTool('drill'), false);

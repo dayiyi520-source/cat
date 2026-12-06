@@ -187,7 +187,7 @@ test('precomputed par.json and seed cache produce exact identical par values', (
   for (const level of LEVELS) {
     assert.equal(level.par, raw[String(level.id)], `Level ${level.id} matches par.json`);
   }
-  for (const id of [1, 15, 23, 30, 39, 51, 66, 67, 73, 83, 86, 98, 120]) {
+  for (const id of [1, 15, 20, 26, 35, 41, 50, 56, 61, 69, 70, 80]) {
     const level = LEVELS[id - 1];
     const opt = solveOptimal(level);
     assert.equal(level.par, opt.moves, `Precomputed par matches solveOptimal for level ${id}`);
@@ -224,14 +224,14 @@ test('solveOptimal throws on infeasible circuits and honors timeoutMs', () => {
     ],
   };
   assert.throws(() => solveOptimal(impossible), /No feasible solution/);
-  assert.throws(() => solveOptimal(LEVELS[82], undefined, { timeoutMs: -1 }), /timed out/);
+  assert.throws(() => solveOptimal(LEVELS[69], undefined, { timeoutMs: -1 }), /timed out/);
 });
 
 test('old save stars are preserved without retroactive downgrade and bestMoves updates on lower moves', () => {
-  // Level 67 has reference=9, par=4 (so 9 moves now earns 1 star under par=4, ceil(1.5*4)=6).
-  const shortcutLevelIdx = 66;
+  // Level 69 has par=23 < reference=25.
+  const shortcutLevelIdx = 68;
   const shortcutLevel = LEVELS[shortcutLevelIdx];
-  assert(shortcutLevel.par < shortcutLevel.reference, 'Level 67 has par < reference');
+  assert(shortcutLevel.par < shortcutLevel.reference, 'Level 69 has par < reference');
 
   const prevBest = shortcutLevel.par + 2;
   const oldSave = defaultProgress();
@@ -243,14 +243,15 @@ test('old save stars are preserved without retroactive downgrade and bestMoves u
   assert.equal(restored.stars[shortcutLevelIdx], 3, 'loading old save never downgrades existing stars');
   assert.equal(restored.bestMoves[shortcutLevelIdx], prevBest);
 
-  // Re-clearing with slower moves (par + 4 -> 1 star under new par=4) does not downgrade existing 3 stars
+  // Re-clearing with slower moves (> Math.ceil(1.5 * par) -> 1 star) does not downgrade existing 3 stars
   const session = new GameSession(restored, () => {}, true);
   session.load(shortcutLevelIdx);
   const opt = solveOptimal(shortcutLevel);
-  makeExtraTurns(session, 4);
+  const extraMoves = Math.ceil((Math.ceil(1.5 * shortcutLevel.par) - shortcutLevel.par + 1) / 4) * 4;
+  makeExtraTurns(session, extraMoves);
   playRotations(session, opt.rotations);
   assert.equal(session.phase, 'won');
-  assert.equal(session.moves, shortcutLevel.par + 4);
+  assert.equal(session.moves, shortcutLevel.par + extraMoves);
   assert.equal(session.earned, 1);
   assert.equal(session.progress.stars[shortcutLevelIdx], 3, 'existing 3 stars in save stay intact');
   assert.equal(session.progress.bestMoves[shortcutLevelIdx], prevBest, 'slower run does not overwrite better bestMoves');

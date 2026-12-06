@@ -5,10 +5,17 @@ import { canRotateTile } from './rules';
 import type { Level } from './rules';
 import parData from './par.json';
 
-export const LEVELS_PER_REGION = 30;
+export const LEVELS_PER_REGION = 20;
 export const AUTHORED_PER_REGION = 10;
 
 const PAR_MAP: Record<string, number> = parData;
+
+const VETTED_CAMPAIGN_SEEDS: Readonly<Record<number, number>> = {
+  10: 20983, 11: 20984, 12: 20985, 13: 20986, 14: 20987, 15: 20988, 16: 20989, 17: 20990, 18: 20991, 19: 20992,
+  30: 21983, 31: 21984, 32: 21985, 33: 21986, 34: 21987, 35: 21988, 36: 21989, 37: 21990, 38: 21991, 39: 21992,
+  50: 22983, 51: 22984, 52: 22985, 53: 22986, 54: 22987, 55: 22988, 56: 22989, 57: 22990, 58: 22991, 59: 22992,
+  70: 23983, 71: 23984, 72: 23985, 73: 23986, 74: 23987, 75: 24119, 76: 23989, 77: 24121, 78: 24122, 79: 23992,
+};
 
 export function difficultyScore(level: Level): number {
   const rotatable = level.tiles.filter((t) => t.required && canRotateTile(t)).length;
@@ -19,6 +26,7 @@ export function difficultyScore(level: Level): number {
   const bridges = level.tiles.filter((t) => t.kind === 'bridge').length;
   const links = new Set(level.tiles.map((t) => t.linkGroup).filter((g): g is number => (g ?? 0) > 0)).size;
   const oneWays = level.tiles.filter((t) => t.kind === 'oneWay').length;
+  const switches = level.tiles.filter((t) => t.switchId !== undefined).length;
   const hasColor = (level.sources?.length ?? 0) > 1 ? 1 : 0;
   return (
     (level.size - 3) * 14
@@ -31,6 +39,7 @@ export function difficultyScore(level: Level): number {
     + bridges * 7
     + links * 9
     + oneWays * 9
+    + switches * 10
     + hasColor * 14
   );
 }
@@ -51,6 +60,7 @@ function authored(region: number, slot: number): Level {
     locked: layout.locked ?? [],
     linkGroups: layout.linkGroups ?? [],
     oneWay: layout.oneWay ?? [],
+    switches: layout.switches ?? [],
   }, { skipPar: true });
 }
 
@@ -64,55 +74,59 @@ function globalProfile(levelNum: number): {
   locked: number;
   links: number;
   oneWay: number;
+  switches: number;
   color: boolean;
 } {
-  if (levelNum <= 20) {
-    // 11-20: 4x4, introduce rocks
+  if (levelNum <= 15) {
+    // 11-15: 4x4, introduce rocks
     return {
       size: 4,
       bulbs: 2,
-      obstacles: levelNum >= 15 ? 2 : 1,
-      rocks: levelNum >= 16 ? 2 : 1,
+      obstacles: 1,
+      rocks: 1,
       pits: 0,
       bridges: 0,
       locked: 0,
       links: 0,
       oneWay: 0,
+      switches: 0,
       color: false,
     };
   }
-  if (levelNum <= 30) {
-    // 21-30: 4x4, introduce locked wires + rocks
+  if (levelNum <= 20) {
+    // 16-20: 4x4, introduce locked wires + rocks
     return {
       size: 4,
       bulbs: 2,
       obstacles: 2,
-      rocks: levelNum >= 26 ? 2 : 1,
+      rocks: 2,
       pits: 0,
       bridges: 0,
-      locked: levelNum >= 26 ? 2 : 1,
+      locked: 1,
       links: 0,
       oneWay: 0,
+      switches: 0,
       color: false,
     };
   }
-  if (levelNum <= 50) {
-    // 41-50: 5x5, introduce bridges on top of pits/rocks/locked
+  if (levelNum <= 35) {
+    // 31-35: 5x5, bridges + pits + links + first generated switch node
     return {
       size: 5,
       bulbs: 3,
-      obstacles: levelNum >= 46 ? 2 : 1,
+      obstacles: 1,
       rocks: 1,
       pits: 1,
       bridges: 1,
-      locked: levelNum >= 46 ? 2 : 1,
-      links: 0,
+      locked: 1,
+      links: 1,
       oneWay: 0,
+      switches: 1,
       color: false,
     };
   }
-  if (levelNum <= 60) {
-    // 51-60: 5x5, introduce linkGroups
+  if (levelNum <= 40) {
+    // 36-40: 5x5, deeper switch + double link groups
     return {
       size: 5,
       bulbs: 3,
@@ -121,13 +135,14 @@ function globalProfile(levelNum: number): {
       pits: 1,
       bridges: 1,
       locked: 2,
-      links: levelNum >= 56 ? 2 : 1,
+      links: 2,
       oneWay: 0,
+      switches: 1,
       color: false,
     };
   }
-  if (levelNum <= 75) {
-    // 71-75: 6x6, oneWay (1/level), no color yet
+  if (levelNum <= 55) {
+    // 51-55: 6x6, oneWay + switch + bridges + links
     return {
       size: 6,
       bulbs: 3,
@@ -138,50 +153,54 @@ function globalProfile(levelNum: number): {
       locked: 2,
       links: 1,
       oneWay: 1,
+      switches: 1,
       color: false,
     };
   }
-  if (levelNum <= 80) {
-    // 76-80: 6x6, introduce red/blue dual-color circuits
+  if (levelNum <= 60) {
+    // 56-60: 6x6, double oneWay + switch + bridges
     return {
       size: 6,
       bulbs: 4,
       obstacles: 2,
       rocks: 1,
       pits: 1,
-      bridges: 1,
+      bridges: 2,
       locked: 2,
-      links: 1,
-      oneWay: 0,
-      color: true,
+      links: 2,
+      oneWay: 2,
+      switches: 1,
+      color: false,
     };
   }
-  if (levelNum <= 90) {
-    // 81-90: 7x7 smooth step-up with dual-color circuits (no boundary reset at L81)
+  if (levelNum <= 75) {
+    // 71-75: 7x7, dual-color + oneWay + switch synergy
     return {
       size: 7,
-      bulbs: levelNum >= 86 ? 4 : 3,
-      obstacles: levelNum >= 86 ? 3 : 2,
-      rocks: levelNum >= 86 ? 2 : 1,
+      bulbs: 4,
+      obstacles: 3,
+      rocks: 2,
       pits: 1,
-      bridges: 1,
+      bridges: 2,
       locked: 2,
-      links: levelNum >= 86 ? 2 : 1,
-      oneWay: 0,
+      links: 2,
+      oneWay: 2,
+      switches: 1,
       color: true,
     };
   }
-  // 101-120: 7x7 endgame escalation combining oneWay + dual-color circuits + all mechanics
+  // 76-80: 7x7 endgame escalation combining dual-color + dual-oneWay + dual-switches + all mechanics
   return {
     size: 7,
-    bulbs: levelNum >= 106 ? 5 : 4,
+    bulbs: 5,
     obstacles: 3,
     rocks: 2,
     pits: 2,
     bridges: 2,
-    locked: levelNum >= 111 ? 3 : 2,
-    links: levelNum >= 111 ? 3 : 2,
-    oneWay: levelNum >= 111 ? 3 : 2,
+    locked: 2,
+    links: 3,
+    oneWay: 2,
+    switches: 2,
     color: true,
   };
 }
@@ -190,7 +209,8 @@ function generated(region: number, slot: number): Level {
   const id0 = region * LEVELS_PER_REGION + slot;
   const levelNum = id0 + 1;
   const tuned = globalProfile(levelNum);
-  return generateLevel(0x51ed + region * 1000 + slot, {
+  const seed = VETTED_CAMPAIGN_SEEDS[id0] ?? (0x51ed + region * 1000 + slot);
+  return generateLevel(seed, {
     id: id0,
     name: `${REGIONS[region].name} ${slot + 1}`,
     region,
@@ -203,6 +223,7 @@ function generated(region: number, slot: number): Level {
     locked: tuned.locked,
     links: tuned.links,
     oneWay: tuned.oneWay,
+    switches: tuned.switches,
     color: tuned.color,
     skipPar: true,
   });
