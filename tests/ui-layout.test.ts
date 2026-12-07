@@ -401,7 +401,7 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
   const dailyIdx = renderer.indexOf("id: 'home-daily'");
   const helpIdx = renderer.indexOf("id: 'home-help'");
   const workshopIdx = renderer.indexOf("id: 'home-workshop'");
-  assert(dailyIdx > 0 && helpIdx > 0 && workshopIdx > 0 && renderer.includes("id: 'home-daily', x: dailyX") && renderer.includes("id: 'home-help', x: left1X") && renderer.includes("id: 'home-settings', x: right2X"), 'Daily is a visible pill, Guide sits top-left, Settings sits top-right, and Workshop stays in the dock');
+  assert(dailyIdx > 0 && helpIdx > 0 && workshopIdx > 0 && renderer.includes("id: 'home-daily', x: dailyX") && renderer.includes("id: 'home-progress', x: left1X") && renderer.includes("id: 'home-help', x: right1X") && renderer.includes("id: 'home-settings', x: right2X"), 'Daily is a visible pill, Progress sits top-left, Guide sits immediately left of Settings on top-right, and Workshop stays in the dock');
   assert(!renderer.includes("if (core.session.run?.kind === 'daily') return;"), 'top-home remains visible in daily mode');
   assert(renderer.includes('drawSupplyChestIcon('), 'daily header renders supply chest icon (closed/open)');
   assert(renderer.includes("core.t('dailyOrderHeader'"), 'daily header renders work order progress');
@@ -1139,7 +1139,7 @@ test('Town Order completion triggers flying energy particles to Cat House Tech T
   assert(sounds.includes('spark'), 'spark arrival SFX plays when energy reaches Tech Tree');
   assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2600));
 
-  // 3. Opening Town Order Log while a transfer is pending launches modal energy flight into daily-open-tech
+  // 3. Opening Town Order Log while a transfer is pending launches modal energy flight cleanly without daily-open-tech footer button
   game.pendingOrderEnergyTransfer = true;
   game.shakeTtl = 0;
   game.openDailyFeature();
@@ -1149,7 +1149,7 @@ test('Town Order completion triggers flying energy particles to Cat House Tech T
   assert(game.shakeTtl > 0, 'mild screen shake triggers inside Town Order Log view');
   game.update(0.15);
   assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2900));
-  assert(renderer.includes('daily-open-tech'));
+  assert(!renderer.includes('daily-open-tech'), 'Daily Order modal omits Cat House Tech Tree footer button');
   assert(renderer.includes('drawOrderEnergyParticles'));
 
   // 4. Reduced motion suppresses screen shake while preserving subtle arrival glow
@@ -1227,8 +1227,10 @@ test('Workshop and Tech Tree remain locked from Daily Order and Tech Tree modals
   assert.equal(game.session.overlay, 'daily');
   capturedRegions.clear();
   uiRenderer.render(ctx, game, res, 1000);
-  tapRegion('daily-open-tech');
-  assert.equal(game.session.overlay, 'daily', 'daily-open-tech cannot open tech tree before 5 cleared levels');
+  assert(!capturedRegions.has('daily-open-tech'), 'Daily Order modal does not render Cat House Tech Tree button');
+
+  game.openTechTree();
+  assert.equal(game.session.overlay, 'daily', 'openTechTree cannot open tech tree before 5 cleared levels');
   assert.equal(game.toastText, game.t('unlockHint', { level: 5 }));
 
   game.openWorkshop('house');
@@ -1246,11 +1248,8 @@ test('Workshop and Tech Tree remain locked from Daily Order and Tech Tree modals
   // Clearing the 5th level unlocks both Tech Tree and Workshop
   game.session.progress.stars[4] = 2;
   assert.equal(game.isWorkshopUnlocked(), true);
-  game.openDailyFeature();
-  capturedRegions.clear();
-  uiRenderer.render(ctx, game, res, 1200);
-  tapRegion('daily-open-tech');
-  assert.equal(game.session.overlay, 'tech', 'daily-open-tech opens tech tree after 5 cleared levels');
+  game.openTechTree();
+  assert.equal(game.session.overlay, 'tech', 'openTechTree opens tech tree after 5 cleared levels');
 
   capturedRegions.clear();
   uiRenderer.render(ctx, game, res, 1300);
@@ -1412,8 +1411,21 @@ test('Home CTA prioritizes Daily Work Orders while keeping Campaign and 4-item D
   uiRenderer.render(ctx, game, res, 1000);
   assert(drawnText.some((t) => t === '今日工单 0/3'));
   assert(drawnText.some((t) => t === '主线第 1 关'));
-  for (const dockId of ['home-levels', 'home-endless', 'home-workshop', 'home-orders']) {
+  for (const label of ['小镇来电', '小镇地图', '电路抢修', '猫窝工坊']) {
+    assert(drawnText.some((t) => t === label), `dock renders ${label}`);
+  }
+  const progressReg = regions.get('home-progress')!;
+  const helpReg = regions.get('home-help')!;
+  const settingsReg = regions.get('home-settings')!;
+  assert(progressReg && helpReg && settingsReg);
+  assert.equal(helpReg.y, settingsReg.y);
+  assert(helpReg.x < settingsReg.x && progressReg.x < helpReg.x, 'Guide sits immediately left of Settings on top-right');
+  const dockIds = ['home-orders', 'home-levels', 'home-endless', 'home-workshop'];
+  for (const dockId of dockIds) {
     assert(regions.has(dockId), `4-item dock preserves ${dockId}`);
+  }
+  for (let i = 0; i < dockIds.length - 1; i++) {
+    assert(regions.get(dockIds[i])!.x < regions.get(dockIds[i + 1])!.x, `${dockIds[i]} sits left of ${dockIds[i + 1]}`);
   }
   assert(regions.get('home-daily-cta')!.h > regions.get('home-campaign')!.h, 'Daily CTA is primary button before 3/3');
 
@@ -1455,6 +1467,15 @@ test('Home CTA prioritizes Daily Work Orders while keeping Campaign and 4-item D
   drawnText.length = 0;
   uiRenderer.render(ctx, game, res, 1300);
   assert(drawnText.some((t) => t === '明日再来'));
+  assert.equal(game.hasTownOrdersAttention().todayIncomplete, false);
+  assert.equal(game.hasTownOrdersAttention().weekIncomplete, true);
+  assert.equal(game.hasTownOrdersAttention().any, true, 'Town orders keeps red dot while weekly attendance is incomplete');
+
+  // Claiming weekly 7-day reward clears both daily and weekly attention flags
+  game.session.progress.weeklyStreak = 7;
+  assert.equal(game.claimWeeklyAttendance(), true);
+  assert.equal(game.hasTownOrdersAttention().weekIncomplete, false);
+  assert.equal(game.hasTownOrdersAttention().any, false, 'Red dot clears once both daily telegrams and weekly attendance are complete');
 
   // Tapping primary home-campaign enters campaign
   tap('home-campaign');
@@ -1937,6 +1958,17 @@ test('daily 60s arena, same-seed friend challenge, share card, and honest no-clo
   assert.equal(game.arenaIsOfficialClear, false);
   assert.equal(game.arenaIsPracticeClear, true);
   assert.equal(game.getArenaDailyInfo().bestSeconds, firstBest, 'Practice run never overwrites today official best');
+  assert.equal(game.getArenaDailyInfo().topRecords.length, 2, 'Arena keeps both official and practice runs in top 3');
+
+  // Arena tab renders Top 3 ranking and side-by-side comparison vs official/rank1
+  game.openHome();
+  game.openDailyFeature();
+  game.setDailySection('arena');
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 550);
+  assert(drawnText.some((t) => t.includes('当前挑战赛 · 最佳前三')), 'Arena tab renders Top 3 header');
+  assert(drawnText.some((t) => t.includes('练习突破 · 比正式快')), 'Arena comparison banner highlights practice breakthrough vs official');
+  assert(drawnText.some((t) => t.includes('比第1慢')), 'Arena #2 card compares speed delta vs #1');
 
   // 4. Same-seed Friend Challenge query auto-launches Friend Challenge and compares finish speed
   launchChallenge = { seed: expectedSeed, seconds: 22.5, moves: 11 };
@@ -2213,6 +2245,7 @@ test('8-node Cat House Tech Tree renders non-overlapping cards with rule badges 
 
 test('Daily 3-order completion triggers District Light-Up Climax: current arcs to Cat House, lit skyline, 3 resident cats, and Orange quote', () => {
   const store = new Map<string, string>();
+  const sounds: string[] = [];
   const mockAdapter: PlatformAdapter = {
     getCanvas: () => ({} as never),
     onTouchStart: () => () => {},
@@ -2222,7 +2255,7 @@ test('Daily 3-order completion triggers District Light-Up Climax: current arcs t
     onKeyDown: () => () => {},
     saveData: (k, v) => { store.set(k, v); return true; },
     loadData: (k) => store.get(k) ?? null,
-    playSound: () => {},
+    playSound: (s) => { sounds.push(s); },
     setMuted: () => {},
     requestFrame: () => 0,
     loadImage: async () => ({} as never),
@@ -2291,17 +2324,22 @@ test('Daily 3-order completion triggers District Light-Up Climax: current arcs t
   const res = new ResourceManager(mockAdapter);
   res.loaded = true;
 
-  // Returning Home fires the District Light-Up Climax
+  // Returning Home fires the District Light-Up Climax with celebration sound and downward energy to bottom workshop
+  sounds.length = 0;
   game.openHome();
   assert.equal(game.pendingDailyDistrictClimax, false);
   assert(game.dailyClimaxTtl > 0);
   assert(game.homeHouseArcGlowTtl > 0);
-  assert(game.orderEnergyParticles.some((p) => p.targetKind === 'home-tech'));
+  assert(sounds.includes('celebrate'), 'celebration fanfare plays on returning Home');
+  const techStream = game.orderEnergyParticles.find((p) => p.targetKind === 'home-tech');
+  assert(techStream, 'energy stream targets bottom workshop dock');
+  assert(techStream.ty > techStream.sy, 'energy particles fly downward toward bottom Cat House workshop');
   assert(game.orderEnergyParticles.some((p) => p.targetKind === 'home-house'), 'current arcs fly directly into Cat House');
   assert(game.catBubbleText.includes('明天再来喵～'));
 
-  // Advance climax animation so all 3 staggered resident cats pop in & render on Home
-  game.update(0.75);
+  // Advance climax animation so staggered chimes fire and all 3 resident cats pop in
+  game.update(0.95);
+  assert(sounds.includes('light') && sounds.includes('meow'), 'staggered skyline light & cat chimes play during climax');
   drawnText.length = 0;
   regions.length = 0;
   assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 1800, { width: 375, height: 667, safeTop: 16 }));
@@ -2315,8 +2353,221 @@ test('Daily 3-order completion triggers District Light-Up Climax: current arcs t
   game.handleTouchStart(tapPt);
   game.handleTouchEnd(tapPt);
   const req0 = game.getDailyTownRequests()[0];
+  const req1 = game.getDailyTownRequests()[1];
   assert(game.catBubbleText.includes(req0.resident), 'tapping resident cat shows their thank-you line');
+  assert.equal(game.catBubbleSpeaker, req0.resident);
+  assert.equal(game.catBubbleResidentId, req0.id);
+
+  // Re-render portrait card and tap card to cycle to next resident cat
+  regions.length = 0;
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2000, { width: 375, height: 667, safeTop: 16 }));
+  const cardRegion = regions.find((r) => r.id === 'home-speech-card');
+  assert(cardRegion, 'portrait speech card exposes tap region to cycle resident gratitude');
+  const cardTap = { x: cardRegion.x + cardRegion.w / 2, y: cardRegion.y + cardRegion.h / 2 };
+  game.handleTouchStart(cardTap);
+  game.handleTouchEnd(cardTap);
+  assert.equal(game.catBubbleSpeaker, req1.resident);
+  assert.equal(game.catBubbleResidentId, req1.id);
+
+  // Tapping blank space on Home closes the speech card
+  regions.length = 0;
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2100, { width: 375, height: 667, safeTop: 16 }));
+  assert(regions.some((r) => r.id === 'home-speech-dismiss'), 'blank-space dismiss layer registers when card is open');
+  const blankTap = { x: 10, y: 310 };
+  game.handleTouchStart(blankTap);
+  game.handleTouchEnd(blankTap);
+  assert.equal(game.catBubbleText, '');
+  assert.equal(game.catBubbleTtl, 0);
+
+  // Re-open resident 0 card and verify close button & repeat resident tap also dismiss it
+  game.handleTouchStart(tapPt);
+  game.handleTouchEnd(tapPt);
+  assert.equal(game.catBubbleResidentId, req0.id);
+  regions.length = 0;
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 2200, { width: 375, height: 667, safeTop: 16 }));
+  const closeRegion = regions.find((r) => r.id === 'home-speech-exit');
+  assert(closeRegion, 'portrait card renders close button region');
+  const closeTap = { x: closeRegion.x + closeRegion.w / 2, y: closeRegion.y + closeRegion.h / 2 };
+  game.handleTouchStart(closeTap);
+  game.handleTouchEnd(closeTap);
+  assert.equal(game.catBubbleText, '');
+
+  game.handleTouchStart(tapPt);
+  game.handleTouchEnd(tapPt);
+  assert.equal(game.catBubbleResidentId, req0.id);
+  game.handleTouchStart(tapPt);
+  game.handleTouchEnd(tapPt);
+  assert.equal(game.catBubbleText, '', 'tapping the same resident cat toggles off their speech card');
 });
+
+test('boot splash renders nocturnal circuit artwork, allows skip after 0.6s on first boot (<=1.2s), and caps repeat boot at <=0.6s', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-07',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+  const game = new GameCore(mockAdapter);
+  const drawnText: string[] = [];
+  const regions: { id: string; x: number; y: number; w: number; h: number }[] = [];
+  const origAdd = game.addRegion.bind(game);
+  game.addRegion = (region) => {
+    regions.push({ id: region.id, x: region.x, y: region.y, w: region.w, h: region.h });
+    origAdd(region);
+  };
+  const gradStops: string[] = [];
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') {
+        return () => ({
+          addColorStop(_off: number, col: string) { gradStops.push(col); },
+        });
+      }
+      if (key === 'measureText') return () => ({ width: 24 });
+      if (key === 'fillText' || key === 'strokeText') {
+        return (t: string) => { drawnText.push(t); };
+      }
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+
+  // 1. First boot starts splash with 1.2s cap and hides skip before 0.6s
+  game.beginBootSplash();
+  assert.equal(game.splashActive, true);
+  assert.equal(game.splashFirstBoot, true);
+  assert.equal(game.splashDurationSec, 1.2);
+  assert.equal(game.canSkipSplash(), false);
+
+  game.update(0.35);
+  drawnText.length = 0;
+  regions.length = 0;
+  gradStops.length = 0;
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 350, { width: 375, height: 667, safeTop: 16 }));
+  assert(gradStops.includes('#09172a'), 'renders new nocturnal twilight backdrop instead of old pale #edf7ff');
+  assert(drawnText.some((t) => t.includes('连接每一段电流')), 'renders new splash tagline');
+  assert(!regions.some((r) => r.id === 'splash-skip'), 'skip button stays hidden before 0.6s');
+
+  // 2. Past 0.6s, skip button appears and tapping it enters game immediately
+  game.update(0.3);
+  assert.equal(game.canSkipSplash(), true);
+  regions.length = 0;
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 650, { width: 375, height: 667, safeTop: 16 }));
+  const skipBtn = regions.find((r) => r.id === 'splash-skip');
+  assert(skipBtn, 'splash-skip button renders after 0.6s');
+  const skipTap = { x: skipBtn.x + skipBtn.w / 2, y: skipBtn.y + skipBtn.h / 2 };
+  game.handleTouchStart(skipTap);
+  game.handleTouchEnd(skipTap);
+  assert.equal(game.splashActive, false);
+  assert.equal(game.ready, true);
+  assert.equal(store.get('circuit_splash_seen_v1'), '1');
+
+  // 3. Subsequent launch finishes strictly within <= 0.6s
+  const secondGame = new GameCore(mockAdapter);
+  secondGame.beginBootSplash();
+  assert.equal(secondGame.splashFirstBoot, false);
+  assert(secondGame.splashDurationSec <= 0.6, 'subsequent boot splash <= 0.6s');
+  secondGame.update(0.6);
+  assert.equal(secondGame.splashActive, false);
+  assert.equal(secondGame.ready, true);
+});
+
+test('locked and snow-frozen tiles render crisp padlock badge and show matching lock/wrench hint when tapped', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-07',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    showInterstitial: () => {},
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.progress.unlocked = 120;
+  game.session.progress.tools.wrench = 1;
+  let lockedIdx = -1;
+  for (let i = 0; i < 120; i++) {
+    game.loadLevel(i);
+    lockedIdx = game.session.level.tiles.findIndex((t) => t.locked);
+    if (lockedIdx >= 0) break;
+  }
+  assert(lockedIdx >= 0, 'test level contains a locked tile');
+
+  game.tapTile(lockedIdx);
+  assert(!game.catBubbleText.includes('进入 5×5 校园网格'), 'locked tile no longer shows generic ruleCampus text');
+  assert(
+    game.catBubbleText.includes('锁') && game.catBubbleText.includes('扳手'),
+    `locked tile tap shows matching lock/wrench speech: "${game.catBubbleText}"`,
+  );
+
+  // Verify drawLockedBadge draws vector padlock shackle/body without empty fillText('')
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+  const emptyFillTexts: string[] = [];
+  let arcCount = 0;
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') {
+        return () => ({ addColorStop() {} });
+      }
+      if (key === 'measureText') return () => ({ width: 24 });
+      if (key === 'arc') return () => { arcCount++; };
+      if (key === 'fillText') return (txt: string) => { if (txt === '') emptyFillTexts.push(txt); };
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 400, { width: 375, height: 667, safeTop: 16 }));
+  assert(arcCount >= 3, 'locked tile renders padlock ring, shackle arch, and keyhole arcs');
+  assert.equal(emptyFillTexts.length, 0, 'locked tile does not render blank fillText("")');
+});
+
+
 
 
 

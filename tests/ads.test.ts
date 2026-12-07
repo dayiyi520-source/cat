@@ -55,8 +55,25 @@ test('rewarded placements have independent daily caps and reset with the ad day'
   markPlacement(state, 'tool-refill');
   markPlacement(state, 'tool-refill');
   assert.equal(placementReady(state, 'tool-refill'), false);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(placementReady(state, 'attic-double'), true, `attic-double slot ${i}`);
+    markPlacement(state, 'attic-double');
+  }
+  assert.equal(placementReady(state, 'attic-double'), false, 'attic-double daily cap reached');
   assert.equal(placementReady(state, 'endless-revive'), true, 'run-scoped placements are not daily-capped here');
   refreshAdDay(state, '2026-12-04');
   assert.equal(placementReady(state, 'daily-revive'), true);
   assert.equal(placementReady(state, 'tool-refill'), true);
+  assert.equal(placementReady(state, 'attic-double'), true);
+});
+
+test('daily-double placement caps at 1 per day and resets with the ad day', () => {
+  const state = empty();
+  const day = '2026-12-03';
+  refreshAdDay(state, day);
+  assert.equal(placementReady(state, 'daily-double'), true);
+  markPlacement(state, 'daily-double');
+  assert.equal(placementReady(state, 'daily-double'), false);
+  refreshAdDay(state, '2026-12-04');
+  assert.equal(placementReady(state, 'daily-double'), true);
 });

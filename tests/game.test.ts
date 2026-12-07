@@ -82,21 +82,19 @@ test('rotations are clockwise and straight-wire symmetry costs only one click', 
   assert.equal(turnsToMask('straight', 1, 10), 1);
 });
 
-test('undo restores connectivity without refunding moves; restart clears attempt state', () => {
+test('rotate updates connectivity and moves; restart clears attempt state', () => {
   const session = new GameSession(defaultProgress());
   const initial = [...session.rotations];
   const cell = session.level.tiles.findIndex((tile) => isRotatable(tile.kind));
   assert(session.rotate(cell));
   assert.equal(session.moves, 1);
-  assert(session.undo());
-  assert.deepEqual(session.rotations, initial);
-  assert.equal(session.moves, 1);
-  assert.deepEqual([...session.circuit.powered], [...evaluate(session.level, initial).powered]);
-  assert.equal(session.undo(), false);
+  assert.notDeepEqual(session.rotations, initial);
   session.restart();
+  assert.deepEqual(session.rotations, initial);
   assert.equal(session.moves, 0);
   assert.equal(session.usedHint, false);
   assert.equal(session.phase, 'playing');
+  assert.deepEqual([...session.circuit.powered], [...evaluate(session.level, initial).powered]);
 });
 
 test('fixed objects cannot rotate; overlays and level selection block the board', () => {
@@ -193,7 +191,6 @@ test('corrupt or unavailable save fields recover safely and locked cosmetics sta
   const restored = new GameSession(parseProgress(raw));
   assert.deepEqual(restored.rotations, persisted.rotations);
   assert.equal(restored.moves, persisted.moves);
-  assert.deepEqual(restored.history, persisted.history);
   assert.equal(restored.setSkin('rose'), false);
 });
 
@@ -255,7 +252,6 @@ test('storage adapter round-trips attempts and preferences, and quota or access 
   assert.equal(restored.moves, 1);
   assert.equal(restored.progress.muted, true);
   assert.equal(restored.progress.reducedMotion, true);
-  assert(restored.undo());
   broken = true;
   assert.equal(saveProgress(session.progress, store), false);
   assert.deepEqual(loadProgress(store), defaultProgress());
@@ -306,8 +302,6 @@ test('locked wires, insulated bridges, linked groups and cat cosmetics work end-
   const before = groupIndices.map((i) => session.rotations[i]);
   assert.equal(session.rotate(linkedIdx), true);
   assert.deepEqual(groupIndices.map((i) => session.rotations[i]), before.map((r) => (r + 1) % 4));
-  assert.equal(session.undo(), true);
-  assert.deepEqual(groupIndices.map((i) => session.rotations[i]), before);
 
   // Cat accessories and poses purchase & persist
   const acc = CAT_ACCESSORIES.find((a) => a.costCoins > 0)!;

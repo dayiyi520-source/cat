@@ -11,7 +11,8 @@ export type SoundName =
   | 'revive'
   | 'meow'
   | 'spark'
-  | 'tick';
+  | 'tick'
+  | 'celebrate';
 
 export interface TouchPoint {
   x: number;
@@ -551,6 +552,15 @@ export class WebPlatformAdapter implements PlatformAdapter {
         break;
       case 'tick':
         this.tone(880, 0.04, 0, 'triangle', 0.14);
+        break;
+      case 'celebrate':
+        // Bright festive fanfare chord + rising chimes + sparkle shimmer
+        this.tone(261.63, 0.55, 0, 'triangle', 0.24);
+        this.tone(392.0, 0.55, 0.06, 'triangle', 0.22);
+        [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((n, i) => {
+          this.tone(n, i === 4 ? 0.52 : 0.24, i * 0.085, i >= 3 ? 'sine' : 'triangle', 0.34);
+        });
+        this.tone(1567.98, 0.36, 0.42, 'sine', 0.24);
         break;
     }
   }

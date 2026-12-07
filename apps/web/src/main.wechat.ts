@@ -9,6 +9,8 @@ const resources = new ResourceManager(adapter);
 const core = new GameCore(adapter);
 const renderer = new CanvasRenderer();
 
+core.beginBootSplash();
+
 adapter.onShow(() => core.handleAppShow());
 adapter.onTouchStart((pt) => core.handleTouchStart(pt));
 adapter.onTouchMove((pt) => core.handleTouchMove(pt));
@@ -19,7 +21,9 @@ adapter.onKeyDown((key) => core.handleKeyDown(key));
 void resources.preload().catch(() => {
   core.loadError = true;
 }).finally(() => {
-  core.ready = true;
+  if (!core.splashActive) {
+    core.ready = true;
+  }
 });
 
 let lastTime = 0;

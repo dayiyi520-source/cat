@@ -41,6 +41,11 @@ if (import.meta.env.DEV && query.get('playtest') === '1') {
   };
 }
 
+const isPlaytest = import.meta.env.DEV && query.get('playtest') === '1';
+if (!isPlaytest) {
+  core.beginBootSplash();
+}
+
 adapter.onShow(() => core.handleAppShow());
 adapter.onTouchStart((pt) => core.handleTouchStart(pt));
 adapter.onTouchMove((pt) => core.handleTouchMove(pt));
@@ -51,7 +56,9 @@ adapter.onKeyDown((key) => core.handleKeyDown(key));
 void resources.preload().catch(() => {
   core.loadError = true;
 }).finally(() => {
-  core.ready = true;
+  if (!core.splashActive) {
+    core.ready = true;
+  }
 });
 
 let lastTime = 0;

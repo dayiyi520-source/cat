@@ -124,15 +124,16 @@ test('three known levels earn 3 stars at par, 2 stars at par + 1, 1 star with ma
     assert.equal(s3.moves, level.par);
     assert.equal(s3.earned, 3);
 
-    // 2. par + 1 moves (one rotate + one undo before optimal solve) -> 2 stars
+    // 2. par + 2 moves (two extra turns on a straight tile before optimal solve) -> 2 stars
     const s2 = new GameSession(defaultProgress(), () => {}, true);
     s2.startRun('endless', level, { steps: 100, time: null });
-    const rotCell = level.tiles.findIndex((tile) => canRotateTile(tile));
+    const rotCell = level.tiles.findIndex((tile) => canRotateTile(tile) && tile.kind === 'straight' && !tile.linkGroup);
+    assert(rotCell >= 0, 'level must have an unlinked straight tile');
     assert.equal(s2.rotate(rotCell), true);
-    assert.equal(s2.undo(), true);
+    assert.equal(s2.rotate(rotCell), true);
     playRotations(s2, opt.rotations);
     assert.equal(s2.phase, 'won');
-    assert.equal(s2.moves, level.par + 1);
+    assert.equal(s2.moves, level.par + 2);
     assert.equal(s2.earned, 2);
     assert.equal(score(level.par + 1, level.par, false), 2);
 

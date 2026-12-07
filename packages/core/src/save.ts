@@ -74,14 +74,6 @@ export const SMELTER_RECIPES: readonly SmelterRecipe[] = [
 
 export const SMELTER_FALLBACK_SHARD_COST = ECONOMY_WEIGHTS.coins.smelterFallbackShardCost;
 
-export interface HistoryEntry {
-  cell: number;
-  before: number;
-  cells?: number[];
-  befores?: number[];
-  freeMove?: boolean;
-}
-
 export interface Resume {
   level: number;
   rotations: number[];
@@ -89,7 +81,6 @@ export interface Resume {
   usedHint: boolean;
   toolsUsed?: number;
   firstRotateFreeUsed?: boolean;
-  history: HistoryEntry[];
 }
 
 export interface TownOrderLogEntry {
@@ -99,6 +90,14 @@ export interface TownOrderLogEntry {
   power: number;
   shards: number;
   weather: string;
+}
+
+export interface ArenaRecordEntry {
+  day: string;
+  seconds: number;
+  moves: number;
+  par: number;
+  official: boolean;
 }
 
 export interface Progress {
@@ -152,6 +151,8 @@ export interface Progress {
   adDailyRevive: number;
   adDailySteps: number;
   adToolRefill: number;
+  adAtticDouble: number;
+  adDailyDouble: number;
   tutorialFlags: number;
   installDay: string;
   onboarded: boolean;
@@ -176,6 +177,7 @@ export interface Progress {
   arenaBestSeconds: number | null;
   arenaBestMoves: number | null;
   arenaBestPar: number | null;
+  arenaTopRecords: ArenaRecordEntry[];
 }
 
 export const DAILY_HINTS = 3;
@@ -287,7 +289,7 @@ export function defaultProgress(): Progress {
     houseCapDay: '', houseDailyCoins: 0, houseDailyShards: 0,
     gearShards: 0,
     weatherPreset: 'auto',
-    adDay: '', adRewarded: 0, adRewardedAt: 0, adInterstitialAt: 0, adDailyRevive: 0, adDailySteps: 0, adToolRefill: 0,
+    adDay: '', adRewarded: 0, adRewardedAt: 0, adInterstitialAt: 0, adDailyRevive: 0, adDailySteps: 0, adToolRefill: 0, adAtticDouble: 0, adDailyDouble: 0,
     tutorialFlags: 0,
     installDay: '',
     onboarded: false,
@@ -312,6 +314,7 @@ export function defaultProgress(): Progress {
     arenaBestSeconds: null,
     arenaBestMoves: null,
     arenaBestPar: null,
+    arenaTopRecords: [],
   };
 }
 
@@ -394,6 +397,8 @@ export function parseProgress(raw: string | null): Progress {
     if (integer(data.adDailyRevive, 0, 1)) base.adDailyRevive = data.adDailyRevive;
     if (integer(data.adDailySteps, 0, 1)) base.adDailySteps = data.adDailySteps;
     if (integer(data.adToolRefill, 0, 2)) base.adToolRefill = data.adToolRefill;
+    if (integer(data.adAtticDouble, 0, 3)) base.adAtticDouble = data.adAtticDouble;
+    if (integer(data.adDailyDouble, 0, 1)) base.adDailyDouble = data.adDailyDouble;
     if (integer(data.tutorialFlags, 0, 1023)) base.tutorialFlags = data.tutorialFlags;
     if (typeof data.installDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.installDay)) base.installDay = data.installDay;
     base.onboarded = data.onboarded === true;
@@ -404,6 +409,26 @@ export function parseProgress(raw: string | null): Progress {
     }
     if (integer(data.arenaBestMoves, 0, 1_000_000)) base.arenaBestMoves = data.arenaBestMoves;
     if (integer(data.arenaBestPar, 1, 9999)) base.arenaBestPar = data.arenaBestPar;
+    if (Array.isArray(data.arenaTopRecords)) {
+      const validArena: ArenaRecordEntry[] = [];
+      for (const item of data.arenaTopRecords as unknown[]) {
+        if (!item || typeof item !== 'object') continue;
+        const entry = item as Record<string, unknown>;
+        if (typeof entry.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entry.day)) continue;
+        if (typeof entry.seconds !== 'number' || !Number.isFinite(entry.seconds) || entry.seconds < 0.1 || entry.seconds > 60) continue;
+        if (!integer(entry.moves, 0, 1_000_000) || !integer(entry.par, 1, 9999)) continue;
+        validArena.push({
+          day: entry.day,
+          seconds: Math.round(entry.seconds * 10) / 10,
+          moves: entry.moves,
+          par: entry.par,
+          official: entry.official === true,
+        });
+      }
+      base.arenaTopRecords = validArena
+        .sort((a, b) => (a.seconds !== b.seconds ? a.seconds - b.seconds : a.moves - b.moves))
+        .slice(0, 3);
+    }
     if (integer(data.totalDailyStages, 0, 1_000_000)) base.totalDailyStages = data.totalDailyStages;
     if (integer(data.totalToolsUsed, 0, 1_000_000)) base.totalToolsUsed = data.totalToolsUsed;
     if (Array.isArray(data.questClaimed)) {
@@ -478,21 +503,6 @@ export function parseProgress(raw: string | null): Progress {
         level: resume.level, rotations: resume.rotations, moves: resume.moves, usedHint: resume.usedHint === true,
         ...(integer(resume.toolsUsed, 0, 99) ? { toolsUsed: resume.toolsUsed } : {}),
         ...(resume.firstRotateFreeUsed === true ? { firstRotateFreeUsed: true } : {}),
-        history: Array.isArray(resume.history) ? resume.history.slice(-1000).filter((entry: any) =>
-          entry && integer(entry.cell, 0, resume.rotations.length - 1) && integer(entry.before, 0, 3)).map((entry: any) => {
-          if (Array.isArray(entry.cells) && Array.isArray(entry.befores) && entry.cells.length === entry.befores.length
-            && entry.cells.every((c: unknown) => integer(c, 0, resume.rotations.length - 1))
-            && entry.befores.every((b: unknown) => integer(b, 0, 3))) {
-            return {
-              cell: entry.cell, before: entry.before, cells: entry.cells, befores: entry.befores,
-              ...(entry.freeMove === true ? { freeMove: true } : {}),
-            };
-          }
-          return {
-            cell: entry.cell, before: entry.before,
-            ...(entry.freeMove === true ? { freeMove: true } : {}),
-          };
-        }) : [],
       };
     }
     return base;

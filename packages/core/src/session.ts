@@ -5,7 +5,7 @@ import {
   calendarDayDiff, CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, isItemUnlocked, isSkinUnlocked, refreshDaily,
   refreshDailyChallenge, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, totalStars,
 } from './save';
-import type { CatPoseId, HistoryEntry, Progress, SmelterRecipe, TownOrderLogEntry } from './save';
+import type { ArenaRecordEntry, CatPoseId, Progress, SmelterRecipe, TownOrderLogEntry } from './save';
 import type { Hint } from './hint';
 import {
   HOUSE_ITEMS, applyHousePowerBonus, canUnlockTechNode, computeStageModifiers, computeTechTreeBuffs,
@@ -22,7 +22,7 @@ import {
 import { isWeatherPreset } from './weather';
 import type { WeatherPreset } from './weather';
 
-export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | 'tech' | 'daily' | 'hintAsk' | 'upgrade' | 'progress' | 'intro' | 'leaderboard' | null;
+export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | 'tech' | 'daily' | 'hintAsk' | 'atticCollect' | 'dailyReward' | 'upgrade' | 'progress' | 'intro' | 'leaderboard' | null;
 export type RunKind = 'daily' | 'endless' | 'arena';
 
 export interface RunLimits {
@@ -38,7 +38,7 @@ export interface RunState extends RunLimits {
   total: number;
 }
 export interface Change {
-  type: 'load' | 'rotate' | 'undo' | 'restart' | 'hint' | 'shuffle' | 'screen' | 'settings' | 'tool' | 'win' | 'lose' | 'box' | 'house';
+  type: 'load' | 'rotate' | 'restart' | 'hint' | 'shuffle' | 'screen' | 'settings' | 'tool' | 'win' | 'lose' | 'box' | 'house';
   cell?: number;
   cells?: number[];
   newlyLit?: number[];
@@ -55,7 +55,6 @@ export class GameSession {
   usedHint = false;
   toolsUsedThisLevel = 0;
   firstRotateFreeUsed = false;
-  history: HistoryEntry[] = [];
   phase: 'playing' | 'won' | 'lost' = 'playing';
   screen: 'home' | 'game' | 'levels' = 'game';
   overlay: Overlay = null;
@@ -78,8 +77,7 @@ export class GameSession {
         this.moves = resume.moves;
         this.usedHint = resume.usedHint;
         this.toolsUsedThisLevel = Math.min(this.maxToolsPerLevel, Math.max(0, resume.toolsUsed ?? 0));
-        this.history = resume.history.filter((entry) => canRotateTile(this.level.tiles[entry.cell]));
-        this.firstRotateFreeUsed = resume.firstRotateFreeUsed === true || this.history.some((entry) => entry.freeMove === true) || this.moves > 0;
+        this.firstRotateFreeUsed = resume.firstRotateFreeUsed === true || this.moves > 0;
       } else this.rotations = this.level.tiles.map((tile) => tile.initial);
       this.circuit = evaluate(this.level, this.rotations);
     }
@@ -146,7 +144,6 @@ export class GameSession {
       level: this.levelIndex, rotations: [...this.rotations], moves: this.moves,
       usedHint: this.usedHint, toolsUsed: this.toolsUsedThisLevel,
       ...(this.firstRotateFreeUsed ? { firstRotateFreeUsed: true } : {}),
-      history: this.history.slice(-1000),
     } : null;
     this.persist(this.progress);
   }
@@ -164,7 +161,6 @@ export class GameSession {
     this.usedHint = false;
     this.toolsUsedThisLevel = 0;
     this.firstRotateFreeUsed = false;
-    this.history = [];
     this.phase = 'playing';
     this.screen = 'game';
     this.returnScreen = 'game';
@@ -237,7 +233,6 @@ export class GameSession {
     this.usedHint = false;
     this.toolsUsedThisLevel = 0;
     this.firstRotateFreeUsed = false;
-    this.history = [];
     this.phase = 'playing';
     this.screen = 'game';
     this.returnScreen = 'game';
@@ -270,40 +265,17 @@ export class GameSession {
     if (!this.active || !tile || !canRotateTile(tile)) return false;
     const cells = linkedCells(this.level, cell);
     const isFreeFirstRotate = !this.firstRotateFreeUsed && this.techBuffs.firstRotateFree;
-    const entry: HistoryEntry = { cell, before: this.rotations[cell] };
-    if (cells.length > 1) {
-      entry.cells = cells;
-      entry.befores = cells.map((c) => this.rotations[c]);
-    }
     if (isFreeFirstRotate) {
-      entry.freeMove = true;
       this.firstRotateFreeUsed = true;
     } else {
       this.moves++;
     }
-    this.history.push(entry);
     for (const c of cells) this.rotations[c] = (this.rotations[c] + 1) % 4;
     this.revision++;
     this.hint = null;
     this.hintBusy = false;
     this.reconcile({ type: 'rotate', cell, cells, ...(isFreeFirstRotate ? { freeMove: true } : {}) });
     if (this.run && this.phase === 'playing' && this.run.steps !== null && this.moves >= this.run.steps) this.fail('steps');
-    return true;
-  }
-
-  undo(): boolean {
-    if (!this.active || !this.history.length) return false;
-    const previous = this.history.pop()!;
-    const cells = previous.cells ?? [previous.cell];
-    if (previous.cells && previous.befores) {
-      previous.cells.forEach((c, idx) => { this.rotations[c] = previous.befores![idx]; });
-    } else {
-      this.rotations[previous.cell] = previous.before;
-    }
-    this.revision++;
-    this.hint = null;
-    this.hintBusy = false;
-    this.reconcile({ type: 'undo', cell: previous.cell, cells });
     return true;
   }
 
@@ -581,17 +553,21 @@ export class GameSession {
     efficiencyMultiplier = 1,
     dayKey?: string,
     target: 'all' | 'coins' | 'shards' = 'all',
+    multiplier = 1,
   ): { coins: number; shards: number } | null {
     this.syncHouseProduction(nowMs, efficiencyMultiplier, dayKey);
-    const coins = target === 'shards' ? 0 : Math.floor(this.progress.houseVaultCoins);
-    const shards = target === 'coins' ? 0 : Math.floor(this.progress.houseVaultShards);
-    if (coins <= 0 && shards <= 0) return null;
-    if (coins > 0) {
-      this.progress.houseVaultCoins = Math.round((this.progress.houseVaultCoins - coins) * 1000) / 1000;
+    const safeMult = Math.max(1, Math.min(3, Math.round(multiplier)));
+    const baseCoins = target === 'shards' ? 0 : Math.floor(this.progress.houseVaultCoins);
+    const baseShards = target === 'coins' ? 0 : Math.floor(this.progress.houseVaultShards);
+    if (baseCoins <= 0 && baseShards <= 0) return null;
+    const coins = baseCoins * safeMult;
+    const shards = baseShards * safeMult;
+    if (baseCoins > 0) {
+      this.progress.houseVaultCoins = Math.round((this.progress.houseVaultCoins - baseCoins) * 1000) / 1000;
       this.progress.coins = Math.min(10_000_000, this.progress.coins + coins);
     }
-    if (shards > 0) {
-      this.progress.houseVaultShards = Math.round((this.progress.houseVaultShards - shards) * 1000) / 1000;
+    if (baseShards > 0) {
+      this.progress.houseVaultShards = Math.round((this.progress.houseVaultShards - baseShards) * 1000) / 1000;
       this.progress.gearShards = Math.min(999, this.progress.gearShards + shards);
     }
     this.progress.houseLastCollectAt = Math.max(0, Math.round(nowMs));
@@ -614,15 +590,18 @@ export class GameSession {
     return this.progress.dailyBoxOpened === 0 && this.progress.dailyCleared >= 1;
   }
 
-  openDailyBox(): { power: number; fragments: number } | null {
+  openDailyBox(multiplier = 1): { power: number; fragments: number; basePower: number; gainedShards: number; multiplier: number } | null {
     if (!this.canOpenDailyBox) return null;
-    const power = calculateDailyBoxPower();
+    const basePower = calculateDailyBoxPower();
+    const safeMult = Math.max(1, Math.min(3, Math.round(multiplier)));
+    const power = basePower * safeMult;
+    const gainedShards = ECONOMY_WEIGHTS.coins.dailyBoxGearShards * safeMult;
     this.progress.dailyBoxOpened = 1;
     this.progress.coins += power;
-    this.progress.gearShards = Math.min(999, this.progress.gearShards + ECONOMY_WEIGHTS.coins.dailyBoxGearShards);
+    this.progress.gearShards = Math.min(999, this.progress.gearShards + gainedShards);
     this.store();
     this.emit({ type: 'box' });
-    return { power, fragments: this.progress.gearShards };
+    return { power, fragments: this.progress.gearShards, basePower, gainedShards, multiplier: safeMult };
   }
 
   refreshDailyChallenge(day: string): boolean {
@@ -827,7 +806,7 @@ export class GameSession {
     this.store();
   }
 
-  /** Record today's official Arena result once per calendar day; practice clears do not overwrite it. */
+  /** Record today's official Arena result once per calendar day and keep today's top 3 fastest runs for comparison. */
   recordArenaOfficialResult(
     dayKey: string,
     seconds: number,
@@ -837,16 +816,34 @@ export class GameSession {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) {
       return { recordedOfficial: false, isNewDay: false };
     }
-    if (this.progress.arenaDay === dayKey && this.progress.arenaBestSeconds !== null) {
-      return { recordedOfficial: false, isNewDay: false };
+    const clampedSeconds = Math.max(0.1, Math.min(60, Math.round(seconds * 10) / 10));
+    const safeMoves = Math.max(0, Math.round(moves));
+    const safePar = Math.max(1, Math.round(par));
+    const isFirstOfficial = !(this.progress.arenaDay === dayKey && this.progress.arenaBestSeconds !== null);
+
+    if (isFirstOfficial) {
+      this.progress.arenaDay = dayKey;
+      this.progress.arenaBestSeconds = clampedSeconds;
+      this.progress.arenaBestMoves = safeMoves;
+      this.progress.arenaBestPar = safePar;
     }
-    this.progress.arenaDay = dayKey;
-    this.progress.arenaBestSeconds = Math.max(0.1, Math.min(60, Math.round(seconds * 10) / 10));
-    this.progress.arenaBestMoves = Math.max(0, Math.round(moves));
-    this.progress.arenaBestPar = Math.max(1, Math.round(par));
+
+    const sameDayRecords = (this.progress.arenaTopRecords ?? [])
+      .filter((entry) => entry.day === dayKey);
+    const nextEntry: ArenaRecordEntry = {
+      day: dayKey,
+      seconds: clampedSeconds,
+      moves: safeMoves,
+      par: safePar,
+      official: isFirstOfficial,
+    };
+    this.progress.arenaTopRecords = [...sameDayRecords, nextEntry]
+      .sort((a, b) => (a.seconds !== b.seconds ? a.seconds - b.seconds : a.moves - b.moves))
+      .slice(0, 3);
+
     this.store();
     this.emit({ type: 'settings' });
-    return { recordedOfficial: true, isNewDay: true };
+    return { recordedOfficial: isFirstOfficial, isNewDay: isFirstOfficial };
   }
 
   shuffle(): boolean {
@@ -869,7 +866,6 @@ export class GameSession {
       }
       if (evaluate(this.level, next).solved) continue;
       this.rotations = next;
-      this.history = [];
       this.hint = null;
       this.hintBusy = false;
       this.revision++;
@@ -1055,7 +1051,6 @@ export class GameSession {
     if (tool === 'drill' || tool === 'patch') {
       this.level.tiles[cell] = { kind: 'cross', initial: 0, solution: 0, required: false };
       this.rotations[cell] = 0;
-      this.history = [];
     } else if (tool === 'wrench') {
       tile.locked = false;
       tile.linkGroup = undefined;

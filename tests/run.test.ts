@@ -95,7 +95,6 @@ test('shuffle never solves the board and keeps the move count', () => {
   for (let attempt = 0; attempt < 20; attempt++) {
     assert.equal(session.shuffle(), true);
     assert.equal(session.moves, 0);
-    assert.equal(session.history.length, 0);
     assert.equal(evaluate(session.level, session.rotations).solved, false);
   }
   void level;
@@ -790,19 +789,29 @@ test('daily 60s arena seeds are deterministic per day, cached safely, and lock o
   assert.equal(practice.recordedOfficial, false, 'repeat clear same day does not overwrite official best');
   assert.equal(session.progress.arenaBestSeconds, 18.4);
   assert.equal(session.progress.arenaBestMoves, 9);
+  assert.equal(session.progress.arenaTopRecords.length, 2);
+  assert.equal(session.progress.arenaTopRecords[0]!.seconds, 12.1);
+
+  session.recordArenaOfficialResult('2026-12-05', 15.0, 9, 8);
+  session.recordArenaOfficialResult('2026-12-05', 22.0, 11, 8);
+  assert.equal(session.progress.arenaTopRecords.length, 3);
+  assert.deepEqual(session.progress.arenaTopRecords.map((r) => r.seconds), [12.1, 15.0, 18.4]);
 
   // Next calendar day allows a new official result
   const nextDay = session.recordArenaOfficialResult('2026-12-06', 21.7, 10, 8);
   assert.equal(nextDay.recordedOfficial, true);
   assert.equal(session.progress.arenaDay, '2026-12-06');
   assert.equal(session.progress.arenaBestSeconds, 21.7);
+  assert.equal(session.progress.arenaTopRecords.length, 1);
 
-  // parseProgress preserves and validates arena official fields
+  // parseProgress preserves and validates arena official & top3 fields
   const parsed = parseProgress(JSON.stringify(session.progress));
   assert.equal(parsed.arenaDay, '2026-12-06');
   assert.equal(parsed.arenaBestSeconds, 21.7);
   assert.equal(parsed.arenaBestMoves, 10);
   assert.equal(parsed.arenaBestPar, 8);
+  assert.equal(parsed.arenaTopRecords.length, 1);
+  assert.equal(parsed.arenaTopRecords[0]!.seconds, 21.7);
 });
 
 test('parseChallengeQuery extracts seed/seconds/moves from URL strings and WeChat query objects safely', () => {
@@ -833,7 +842,7 @@ test('rule-changing tech nodes alter move cost and daily stage 3 shard payout', 
   assert.equal(session.techBuffs.firstRotateFree, true);
   assert.equal(session.techBuffs.dailyThirdOrderShard, 1);
 
-  // Flywheel: first rotation costs 0 moves, subsequent rotations cost 1 move; undo does not refund it
+  // Flywheel: first rotation costs 0 moves, subsequent rotations cost 1 move
   session.load(0);
   const rotatableCell = session.level.tiles.findIndex((t) => isRotatable(t.kind));
   assert(rotatableCell >= 0);
@@ -845,8 +854,6 @@ test('rule-changing tech nodes alter move cost and daily stage 3 shard payout', 
   assert.equal(session.rotate(rotatableCell), true);
   assert.equal(session.moves, 1, 'second rotation consumes 1 move');
 
-  assert.equal(session.undo(), true);
-  assert.equal(session.firstRotateFreeUsed, true, 'undo does not refund first free rotation');
   assert.equal(session.rotate(rotatableCell), true);
   assert.equal(session.moves, 2);
 

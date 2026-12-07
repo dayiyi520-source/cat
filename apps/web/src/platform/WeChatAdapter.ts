@@ -31,6 +31,15 @@ const TONES: Record<SoundName, { f: number; d: number; delay?: number; type?: st
   meow: [{ f: 700, d: 0.12, type: 'sine', v: 0.2 }, { f: 520, d: 0.18, delay: 0.1, v: 0.2 }],
   spark: [{ f: 660, d: 0.06, type: 'sine', v: 0.22 }, { f: 990, d: 0.09, delay: 0.03, type: 'triangle', v: 0.18 }],
   tick: [{ f: 880, d: 0.04, type: 'triangle', v: 0.14 }],
+  celebrate: [
+    { f: 261.63, d: 0.45, type: 'triangle', v: 0.22 },
+    { f: 523.25, d: 0.24, delay: 0, type: 'triangle', v: 0.34 },
+    { f: 659.25, d: 0.24, delay: 0.085, type: 'triangle', v: 0.34 },
+    { f: 783.99, d: 0.24, delay: 0.17, type: 'triangle', v: 0.34 },
+    { f: 1046.5, d: 0.32, delay: 0.255, type: 'sine', v: 0.36 },
+    { f: 1318.51, d: 0.48, delay: 0.34, type: 'sine', v: 0.34 },
+    { f: 1567.98, d: 0.34, delay: 0.42, type: 'sine', v: 0.24 },
+  ],
 };
 
 export class WeChatAdapter implements PlatformAdapter {

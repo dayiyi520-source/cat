@@ -7,7 +7,7 @@ export type UiIconName =
   | 'book' | 'home' | 'calendar' | 'medal' | 'lantern' | 'tv' | 'cat'
   | 'sun' | 'moon' | 'rain' | 'snow'
   | 'bed' | 'lamp' | 'bowl' | 'pinwheel' | 'fish' | 'yarn' | 'chair'
-  | 'shirt' | 'hat' | 'sparkle' | 'hand' | 'alert' | 'battery' | 'bridge' | 'arrow' | 'undo';
+  | 'shirt' | 'hat' | 'sparkle' | 'hand' | 'alert' | 'battery' | 'bridge' | 'arrow' | 'play';
 
 export interface UiIconColors {
   fill?: string;
@@ -59,7 +59,7 @@ const DEFAULT_COLORS: Record<UiIconName, Required<UiIconColors>> = {
   battery: { fill: '#34d399', stroke: '#047857', accent: '#ecfdf5' },
   bridge: { fill: '#93c5fd', stroke: '#1e3a8a', accent: '#dbeafe' },
   arrow: { fill: '#38bdf8', stroke: '#075985', accent: '#e0f2fe' },
-  undo: { fill: '#60a5fa', stroke: '#1e3a8a', accent: '#dbeafe' },
+  play: { fill: '#34d399', stroke: '#047857', accent: '#ecfdf5' },
 };
 
 export function drawUiIcon(
@@ -720,16 +720,6 @@ export function drawUiIcon(
       ctx.lineTo(7, -9);
       ctx.stroke();
       break;
-    case 'undo':
-      ctx.beginPath();
-      ctx.moveTo(8, 4);
-      ctx.quadraticCurveTo(0, 3, -3, -2);
-      ctx.lineTo(-7, -2);
-      ctx.moveTo(-2, -7);
-      ctx.lineTo(-7, -2);
-      ctx.lineTo(-2, 3);
-      ctx.stroke();
-      break;
     case 'arrow':
       ctx.beginPath();
       ctx.moveTo(-9, 0);
@@ -749,6 +739,15 @@ export function drawUiIcon(
       ctx.lineTo(-2.5, 2.5);
       ctx.lineTo(-10, 0);
       ctx.lineTo(-2.5, -2.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      break;
+    case 'play':
+      ctx.beginPath();
+      ctx.moveTo(-5, -7);
+      ctx.lineTo(7, 0);
+      ctx.lineTo(-5, 7);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();

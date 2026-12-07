@@ -25,12 +25,17 @@ export type AdPlacement =
   | 'endless-revive'
   | 'endless-reroll'
   | 'double'
-  | 'tool-refill';
+  | 'tool-refill'
+  | 'attic-double'
+  | 'weekly-makeup'
+  | 'daily-double';
 
 export const AD_PLACEMENT_CAPS = {
   'daily-revive': 1,
   'daily-steps': 1,
   'tool-refill': 2,
+  'attic-double': 3,
+  'daily-double': 1,
 } as const satisfies Partial<Record<AdPlacement, number>>;
 
 export interface AdProgress {
@@ -41,12 +46,16 @@ export interface AdProgress {
   adDailyRevive?: number;
   adDailySteps?: number;
   adToolRefill?: number;
+  adAtticDouble?: number;
+  adDailyDouble?: number;
 }
 
 export function placementUsed(progress: AdProgress, placement: AdPlacement): number {
   if (placement === 'daily-revive') return progress.adDailyRevive ?? 0;
   if (placement === 'daily-steps') return progress.adDailySteps ?? 0;
   if (placement === 'tool-refill') return progress.adToolRefill ?? 0;
+  if (placement === 'attic-double') return progress.adAtticDouble ?? 0;
+  if (placement === 'daily-double') return progress.adDailyDouble ?? 0;
   return 0;
 }
 
@@ -59,6 +68,8 @@ export function markPlacement(progress: AdProgress, placement: AdPlacement): voi
   if (placement === 'daily-revive') progress.adDailyRevive = Math.min(1, (progress.adDailyRevive ?? 0) + 1);
   else if (placement === 'daily-steps') progress.adDailySteps = Math.min(1, (progress.adDailySteps ?? 0) + 1);
   else if (placement === 'tool-refill') progress.adToolRefill = Math.min(2, (progress.adToolRefill ?? 0) + 1);
+  else if (placement === 'attic-double') progress.adAtticDouble = Math.min(3, (progress.adAtticDouble ?? 0) + 1);
+  else if (placement === 'daily-double') progress.adDailyDouble = Math.min(1, (progress.adDailyDouble ?? 0) + 1);
 }
 
 export function refreshAdDay(progress: AdProgress, day: string): boolean {
@@ -68,6 +79,8 @@ export function refreshAdDay(progress: AdProgress, day: string): boolean {
   progress.adDailyRevive = 0;
   progress.adDailySteps = 0;
   progress.adToolRefill = 0;
+  progress.adAtticDouble = 0;
+  progress.adDailyDouble = 0;
   return true;
 }
 

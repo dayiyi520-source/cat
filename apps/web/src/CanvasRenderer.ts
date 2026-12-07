@@ -52,8 +52,8 @@ export class CanvasRenderer {
       ctx.translate(Math.sin(core.clockMs / 24) * power, Math.cos(core.clockMs / 21) * power * 0.7);
     }
 
-    if (!res.loaded) {
-      this.drawLoading(ctx, core, res);
+    if (core.splashActive || (!res.loaded && !core.ready)) {
+      this.drawLoading(ctx, core, res, timeMs);
       ctx.restore();
       return;
     }
@@ -83,6 +83,11 @@ export class CanvasRenderer {
     // 5. Overlay Modal
     if (core.session.overlay) {
       this.drawOverlay(ctx, core, res, timeMs);
+    }
+
+    // 5.2 Double Reward Time Burst Animation
+    if (core.doubleBurstTtl > 0) {
+      this.drawDoubleBurstAnimation(ctx, core, timeMs);
     }
 
     // 5.5 Top-Layer Order-to-Tech Energy Particles & Arrival Sparks
@@ -908,23 +913,205 @@ export class CanvasRenderer {
     });
   }
 
-  private drawLoading(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager): void {
-    ctx.fillStyle = '#edf7ff';
+  private drawLoading(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
+    const cx = this.vw / 2;
+    const cy = this.vh * 0.42;
+    const t = timeMs / 1000;
+    const reduced = core.session.progress.reducedMotion;
+
+    // 1. Deep nocturnal twilight sky backdrop matching town power-up theme
+    const sky = ctx.createLinearGradient(0, 0, 0, this.vh);
+    sky.addColorStop(0, '#09172a');
+    sky.addColorStop(0.54, '#132d4e');
+    sky.addColorStop(1, '#1d406b');
+    ctx.fillStyle = sky;
     ctx.fillRect(0, 0, this.vw, this.vh);
-    this.drawCatEmblem(ctx, this.vw / 2, 265, 42);
-    ctx.fillStyle = '#1c4b75';
-    ctx.font = `900 24px ${FONT_FAMILY}`;
+
+    // 2. Subtle PCB circuit trace lines & pulsing nodes across the upper sky
+    ctx.save();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const traces: [number, number][][] = [
+      [[18, this.vt + 56], [74, this.vt + 56], [96, this.vt + 82], [96, this.vt + 148]],
+      [[this.vw - 18, this.vt + 72], [this.vw - 76, this.vt + 72], [this.vw - 100, this.vt + 102], [this.vw - 100, this.vt + 168]],
+      [[26, this.vh * 0.52], [68, this.vh * 0.52], [88, this.vh * 0.56]],
+      [[this.vw - 26, this.vh * 0.50], [this.vw - 72, this.vh * 0.50], [this.vw - 92, this.vh * 0.55]],
+    ];
+    for (let i = 0; i < traces.length; i++) {
+      const pts = traces[i];
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+      ctx.stroke();
+      const end = pts[pts.length - 1];
+      const pulse = reduced ? 0.8 : 0.45 + 0.55 * Math.abs(Math.sin(t * 2.4 + i * 1.3));
+      ctx.fillStyle = `rgba(253, 224, 71, ${pulse.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(end[0], end[1], 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Twinkling stars in upper sky
+    for (let s = 0; s < 16; s++) {
+      const sx = 20 + ((s * 61) % (this.vw - 40));
+      const sy = this.vt + 24 + ((s * 43) % Math.max(80, Math.floor(this.vh * 0.34)));
+      const alpha = reduced ? 0.65 : 0.35 + 0.65 * Math.abs(Math.sin(t * 1.9 + s * 1.1));
+      ctx.fillStyle = s % 3 === 0 ? `rgba(254, 240, 138, ${alpha.toFixed(2)})` : `rgba(186, 230, 253, ${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, s % 4 === 0 ? 2.1 : 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 3. Illuminated town rooftop silhouette along bottom edge
+    const townBaseY = this.vh;
+    const roofs = [
+      { x: -6, w: 58, h: 96, cols: 2, rows: 3 },
+      { x: 48, w: 54, h: 124, cols: 2, rows: 4 },
+      { x: 98, w: 66, h: 88, cols: 3, rows: 2 },
+      { x: 160, w: 58, h: 112, cols: 2, rows: 3 },
+      { x: 214, w: 64, h: 94, cols: 3, rows: 2 },
+      { x: 274, w: 54, h: 128, cols: 2, rows: 4 },
+      { x: 324, w: 60, h: 100, cols: 2, rows: 3 },
+    ];
+    for (let b = 0; b < roofs.length; b++) {
+      const rf = roofs[b];
+      const rx = (rf.x / 375) * this.vw;
+      const rw = (rf.w / 375) * this.vw;
+      const by = townBaseY - rf.h;
+      ctx.fillStyle = b % 2 === 0 ? '#0b1b30' : '#0f233e';
+      ctx.fillRect(rx, by, rw, rf.h);
+      const padX = Math.max(6, rw * 0.2);
+      const stepX = (rw - padX * 2) / rf.cols;
+      for (let r = 0; r < rf.rows; r++) {
+        for (let c = 0; c < rf.cols; c++) {
+          const lit = ((b + r * 2 + c) % 3) !== 1;
+          ctx.fillStyle = lit ? '#fde68a' : 'rgba(51, 65, 85, 0.45)';
+          ctx.fillRect(rx + padX + c * stepX + 1, by + 14 + r * 18, Math.max(5, stepX - 6), 8);
+        }
+      }
+    }
+
+    // 4. Warm golden spotlight halo & circuit medallion behind Orange the Cat
+    const aura = ctx.createRadialGradient(cx, cy - 16, 12, cx, cy - 16, 128);
+    aura.addColorStop(0, 'rgba(253, 224, 71, 0.38)');
+    aura.addColorStop(0.55, 'rgba(245, 158, 11, 0.14)');
+    aura.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 16, 128, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glowing ring frame
+    ctx.save();
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.58)';
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([10, 6]);
+    ctx.beginPath();
+    ctx.arc(cx, cy - 20, 74, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Golden pedestal cushion under Orange
+    const stageY = cy + 44;
+    ctx.fillStyle = '#92400e';
+    ctx.beginPath();
+    ctx.ellipse(cx, stageY + 5, 62, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const pedGrad = ctx.createLinearGradient(cx - 62, stageY - 14, cx + 62, stageY + 14);
+    pedGrad.addColorStop(0, '#ffe885');
+    pedGrad.addColorStop(0.5, '#fbbf24');
+    pedGrad.addColorStop(1, '#d97706');
+    ctx.fillStyle = pedGrad;
+    ctx.strokeStyle = '#fffbeb';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, stageY, 62, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Vector Hero Orange Cat (available immediately on frame 1 before PNGs load)
+    const floatY = reduced ? 0 : Math.sin(t * 3.4) * 3;
+    const p = core.session.progress;
+    this.drawCatSprite(ctx, 'wave', p.catAccessory, p.catOutfit, cx - 64, stageY - 124 + floatY, 128, timeMs);
+
+    // Floating corner star sparks
+    this.drawStarShape(ctx, cx - 68, cy - 58 + floatY * 0.6, 8.5, 3.6, '#fef08a', '#d97706');
+    this.drawStarShape(ctx, cx + 70, cy - 42 - floatY * 0.6, 7, 3, '#38bdf8', '#0284c7');
+
+    // 5. Bold Hero Title Banner & Tagline
+    const titleY = stageY + 46;
     ctx.textAlign = 'center';
-    ctx.fillText(core.t('gameTitle'), this.vw / 2, 330);
+    ctx.font = `900 28px ${FONT_FAMILY}`;
+    this.drawOutlinedText(ctx, core.t('gameTitle'), cx, titleY, '#fffdf5', '#0b223d', 5);
 
-    const barW = 190;
+    this.fillRoundRect(ctx, cx - 114, titleY + 20, 228, 24, 12, 'rgba(15, 34, 58, 0.85)', '#fbbf24', 1.3);
+    drawUiIcon(ctx, 'bolt', cx - 96, titleY + 32, 12);
+    ctx.fillStyle = '#fde68a';
+    ctx.font = `800 11.5px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(core.t('splashSubtitle'), cx + 6, titleY + 32.5, 198);
+
+    // 6. Sleek Circuit Loading Progress Bar + Spark Tip
+    const barW = Math.min(236, this.vw - 72);
+    const barH = 12;
     const barX = (this.vw - barW) / 2;
-    this.fillRoundRect(ctx, barX, 368, barW, 10, 5, '#c9dff1');
-    this.fillRoundRect(ctx, barX, 368, Math.max(10, barW * res.progress), 10, 5, '#e5b544');
+    const barY = titleY + 62;
+    const timePct = core.splashActive
+      ? Math.min(1, core.splashElapsedSec / Math.max(0.1, core.splashDurationSec))
+      : res.progress;
+    const pct = Math.max(0.06, Math.min(1, Math.max(res.progress * 0.45, timePct)));
 
-    ctx.fillStyle = '#60829e';
-    ctx.font = `700 13px ${FONT_FAMILY}`;
-    ctx.fillText(core.loadError ? core.t('loadError') : core.t('loading'), this.vw / 2, 398);
+    this.fillRoundRect(ctx, barX, barY, barW, barH, 6, 'rgba(8, 20, 38, 0.92)', '#38bdf8', 1.4);
+    const fillW = Math.max(14, (barW - 4) * pct);
+    const fillGrad = ctx.createLinearGradient(barX, barY, barX + fillW, barY);
+    fillGrad.addColorStop(0, '#fde047');
+    fillGrad.addColorStop(1, '#f59e0b');
+    this.fillRoundRect(ctx, barX + 2, barY + 2, fillW, barH - 4, 4, fillGrad);
+
+    // Glowing electric spark at the progress tip
+    const tipX = barX + 2 + fillW;
+    const tipY = barY + barH / 2;
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.72)';
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = core.loadError ? '#fca5a5' : '#bae6fd';
+    ctx.font = `700 12px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    const statusText = core.loadError
+      ? core.t('loadError')
+      : `${core.t('splashLoading')} ${Math.round(pct * 100)}%`;
+    ctx.fillText(statusText, cx, barY + 28);
+
+    // 7. Top-right Skip pill button unlocked after 0.6s on first boot
+    if (core.canSkipSplash()) {
+      const skipW = 70;
+      const skipH = 28;
+      const skipX = this.vw - skipW - 16;
+      const skipY = this.vt + 12;
+      this.fillRoundRect(ctx, skipX, skipY, skipW, skipH, 14, 'rgba(15, 34, 58, 0.9)', '#fde047', 1.6);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fef08a';
+      ctx.font = `900 12px ${FONT_FAMILY}`;
+      ctx.fillText(core.t('splashSkip'), skipX + skipW / 2, skipY + skipH / 2 + 0.5);
+      core.addRegion({
+        id: 'splash-skip',
+        x: skipX - 4,
+        y: skipY - 4,
+        w: skipW + 8,
+        h: skipH + 8,
+        cursor: 'pointer',
+        onTap: () => core.skipSplash(),
+      });
+    }
   }
 
   private drawBackdrop(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
@@ -1252,23 +1439,49 @@ export class CanvasRenderer {
         : 1;
       const litSweep = dailyCleared >= 3
         ? (core.session.progress.reducedMotion ? 1 : rawClimax)
-        : Math.min(0.32, dailyCleared * 0.11);
-      const panX = 88;
-      const panW = Math.max(150, this.vw - 190);
-      const panH = 60;
+        : Math.min(0.45, dailyCleared * 0.15);
+      const panX = 78;
+      const panW = Math.max(170, this.vw - 178);
+      const panH = 74;
       const panY = wainscotY - panH - 4;
 
+      // Ambient warm golden window light spilling onto attic wall & floor when districts light up
+      if (dailyCleared >= 3 || dailyCleared > 0) {
+        const spillAlpha = dailyCleared >= 3 ? (0.28 + 0.24 * litSweep) : 0.08 * dailyCleared;
+        const winGlow = ctx.createRadialGradient(
+          panX + panW * 0.5, panY + panH * 0.55, 16,
+          panX + panW * 0.5, panY + panH * 0.7, panW * 0.92,
+        );
+        winGlow.addColorStop(0, `rgba(253, 224, 71, ${spillAlpha.toFixed(2)})`);
+        winGlow.addColorStop(0.55, `rgba(245, 158, 11, ${(spillAlpha * 0.55).toFixed(2)})`);
+        winGlow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+        ctx.fillStyle = winGlow;
+        ctx.beginPath();
+        ctx.arc(panX + panW * 0.5, panY + panH * 0.55, panW * 0.92, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       // Window outer wood frame & recessed sky
-      this.fillRoundRect(ctx, panX - 3, panY - 3, panW + 6, panH + 6, 8, '#332016', dailyCleared >= 3 ? '#fbbf24' : '#64748b', dailyCleared >= 3 ? 1.6 : 1.1);
+      this.fillRoundRect(
+        ctx,
+        panX - 4,
+        panY - 4,
+        panW + 8,
+        panH + 8,
+        9,
+        '#332016',
+        dailyCleared >= 3 ? '#fde047' : dailyCleared > 0 ? '#f59e0b' : '#64748b',
+        dailyCleared >= 3 ? 2.2 : 1.2,
+      );
       const skyWinGrad = ctx.createLinearGradient(panX, panY, panX, panY + panH);
       if (dailyCleared >= 3) {
-        const warmAlpha = 0.35 + 0.55 * litSweep;
-        skyWinGrad.addColorStop(0, '#0f2544');
-        skyWinGrad.addColorStop(0.55, `rgba(180, 83, 9, ${warmAlpha * 0.45})`);
-        skyWinGrad.addColorStop(1, `rgba(251, 191, 36, ${warmAlpha * 0.52})`);
+        const warmAlpha = 0.55 + 0.45 * litSweep;
+        skyWinGrad.addColorStop(0, '#132f5c');
+        skyWinGrad.addColorStop(0.45, `rgba(217, 119, 6, ${(warmAlpha * 0.62).toFixed(2)})`);
+        skyWinGrad.addColorStop(1, `rgba(253, 224, 71, ${(warmAlpha * 0.85).toFixed(2)})`);
       } else {
         skyWinGrad.addColorStop(0, '#081120');
-        skyWinGrad.addColorStop(1, '#172844');
+        skyWinGrad.addColorStop(1, dailyCleared > 0 ? '#1e3a5f' : '#15233c');
       }
       this.fillRoundRect(ctx, panX, panY, panW, panH, 6, skyWinGrad);
 
@@ -1276,72 +1489,113 @@ export class CanvasRenderer {
       this.roundRectPath(ctx, panX, panY, panW, panH, 6);
       ctx.clip();
 
-      // Twinkling stars in night town sky
-      for (let s = 0; s < 9; s++) {
-        const sx = panX + 10 + ((s * 23) % Math.max(20, panW - 20));
-        const sy = panY + 7 + ((s * 13) % 20);
-        const tw = core.session.progress.reducedMotion ? 0.65 : 0.35 + 0.65 * Math.abs(Math.sin(timeMs / 460 + s));
+      // Twinkling stars & celebratory golden sky lanterns / fireworks in town sky
+      for (let s = 0; s < 11; s++) {
+        const sx = panX + 8 + ((s * 21) % Math.max(20, panW - 16));
+        const sy = panY + 6 + ((s * 13) % 24);
+        const tw = core.session.progress.reducedMotion ? 0.75 : 0.4 + 0.6 * Math.abs(Math.sin(timeMs / 400 + s));
         ctx.fillStyle = dailyCleared >= 3 ? `rgba(254, 240, 138, ${tw})` : `rgba(186, 230, 253, ${tw * 0.5})`;
         ctx.beginPath();
-        ctx.arc(sx, sy, s % 3 === 0 ? 1.6 : 1.1, 0, Math.PI * 2);
+        ctx.arc(sx, sy, s % 3 === 0 ? 1.8 : 1.1, 0, Math.PI * 2);
         ctx.fill();
       }
+      if (dailyCleared >= 3 && !core.session.progress.reducedMotion) {
+        // Rising warm celebration lanterns on both visible outer skyline wings
+        for (let l = 0; l < 6; l++) {
+          const wingX = l < 3 ? panX + 12 + l * 16 : panX + panW - 14 - (l - 3) * 16;
+          const rise = ((t * (11 + (l % 3) * 4) + l * 19) % (panH - 12));
+          const ly = panY + panH - 10 - rise;
+          const sway = Math.sin(t * 2.1 + l) * 2.5;
+          ctx.fillStyle = 'rgba(253, 224, 71, 0.36)';
+          ctx.beginPath();
+          ctx.arc(wingX + sway, ly, 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#fef08a';
+          ctx.beginPath();
+          ctx.arc(wingX + sway, ly, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
 
-      // Silhouette town buildings (cafe, bookshop, station clock, square)
+      // Silhouette town buildings placed prominently along visible outer wings as well as center spire
       const buildings = [
-        { rx: 0.02, rw: 0.14, h: 28, cols: 2, rows: 2 },
-        { rx: 0.17, rw: 0.13, h: 36, cols: 2, rows: 3 },
-        { rx: 0.31, rw: 0.16, h: 44, cols: 3, rows: 3, spire: true },
-        { rx: 0.49, rw: 0.14, h: 32, cols: 2, rows: 2 },
-        { rx: 0.65, rw: 0.15, h: 38, cols: 2, rows: 3 },
-        { rx: 0.82, rw: 0.16, h: 30, cols: 2, rows: 2 },
+        { rx: 0.01, rw: 0.14, h: 40, cols: 2, rows: 3, neon: '#fb7185' },
+        { rx: 0.16, rw: 0.14, h: 48, cols: 2, rows: 3, neon: '#38bdf8' },
+        { rx: 0.32, rw: 0.16, h: 52, cols: 3, rows: 3, spire: true },
+        { rx: 0.50, rw: 0.15, h: 38, cols: 2, rows: 2 },
+        { rx: 0.67, rw: 0.15, h: 46, cols: 2, rows: 3, neon: '#fde047' },
+        { rx: 0.83, rw: 0.16, h: 42, cols: 2, rows: 3, neon: '#34d399' },
       ];
       buildings.forEach((b, bi) => {
         const bx = panX + panW * b.rx;
         const bw = panW * b.rw;
         const by = panY + panH - b.h;
         const bProgress = dailyCleared >= 3
-          ? Math.max(0, Math.min(1, litSweep * 1.4 - bi * 0.08))
-          : bi < dailyCleared ? 0.75 : 0;
+          ? Math.max(0, Math.min(1, litSweep * 1.45 - bi * 0.06))
+          : bi < dailyCleared * 2 ? 0.85 : 0;
 
-        ctx.fillStyle = bProgress > 0.35 ? '#1b2b44' : '#0d1729';
+        ctx.fillStyle = bProgress > 0.35 ? '#243b5e' : '#0d1729';
         ctx.fillRect(bx, by, bw, b.h);
         if (b.spire) {
           ctx.beginPath();
           ctx.moveTo(bx + bw * 0.2, by);
-          ctx.lineTo(bx + bw * 0.5, by - 9);
+          ctx.lineTo(bx + bw * 0.5, by - 11);
           ctx.lineTo(bx + bw * 0.8, by);
           ctx.closePath();
           ctx.fill();
+          if (bProgress > 0.35) {
+            ctx.fillStyle = '#fef08a';
+            ctx.beginPath();
+            ctx.arc(bx + bw * 0.5, by + 6, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        // Rooftop neon shop sign on visible outer wings
+        if (b.neon && bProgress > 0.35) {
+          ctx.fillStyle = b.neon;
+          ctx.fillRect(bx + bw * 0.2, by - 4, bw * 0.6, 3.2);
         }
 
-        // Lit amber windows
+        // Bright amber-gold windows with glow halos
         const winGapX = bw / (b.cols + 1);
-        const winGapY = Math.max(7, (b.h - 8) / (b.rows + 1));
+        const winGapY = Math.max(8, (b.h - 10) / (b.rows + 1));
         for (let r = 0; r < b.rows; r++) {
           for (let c = 0; c < b.cols; c++) {
-            const wx = bx + winGapX * (c + 1) - 2.2;
-            const wy = by + 5 + r * winGapY;
+            const wx = bx + winGapX * (c + 1) - 2.6;
+            const wy = by + 9 + r * winGapY;
             const isWinLit = bProgress > 0.25 && (dailyCleared >= 3 || (r + c + bi) % 2 === 0);
-            ctx.fillStyle = isWinLit
-              ? `rgba(253, 224, 71, ${0.45 + 0.55 * bProgress})`
-              : 'rgba(51, 65, 85, 0.45)';
-            ctx.fillRect(wx, wy, 4.4, 4.4);
+            if (isWinLit) {
+              ctx.fillStyle = `rgba(253, 224, 71, ${(0.28 * bProgress).toFixed(2)})`;
+              ctx.fillRect(wx - 1.8, wy - 1.8, 8.8, 8.8);
+              ctx.fillStyle = `rgba(254, 249, 195, ${(0.65 + 0.35 * bProgress).toFixed(2)})`;
+              ctx.fillRect(wx, wy, 5.2, 5.2);
+            } else {
+              ctx.fillStyle = 'rgba(51, 65, 85, 0.45)';
+              ctx.fillRect(wx, wy, 4.8, 4.8);
+            }
           }
         }
       });
 
-      // Tiny streetlamps along skyline boulevard
-      if (dailyCleared >= 3 && litSweep > 0.2) {
-        for (let l = 0; l < 4; l++) {
-          const lx = panX + panW * (0.14 + l * 0.23);
-          const ly = panY + panH - 6;
-          const halo = ctx.createRadialGradient(lx, ly, 1, lx, ly, 10);
-          halo.addColorStop(0, `rgba(254, 240, 138, ${0.85 * litSweep})`);
-          halo.addColorStop(1, 'rgba(254, 240, 138, 0)');
+      // Bright streetlamps along skyline boulevard (concentrated on visible left & right sides + center)
+      if (dailyCleared >= 3 && litSweep > 0.15) {
+        for (const frac of [0.09, 0.22, 0.74, 0.89]) {
+          const lx = panX + panW * frac;
+          const ly = panY + panH - 8;
+          ctx.strokeStyle = '#fde68a';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(lx, panY + panH);
+          ctx.lineTo(lx, ly);
+          ctx.stroke();
+
+          const halo = ctx.createRadialGradient(lx, ly, 1, lx, ly, 15);
+          halo.addColorStop(0, `rgba(255, 251, 235, ${0.95 * litSweep})`);
+          halo.addColorStop(0.45, `rgba(253, 224, 71, ${0.68 * litSweep})`);
+          halo.addColorStop(1, 'rgba(253, 224, 71, 0)');
           ctx.fillStyle = halo;
           ctx.beginPath();
-          ctx.arc(lx, ly, 10, 0, Math.PI * 2);
+          ctx.arc(lx, ly, 15, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -1354,6 +1608,38 @@ export class CanvasRenderer {
       ctx.lineTo(panX + panW * 0.5, panY + panH);
       ctx.stroke();
       ctx.restore();
+
+      // Festive celebration string lights along attic beams above skyline window
+      const garlandY = panY - 12;
+      ctx.strokeStyle = dailyCleared >= 3 ? '#f59e0b' : 'rgba(100, 116, 139, 0.45)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(22, garlandY - 6);
+      ctx.quadraticCurveTo(this.vw / 2, garlandY + 8, this.vw - 22, garlandY - 6);
+      ctx.stroke();
+      const bulbColors = ['#fde047', '#fb7185', '#34d399', '#38bdf8'];
+      for (let i = 0; i < 9; i++) {
+        const u = (i + 0.5) / 9;
+        const bx = 22 + u * (this.vw - 44);
+        const by = (1 - u) * (1 - u) * (garlandY - 6) + 2 * (1 - u) * u * (garlandY + 8) + u * u * (garlandY - 6);
+        const isOn = dailyCleared >= 3 || i % 3 === 0 && dailyCleared > 0;
+        const col = bulbColors[i % bulbColors.length];
+        if (isOn) {
+          const pulse = core.session.progress.reducedMotion ? 1 : 0.75 + 0.25 * Math.sin(timeMs / 240 + i * 1.1);
+          const bglow = ctx.createRadialGradient(bx, by + 3, 1, bx, by + 3, 11 * pulse);
+          bglow.addColorStop(0, '#ffffff');
+          bglow.addColorStop(0.4, col);
+          bglow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = bglow;
+          ctx.beginPath();
+          ctx.arc(bx, by + 3, 11 * pulse, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = isOn ? col : 'rgba(71, 85, 105, 0.65)';
+        ctx.beginPath();
+        ctx.arc(bx, by + 3, isOn ? 3.2 : 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // 1. Cozy attic wooden roof rafters & gable ceiling frame
@@ -1567,7 +1853,14 @@ export class CanvasRenderer {
     ctx.moveTo(skyX, skyY + skyH / 2);
     ctx.lineTo(skyX + skyW, skyY + skyH / 2);
     ctx.stroke();
-    core.addRegion({ id: 'home-skylight', x: skyX - 6, y: skyY - 6, w: skyW + 12, h: skyH + 12, onTap: () => core.showWeatherInfo() });
+    core.addRegion({
+      id: 'home-skylight',
+      x: skyX - 6,
+      y: skyY - 6,
+      w: skyW + 12,
+      h: skyH + 12,
+      onTap: () => (core.catBubbleTtl > 0 ? core.dismissCatSpeech() : core.showWeatherInfo()),
+    });
 
     // Subtle cobweb corner accents when lamp is not yet lit and night
     if (isNight && !hasLamp) {
@@ -1657,7 +1950,14 @@ export class CanvasRenderer {
       }
       ctx.restore();
       if (!hasLamp) drawNextBadge(lx + 16, baseY - 122, 3, nextId === 'lamp', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.lamp);
-      core.addRegion({ id: 'home-furn-lamp', x: 24, y: baseY - 122, w: 62, h: 126, onTap: () => core.interactFurniture('lamp') });
+      core.addRegion({
+        id: 'home-furn-lamp',
+        x: 24,
+        y: baseY - 122,
+        w: 62,
+        h: 126,
+        onTap: () => (core.catBubbleTtl > 0 ? core.dismissCatSpeech() : core.interactFurniture('lamp')),
+      });
     }
 
     // 6. Furniture #2: Scratching Post (猫抓板) - left floor
@@ -1697,7 +1997,14 @@ export class CanvasRenderer {
       ctx.fill();
       ctx.restore();
       if (!hasPost) drawNextBadge(px, py - 74, 2, nextId === 'post', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.post);
-      core.addRegion({ id: 'home-furn-post', x: px - 30, y: py - 72, w: 60, h: 86, onTap: () => core.interactFurniture('post') });
+      core.addRegion({
+        id: 'home-furn-post',
+        x: px - 30,
+        y: py - 72,
+        w: 60,
+        h: 86,
+        onTap: () => (core.catBubbleTtl > 0 ? core.dismissCatSpeech() : core.interactFurniture('post')),
+      });
     }
 
     // 7. Furniture #4: Rooftop Star Pinwheel (天台星空小风车) - upper-right gable
@@ -1740,7 +2047,14 @@ export class CanvasRenderer {
       ctx.fill();
       ctx.restore();
       if (!hasPinwheel) drawNextBadge(wx, wy - 30, 4, nextId === 'pinwheel', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.pinwheel);
-      core.addRegion({ id: 'home-furn-pinwheel', x: wx - 32, y: wy - 32, w: 64, h: 84, onTap: () => core.interactFurniture('pinwheel') });
+      core.addRegion({
+        id: 'home-furn-pinwheel',
+        x: wx - 32,
+        y: wy - 32,
+        w: 64,
+        h: 84,
+        onTap: () => (core.catBubbleTtl > 0 ? core.dismissCatSpeech() : core.interactFurniture('pinwheel')),
+      });
     }
 
     // 8. Furniture #1: Auto Feeder (自动喂食器) - right floor
@@ -1781,7 +2095,14 @@ export class CanvasRenderer {
       }
       ctx.restore();
       if (!hasFeeder) drawNextBadge(fx, fy - 62, 1, nextId === 'feeder', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.feeder);
-      core.addRegion({ id: 'home-furn-feeder', x: fx - 28, y: fy - 62, w: 56, h: 76, onTap: () => core.interactFurniture('feeder') });
+      core.addRegion({
+        id: 'home-furn-feeder',
+        x: fx - 28,
+        y: fy - 62,
+        w: 56,
+        h: 76,
+        onTap: () => (core.catBubbleTtl > 0 ? core.dismissCatSpeech() : core.interactFurniture('feeder')),
+      });
     }
 
     // Optional bonus props (cushion, shelf, flywheel & gear collector)
@@ -1798,7 +2119,7 @@ export class CanvasRenderer {
       const fx = 104;
       const fy = wainscotY - 12;
       this.fillRoundRect(ctx, fx - 12, fy - 12, 24, 24, 12, 'rgba(6, 95, 70, 0.88)', '#34d399', 1.4);
-      drawUiIcon(ctx, 'undo', fx, fy, 14);
+      drawUiIcon(ctx, 'bolt', fx, fy, 14);
     }
     if (owned.includes('collector')) {
       const cxp = this.vw - 124;
@@ -1938,39 +2259,51 @@ export class CanvasRenderer {
     const currentLvl = Math.min(meta.total, p.lastLevel + 1);
     const stageCy = 422 + Math.max(0, this.vh - 667) * 0.32;
 
+    if (core.catBubbleText && core.catBubbleTtl > 0 && core.session.overlay === null) {
+      core.addRegion({
+        id: 'home-speech-dismiss',
+        x: 0,
+        y: 0,
+        w: this.vw,
+        h: this.vh,
+        cursor: 'default',
+        onTap: () => core.dismissCatSpeech(),
+      });
+    }
+
     this.drawHomeAtticScene(ctx, core, timeMs, stageCy);
 
     const attic = core.getAtticSummary();
     const hasCollectible = attic.vaultCoins > 0 || attic.vaultShards > 0;
     const canAffordNext = Boolean(attic.nextItem && p.coins >= attic.nextItem.cost);
 
-    // 1. Balanced utility corners: Help (left) & Settings (right)
+    // 1. Balanced utility corners: Progress (left) & Help + Settings (right)
     const topY = this.vt + 8;
     const btnSize = 42;
     const left1X = 24;
     const right2X = this.vw - 24 - btnSize;
+    const right1X = right2X - btnSize - 8;
     const dailyCleared = core.getDailyClearedCount();
     const dailyAllDone = dailyCleared >= 3;
     const dailyChestReady = dailyCleared >= 1 && core.session.canOpenDailyBox;
     const dailyCompleted = dailyAllDone && !core.session.canOpenDailyBox;
     const weeklyState = core.getWeeklyAttendanceState();
 
-    this.drawCartoonIconButton(ctx, left1X, topY, btnSize, '#38bdf8', '#0284c7', '#075985', 'help');
-    core.addRegion({ id: 'home-help', x: left1X - 2, y: topY - 2, w: btnSize + 4, h: btnSize + 4, onTap: () => core.openHelp() });
-
-    const awardX = left1X + btnSize + 8;
-    this.drawCartoonIconButton(ctx, awardX, topY, btnSize, '#fbbf24', '#d97706', '#92400e', 'award');
+    this.drawCartoonIconButton(ctx, left1X, topY, btnSize, '#fbbf24', '#d97706', '#92400e', 'award');
     if (core.hasClaimableGoals()) {
       const pulse = p.reducedMotion ? 1 : 0.6 + 0.4 * Math.sin(timeMs / 280);
       ctx.fillStyle = `rgba(239, 68, 68, ${pulse})`;
       ctx.beginPath();
-      ctx.arc(awardX + btnSize - 6, topY + 8, 5.5, 0, Math.PI * 2);
+      ctx.arc(left1X + btnSize - 6, topY + 8, 5.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 1.4;
       ctx.stroke();
     }
-    core.addRegion({ id: 'home-progress', x: awardX - 2, y: topY - 2, w: btnSize + 4, h: btnSize + 4, onTap: () => core.openProgress() });
+    core.addRegion({ id: 'home-progress', x: left1X - 2, y: topY - 2, w: btnSize + 4, h: btnSize + 4, onTap: () => core.openProgress() });
+
+    this.drawCartoonIconButton(ctx, right1X, topY, btnSize, '#38bdf8', '#0284c7', '#075985', 'help');
+    core.addRegion({ id: 'home-help', x: right1X - 2, y: topY - 2, w: btnSize + 4, h: btnSize + 4, onTap: () => core.openHelp() });
 
     this.drawCartoonIconButton(ctx, right2X, topY, btnSize, '#a78bfa', '#7c3aed', '#4c1d95', 'settings');
     core.addRegion({
@@ -2062,9 +2395,9 @@ export class CanvasRenderer {
     const townH = 24;
     this.fillRoundRect(
       ctx, townX, townY, townW, townH, 12,
-      'rgba(14, 34, 58, 0.88)',
-      town.allLit ? '#34d399' : '#fbbf24',
-      1.2,
+      town.allLit ? 'rgba(6, 95, 70, 0.96)' : 'rgba(20, 44, 76, 0.96)',
+      town.allLit ? '#34d399' : '#fde047',
+      1.8,
     );
     drawUiIcon(ctx, 'bolt', townX + 14, townY + townH / 2, 11);
     ctx.textAlign = 'left';
@@ -2079,16 +2412,16 @@ export class CanvasRenderer {
       const dy = townY + townH / 2;
       if (d.lit) {
         if (!p.reducedMotion) {
-          ctx.fillStyle = 'rgba(253, 224, 71, 0.35)';
+          ctx.fillStyle = 'rgba(253, 224, 71, 0.65)';
           ctx.beginPath();
-          ctx.arc(dx, dy, 6.5, 0, Math.PI * 2);
+          ctx.arc(dx, dy, 8.5, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.fillStyle = '#fde047';
         ctx.strokeStyle = '#fffbeb';
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(dx, dy, 4, 0, Math.PI * 2);
+        ctx.arc(dx, dy, 5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       } else if (d.active) {
@@ -2227,7 +2560,14 @@ export class CanvasRenderer {
       undefined,
       core.getCatWeatherMood(),
     );
-    core.addRegion({ id: 'home-cat', x: catCx - 80, y: catTop - 6, w: 160, h: 180, onTap: () => core.petHomeCat() });
+    core.addRegion({
+      id: 'home-cat',
+      x: catCx - 48,
+      y: catTop + 14,
+      w: 96,
+      h: 148,
+      onTap: () => (core.catBubbleTtl > 0 && core.catBubbleResidentId !== null ? core.dismissCatSpeech() : core.petHomeCat()),
+    });
 
     // Visiting Neighbor Resident Cats appear in the lit attic once all 3 Daily Orders are completed
     if (dailyAllDone) {
@@ -2259,12 +2599,31 @@ export class CanvasRenderer {
           core.dailyClimaxTtl > 0,
           core.session.progress.reducedMotion,
         );
+        // Interactive mini thank-you heart/bubble badge above each neighbor cat
+        const badgePulse = core.session.progress.reducedMotion ? 0 : Math.sin(timeMs / 280 + idx * 1.3) * 2;
+        const badgeY = spot.y + bounceOffset - 38 + badgePulse;
+        const isSelectedRes = core.catBubbleResidentIndex === idx && core.catBubbleTtl > 0;
+        this.fillRoundRect(
+          ctx,
+          spot.x - 9,
+          badgeY - 7,
+          18,
+          13,
+          6.5,
+          isSelectedRes ? '#fde047' : 'rgba(255, 253, 242, 0.94)',
+          '#4a2c11',
+          1.2,
+        );
+        ctx.textAlign = 'center';
+        ctx.fillStyle = isSelectedRes ? '#92400e' : '#ea580c';
+        ctx.font = `900 8.5px ${FONT_FAMILY}`;
+        ctx.fillText('♥', spot.x, badgeY + 0.5);
         core.addRegion({
           id: `home-resident-${idx}`,
           x: spot.x - 18,
-          y: spot.y - 34,
+          y: spot.y - 44,
           w: 36,
-          h: 38,
+          h: 48,
           cursor: 'pointer',
           onTap: () => core.interactResidentCat(idx),
         });
@@ -2288,28 +2647,65 @@ export class CanvasRenderer {
     }
 
     // Glowing Attic Pickup Orbs (电量光圈 & 碎片光圈) rendered directly at the Cat House when yields are ready
+    const canDoubleAttic = core.canWatchAtticDouble();
     if (attic.vaultCoins > 0) {
       const orbX = stageCx - 92;
       const orbY = stageCy - 102 + (p.reducedMotion ? 0 : Math.sin(timeMs / 340) * 4);
-      this.drawHomePickupOrb(ctx, orbX, orbY, 'power', attic.vaultCoins, timeMs, p.reducedMotion);
-      core.addRegion({ id: 'home-collect-power', x: orbX - 25, y: orbY - 25, w: 50, h: 56, onTap: () => core.collectHouseOutput('coins') });
+      this.drawHomePickupOrb(ctx, orbX, orbY, 'power', attic.vaultCoins, timeMs, p.reducedMotion, canDoubleAttic);
+      core.addRegion({ id: 'home-collect-power', x: orbX - 25, y: orbY - 25, w: 50, h: 56, onTap: () => core.requestHouseCollect('coins') });
     }
     if (attic.vaultShards > 0) {
       const orbX = stageCx + 92;
       const orbY = stageCy - 102 + (p.reducedMotion ? 0 : Math.sin(timeMs / 340 + 2.1) * 4);
-      this.drawHomePickupOrb(ctx, orbX, orbY, 'shards', attic.vaultShards, timeMs, p.reducedMotion);
-      core.addRegion({ id: 'home-collect-shards', x: orbX - 25, y: orbY - 25, w: 50, h: 56, onTap: () => core.collectHouseOutput('shards') });
+      this.drawHomePickupOrb(ctx, orbX, orbY, 'shards', attic.vaultShards, timeMs, p.reducedMotion, canDoubleAttic);
+      core.addRegion({ id: 'home-collect-shards', x: orbX - 25, y: orbY - 25, w: 50, h: 56, onTap: () => core.requestHouseCollect('shards') });
     }
 
-    // Compact Floating Speech Bubble ONLY when user taps cat, furniture, weather, or starter power triggers
+    // Portrait Card Speech Bubble matching reference character card style
     if (core.catBubbleText && core.catBubbleTtl > 0) {
-      const bubW = Math.min(this.vw - 44, 295);
-      const bubX = (this.vw - bubW) / 2;
-      this.fillRoundRect(ctx, bubX, stageCy - 196, bubW, 36, 18, 'rgba(255, 253, 242, 0.96)', '#e5a432', 2);
-      ctx.fillStyle = '#5c3f14';
-      ctx.font = `700 11px ${FONT_FAMILY}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(core.catBubbleText, this.vw / 2, stageCy - 177.5, bubW - 18);
+      const bubW = Math.min(this.vw - 24, 342);
+      const bubH = 74;
+      const cardTop = townY + townH + (core.dailyClimaxTtl > 0 ? 28 : 8);
+      const bubCy = cardTop + bubH / 2;
+      const speaker = core.catBubbleSpeaker || core.t('catMasterSpeaker');
+      const quote = core.catBubbleQuote || core.catBubbleText;
+      const actionLabel = dailyAllDone
+        ? core.t(core.catBubbleResidentIndex !== null ? 'residentCardNextAction' : 'residentCardListenAction')
+        : undefined;
+      const cardLeft = (this.vw - bubW) / 2;
+      this.drawPortraitSpeechCard(
+        ctx,
+        core,
+        speaker,
+        quote,
+        this.vw / 2,
+        bubCy,
+        bubW,
+        bubH,
+        timeMs,
+        core.catBubbleResidentId,
+        actionLabel,
+      );
+      if (core.session.overlay === null) {
+        core.addRegion({
+          id: 'home-speech-card',
+          x: cardLeft,
+          y: cardTop,
+          w: bubW,
+          h: bubH,
+          cursor: 'pointer',
+          onTap: () => (dailyAllDone ? core.cycleResidentThankYou() : core.dismissCatSpeech()),
+        });
+        core.addRegion({
+          id: 'home-speech-exit',
+          x: cardLeft + bubW - 32,
+          y: cardTop - 2,
+          w: 34,
+          h: 32,
+          cursor: 'pointer',
+          onTap: () => core.dismissCatSpeech(),
+        });
+      }
     }
 
     // 5. Bottom Stack: Cat House Feed Bar (optional) -> Stats Bar -> Primary CTA -> Secondary CTA -> Dock
@@ -2414,11 +2810,11 @@ export class CanvasRenderer {
         y: subCtaY,
         w: subW,
         h: subCtaH,
-        onTap: hasSupply ? () => core.claimDailySupplyBox() : () => core.openDailyFeature(),
+        onTap: hasSupply ? () => core.requestDailyBoxReward() : () => core.openDailyFeature(),
       });
     }
 
-    // 6. Compact cartoon dock with progressive unlocks (Levels / Endless / Workshop / Orders)
+    // 6. Compact cartoon dock with progressive unlocks (Orders / Map / Repair / Workshop)
     const clearedCount = meta.cleared;
     const dockItems: {
       id: string;
@@ -2427,10 +2823,10 @@ export class CanvasRenderer {
       unlockLevel: number;
       onTap: () => void;
     }[] = [
+      { id: 'home-orders', iconKind: 'daily-progress', label: core.t('homeOrdersLabel'), unlockLevel: 0, onTap: () => core.openDailyFeature() },
       { id: 'home-levels', iconKind: 'levels', label: core.t('levels'), unlockLevel: 0, onTap: () => core.openLevels() },
       { id: 'home-endless', iconKind: 'endless', label: core.t('endless'), unlockLevel: 8, onTap: () => core.startRun('endless') },
       { id: 'home-workshop', iconKind: 'workshop', label: core.t('workshop'), unlockLevel: core.workshopUnlockLevel, onTap: () => core.openWorkshop('house') },
-      { id: 'home-orders', iconKind: 'daily-progress', label: core.t('homeOrdersLabel'), unlockLevel: 0, onTap: () => core.openDailyFeature() },
     ];
     const dockW = dockItems.length > 3 ? 72 : 84;
     const dockGap = dockItems.length > 3 ? 8 : 12;
@@ -2441,14 +2837,32 @@ export class CanvasRenderer {
       const locked = clearedCount < d.unlockLevel;
       const isWorkshop = d.id === 'home-workshop';
       const workshopAlert = !locked && isWorkshop && (hasCollectible || canAffordNext);
+      const ordersAlert = !locked && d.id === 'home-orders' && core.hasTownOrdersAttention().any;
 
       ctx.save();
       if (locked) ctx.globalAlpha = 0.62;
+      if (isWorkshop && core.techButtonGlowTtl > 0) {
+        const ga = Math.min(1, core.techButtonGlowTtl / 1.2);
+        const halo = ctx.createRadialGradient(dx + dockW / 2, dockY + dockH / 2, 6, dx + dockW / 2, dockY + dockH / 2, dockW * 0.85);
+        halo.addColorStop(0, `rgba(253, 224, 71, ${(0.52 * ga).toFixed(2)})`);
+        halo.addColorStop(0.6, `rgba(52, 211, 153, ${(0.34 * ga).toFixed(2)})`);
+        halo.addColorStop(1, 'rgba(52, 211, 153, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(dx + dockW / 2, dockY + dockH / 2, dockW * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+      }
       // Unified warm craftsman fill color style matching 猫窝工坊
-      const lipColor = workshopAlert ? '#b45309' : '#7d3e07';
+      const lipColor = workshopAlert || (isWorkshop && core.techButtonGlowTtl > 0) ? '#b45309' : '#7d3e07';
       const fillColor = 'rgba(92, 46, 8, 0.92)';
-      const borderColor = workshopAlert ? '#fde047' : locked ? '#a16207' : '#fbbf24';
-      const borderWidth = workshopAlert ? 2.2 : 2.0;
+      const borderColor = (isWorkshop && core.techButtonGlowTtl > 0)
+        ? '#6ee7b7'
+        : workshopAlert
+          ? '#fde047'
+          : locked
+            ? '#a16207'
+            : '#fbbf24';
+      const borderWidth = workshopAlert || (isWorkshop && core.techButtonGlowTtl > 0) ? 2.4 : 2.0;
 
       this.fillRoundRect(ctx, dx, dockY + 3, dockW, dockH, 12, lipColor);
       this.fillRoundRect(ctx, dx, dockY, dockW, dockH, 12, fillColor, borderColor, borderWidth);
@@ -2465,7 +2879,16 @@ export class CanvasRenderer {
         drawUiIcon(ctx, 'lock', dx + dockW - 14, dockY + 16, 14);
       }
 
-      if (workshopAlert) {
+      if (ordersAlert) {
+        const pulse = p.reducedMotion ? 1 : 0.72 + 0.28 * Math.sin(timeMs / 260);
+        ctx.fillStyle = `rgba(239, 68, 68, ${pulse})`;
+        ctx.beginPath();
+        ctx.arc(dx + dockW - 8, dockY + 8, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else if (workshopAlert) {
         const pulse = p.reducedMotion ? 1 : 0.6 + 0.4 * Math.sin(timeMs / 280);
         ctx.fillStyle = `rgba(250, 204, 21, ${pulse})`;
         ctx.beginPath();
@@ -2483,6 +2906,86 @@ export class CanvasRenderer {
           : d.onTap,
       });
     });
+  }
+
+  private drawPortraitSpeechCard(
+    ctx: CanvasRenderingContext2D,
+    core: GameCore,
+    speaker: string,
+    quote: string,
+    cx: number,
+    cy: number,
+    w: number,
+    h: number,
+    timeMs: number,
+    residentId: string | null = null,
+    actionLabel?: string,
+  ): void {
+    const cardX = cx - w / 2;
+    const cardY = cy - h / 2;
+    // Soft shadow + cream dialogue card with crisp dark-brown border matching reference style
+    this.fillRoundRect(ctx, cardX, cardY + 3, w, h, 16, 'rgba(38, 18, 4, 0.28)');
+    this.fillRoundRect(ctx, cardX, cardY, w, h, 16, 'rgba(255, 253, 245, 0.98)', '#4a2c11', 2.6);
+
+    // Overhanging full character sprite on bottom-left corner of card
+    if (residentId) {
+      this.drawResidentCatSprite(
+        ctx,
+        cardX + 34,
+        cardY + h + 6,
+        54,
+        residentId,
+        timeMs,
+        core.dailyClimaxTtl > 0,
+        core.session.progress.reducedMotion,
+      );
+    } else {
+      const p = core.session.progress;
+      this.drawCatSprite(
+        ctx,
+        core.currentHomePose(),
+        p.catAccessory,
+        p.catOutfit,
+        cardX + 4,
+        cardY + h - 52,
+        58,
+        timeMs,
+        undefined,
+        core.getCatWeatherMood(),
+      );
+    }
+
+    const textX = cardX + 68;
+    const textW = w - 82;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#5c3814';
+    ctx.font = `900 13.5px ${FONT_FAMILY}`;
+    ctx.fillText(speaker, textX, cardY + 14, textW - 24);
+
+    // Subtle close badge in top-right corner of the card
+    const closeCx = cardX + w - 15;
+    const closeCy = cardY + 14;
+    this.fillRoundRect(ctx, closeCx - 8.5, closeCy - 8.5, 17, 17, 8.5, '#fef3c7', '#b45309', 1.2);
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(closeCx - 3.2, closeCy - 3.2);
+    ctx.lineTo(closeCx + 3.2, closeCy + 3.2);
+    ctx.moveTo(closeCx + 3.2, closeCy - 3.2);
+    ctx.lineTo(closeCx - 3.2, closeCy + 3.2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#6e471f';
+    ctx.font = `700 10.5px ${FONT_FAMILY}`;
+    this.drawWrappedText(ctx, quote, textX, cardY + 34, textW, 13, 2);
+
+    if (actionLabel) {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#b45309';
+      ctx.font = `800 10px ${FONT_FAMILY}`;
+      ctx.fillText(actionLabel, cardX + w - 12, cardY + h - 10, textW);
+    }
   }
 
   private drawResidentCatSprite(
@@ -2606,6 +3109,7 @@ export class CanvasRenderer {
     amount: number,
     timeMs: number,
     reducedMotion: boolean,
+    canDouble = false,
   ): void {
     const isPower = kind === 'power';
     const pulse = reducedMotion ? 1 : 0.92 + 0.08 * Math.sin(timeMs / 240);
@@ -2680,6 +3184,13 @@ export class CanvasRenderer {
     ctx.fillStyle = '#fffbeb';
     ctx.textAlign = 'center';
     ctx.fillText(pillText, cx, cy + 20.5);
+
+    if (canDouble) {
+      this.fillRoundRect(ctx, cx + 8, cy - 23, 21, 13, 6.5, '#059669', '#ffffff', 1.2);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `900 8.5px ${FONT_FAMILY}`;
+      ctx.fillText('×2', cx + 18.5, cy - 16);
+    }
 
     ctx.restore();
   }
@@ -2926,12 +3437,6 @@ export class CanvasRenderer {
           onTap: () => core.requestHint(),
         },
         {
-          id: 'act-undo', label: core.t('undoLabel'), icon: 'undo', kind: 'undo',
-          count: core.session.history.length,
-          disabled: core.session.history.length === 0,
-          onTap: () => core.undo(),
-        },
-        {
           id: 'tool-wrench', label: core.t('toolWrench'), icon: TOOL_ICONS.wrench, kind: 'wrench', count: p.tools.wrench,
           capped: remTools <= 0, onTap: () => core.toggleTool('wrench'),
         },
@@ -2945,8 +3450,8 @@ export class CanvasRenderer {
         },
       ];
 
-      const btnW = 62;
-      const gap = 8;
+      const btnW = 74;
+      const gap = 12;
       const startX = (this.vw - (btnW * actions.length + gap * (actions.length - 1))) / 2;
       actions.forEach((act, idx) => {
         const bx = startX + idx * (btnW + gap);
@@ -2958,12 +3463,12 @@ export class CanvasRenderer {
         ctx.save();
         if (isDisabled) ctx.globalAlpha = 0.52;
         this.fillRoundRect(ctx, bx, by + 3, btnW, bh, 12, '#2d5780');
-        const bg = isArmedTool ? '#f59e0b' : isHintedTool ? '#fff3d1' : act.kind === 'hint' ? '#fff7d6' : act.kind === 'undo' ? '#edf4ff' : '#f1f8ff';
-        const border = isArmedTool ? '#b45309' : isHintedTool ? '#f59e0b' : act.kind === 'hint' ? '#d9a42e' : act.kind === 'undo' ? '#93c5fd' : '#7eb0da';
+        const bg = isArmedTool ? '#f59e0b' : isHintedTool ? '#fff3d1' : act.kind === 'hint' ? '#fff7d6' : '#f1f8ff';
+        const border = isArmedTool ? '#b45309' : isHintedTool ? '#f59e0b' : act.kind === 'hint' ? '#d9a42e' : '#7eb0da';
         this.fillRoundRect(ctx, bx, by, btnW, bh, 12, bg, border, isHintedTool ? 2.6 : 1.8);
         ctx.textAlign = 'center';
         drawUiIcon(ctx, act.icon, bx + btnW / 2, by + 20, 21);
-        ctx.fillStyle = isArmedTool ? '#ffffff' : act.kind === 'hint' ? '#8c5a12' : act.kind === 'undo' ? '#1e40af' : '#1f4e77';
+        ctx.fillStyle = isArmedTool ? '#ffffff' : act.kind === 'hint' ? '#8c5a12' : '#1f4e77';
         ctx.font = `800 11px ${FONT_FAMILY}`;
         ctx.fillText(act.label, bx + btnW / 2, by + 44);
 
@@ -3011,16 +3516,6 @@ export class CanvasRenderer {
 
       const arenaActions: { id: string; label: string; icon: UiIconName; bg: string; border: string; textColor: string; disabled?: boolean; onTap: () => void }[] = [
         {
-          id: 'act-undo',
-          label: core.t('undoLabel'),
-          icon: 'undo',
-          bg: '#edf4ff',
-          border: '#93c5fd',
-          textColor: '#1e40af',
-          disabled: core.session.history.length === 0,
-          onTap: () => core.undo(),
-        },
-        {
           id: 'arena-restart',
           label: core.t('arenaRestartBtn'),
           icon: 'clock',
@@ -3030,9 +3525,9 @@ export class CanvasRenderer {
           onTap: () => core.retryArena(),
         },
       ];
-      const bw = 124;
+      const bw = 168;
       const gap = 16;
-      const startX = (this.vw - (bw * 2 + gap)) / 2;
+      const startX = (this.vw - (bw * arenaActions.length + gap * Math.max(0, arenaActions.length - 1))) / 2;
       const by = this.vh - 104;
       const bh = 58;
       arenaActions.forEach((act, idx) => {
@@ -3878,27 +4373,146 @@ export class CanvasRenderer {
   private drawLockedBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number, cellSize: number, frosted = false): void {
     const half = cellSize / 2;
     const inset = Math.max(2, cellSize * 0.04);
+    const left = cx - half + inset;
+    const top = cy - half + inset;
+    const size = cellSize - inset * 2;
     ctx.save();
-    ctx.strokeStyle = frosted ? 'rgba(125, 211, 252, 0.9)' : 'rgba(212, 164, 72, 0.85)';
-    ctx.lineWidth = Math.max(1.5, cellSize * 0.035);
-    this.roundRectPath(ctx, cx - half + inset, cy - half + inset, cellSize - inset * 2, cellSize - inset * 2, 5);
+
+    if (frosted) {
+      // Translucent frost glaze + diagonal ice sheen clipped to the frozen tile
+      ctx.save();
+      this.roundRectPath(ctx, left, top, size, size, 5);
+      ctx.clip();
+      const iceGrad = ctx.createLinearGradient(left, top, left + size, top + size);
+      iceGrad.addColorStop(0, 'rgba(224, 242, 254, 0.30)');
+      iceGrad.addColorStop(0.5, 'rgba(125, 211, 252, 0.18)');
+      iceGrad.addColorStop(1, 'rgba(56, 189, 248, 0.30)');
+      ctx.fillStyle = iceGrad;
+      ctx.fillRect(left, top, size, size);
+
+      // Diagonal specular ice streaks
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.beginPath();
+      ctx.moveTo(left + size * 0.14, top);
+      ctx.lineTo(left + size * 0.34, top);
+      ctx.lineTo(left, top + size * 0.34);
+      ctx.lineTo(left, top + size * 0.14);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(left + size * 0.56, top + size);
+      ctx.lineTo(left + size * 0.72, top + size);
+      ctx.lineTo(left + size, top + size * 0.72);
+      ctx.lineTo(left + size, top + size * 0.56);
+      ctx.closePath();
+      ctx.fill();
+
+      // Corner ice crystal spikes (bottom-left & bottom-right)
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.72)';
+      const spike = size * 0.2;
+      ctx.beginPath();
+      ctx.moveTo(left, top + size);
+      ctx.lineTo(left, top + size - spike);
+      ctx.lineTo(left + spike * 0.55, top + size - spike * 0.35);
+      ctx.lineTo(left + spike, top + size);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(left + size, top + size);
+      ctx.lineTo(left + size, top + size - spike);
+      ctx.lineTo(left + size - spike * 0.45, top + size - spike * 0.35);
+      ctx.lineTo(left + size - spike, top + size);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Crisp outer lock frame
+    ctx.strokeStyle = frosted ? '#7dd3fc' : 'rgba(245, 158, 11, 0.92)';
+    ctx.lineWidth = Math.max(1.8, cellSize * 0.042);
+    this.roundRectPath(ctx, left, top, size, size, 5);
     ctx.stroke();
 
+    if (frosted) {
+      // Top-left 6-arm snowflake crystal indicator for Snow freeze lock
+      const sx = left + cellSize * 0.16;
+      const sy = top + cellSize * 0.16;
+      const sr = Math.max(4.8, cellSize * 0.095);
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = Math.max(1.3, cellSize * 0.024);
+      ctx.lineCap = 'round';
+      for (let a = 0; a < 3; a++) {
+        const ang = (a * Math.PI) / 3;
+        const dx = Math.cos(ang) * sr;
+        const dy = Math.sin(ang) * sr;
+        ctx.beginPath();
+        ctx.moveTo(sx - dx, sy - dy);
+        ctx.lineTo(sx + dx, sy + dy);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(1.2, sr * 0.25), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Subtle brass corner rivets for mechanical lock
+      const rv = Math.max(1.5, cellSize * 0.032);
+      ctx.fillStyle = '#fbbf24';
+      for (const [rx, ry] of [
+        [left + rv * 2.2, top + rv * 2.2],
+        [left + rv * 2.2, top + size - rv * 2.2],
+        [left + size - rv * 2.2, top + size - rv * 2.2],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, rv, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Top-right Lock Badge with stepped-shoulder padlock silhouette
     const bx = cx + half - cellSize * 0.19;
     const by = cy - half + cellSize * 0.19;
-    const r = Math.max(6, cellSize * 0.13);
-    ctx.fillStyle = frosted ? 'rgba(14, 52, 92, 0.94)' : 'rgba(31, 60, 88, 0.94)';
-    ctx.strokeStyle = frosted ? '#bae6fd' : '#f4c356';
-    ctx.lineWidth = 1.4;
+    const r = Math.max(7.4, cellSize * 0.15);
+    ctx.fillStyle = frosted ? '#075985' : '#1e3a5f';
+    ctx.strokeStyle = frosted ? '#e0f2fe' : '#fbbf24';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.arc(bx, by, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = frosted ? '#e0f2fe' : '#f8d777';
-    ctx.font = `800 ${Math.max(8, Math.round(r * 1.15))}px ${FONT_FAMILY}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(frosted ? '' : '', bx, by + 0.5);
+    const lockFill = frosted ? '#e0f2fe' : '#fde047';
+    const keyholeFill = frosted ? '#0c4a6e' : '#451a03';
+    const bodyW = r * 1.04;
+    const bodyH = r * 0.66;
+    const bodyX = bx - bodyW / 2;
+    const bodyY = by - r * 0.04;
+    const archR = r * 0.27;
+
+    // Stepped shackle legs + top arch (narrower than lock body so padlock silhouette reads cleanly)
+    ctx.strokeStyle = lockFill;
+    ctx.lineWidth = Math.max(1.5, r * 0.2);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(bx - archR, bodyY + 0.5);
+    ctx.lineTo(bx - archR, by - r * 0.2);
+    ctx.arc(bx, by - r * 0.2, archR, Math.PI, 0);
+    ctx.lineTo(bx + archR, bodyY + 0.5);
+    ctx.stroke();
+
+    // Crisp rectangular lock body
+    this.fillRoundRect(ctx, bodyX, bodyY, bodyW, bodyH, Math.max(1.2, r * 0.14), lockFill);
+
+    // Classic keyhole notch (small circle + vertical slot)
+    ctx.fillStyle = keyholeFill;
+    const khR = Math.max(1.0, r * 0.12);
+    ctx.beginPath();
+    ctx.arc(bx, bodyY + bodyH * 0.4, khR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(bx - khR * 0.55, bodyY + bodyH * 0.42, khR * 1.1, bodyH * 0.36);
+
     ctx.restore();
   }
 
@@ -4572,6 +5186,10 @@ export class CanvasRenderer {
       this.drawSettingsModal(ctx, core);
     } else if (ov === 'hintAsk') {
       this.drawHintAskModal(ctx, core);
+    } else if (ov === 'atticCollect') {
+      this.drawAtticCollectModal(ctx, core);
+    } else if (ov === 'dailyReward') {
+      this.drawDailyRewardModal(ctx, core, timeMs);
     } else if (ov === 'upgrade') {
       this.drawUpgradeModal(ctx, core);
     } else if (ov === 'progress') {
@@ -5314,6 +5932,474 @@ export class CanvasRenderer {
     this.drawModalCloseButton(ctx, core, 'hint-ask-close', mx + mw / 2, my + mh - 62, 175, 46);
   }
 
+  private drawAtticCollectModal(ctx: CanvasRenderingContext2D, core: GameCore): void {
+    const attic = core.getAtticSummary();
+    const target = core.pendingAtticCollectTarget;
+    const normalCoins = target === 'shards' ? 0 : attic.vaultCoins;
+    const normalShards = target === 'coins' ? 0 : attic.vaultShards;
+    const dblCoins = attic.vaultCoins * 2;
+    const dblShards = attic.vaultShards * 2;
+    const offlineHours = core.getAtticOfflineHours();
+    const doubledHours = Math.round(offlineHours * 2 * 10) / 10;
+
+    const formatYield = (coins: number, shards: number) => {
+      const parts: string[] = [];
+      if (coins > 0) parts.push(`+${coins} ${core.t('coins')}`);
+      if (shards > 0) parts.push(`+${shards} 碎片`);
+      return parts.join(' · ') || '+0';
+    };
+
+    const mx = 22;
+    const my = 154;
+    const mw = 331;
+    const mh = 360;
+    this.fillRoundRect(ctx, mx, my + 6, mw, mh, 16, '#284a6b');
+    this.fillRoundRect(ctx, mx, my, mw, mh, 16, '#f4f9ff', '#ffd564', 2.4);
+
+    ctx.textAlign = 'center';
+    ctx.font = `900 20px ${FONT_FAMILY}`;
+    this.drawOutlinedText(ctx, core.t('atticCollectTitle'), mx + mw / 2, my + 34, '#1e4e78', '#ffffff', 3);
+
+    this.fillRoundRect(ctx, mx + (mw - 178) / 2, my + 54, 178, 22, 11, '#ecfdf5', '#34d399', 1.2);
+    ctx.fillStyle = '#065f46';
+    ctx.font = `800 11px ${FONT_FAMILY}`;
+    ctx.fillText(
+      core.t('atticDoubleQuota', { left: core.atticDoubleLeft(), max: core.atticDoubleMax() }),
+      mx + mw / 2,
+      my + 65.5,
+      166,
+    );
+
+    // Time doubling highlight banner
+    this.fillRoundRect(ctx, mx + 16, my + 84, mw - 32, 26, 13, '#eff6ff', '#60a5fa', 1.2);
+    ctx.fillStyle = '#1d4ed8';
+    ctx.font = `800 10.5px ${FONT_FAMILY}`;
+    ctx.fillText(
+      `⏱ 累计 ${offlineHours}h 产出 · 看视频折算 ${doubledHours}h 双倍入账！`,
+      mx + mw / 2,
+      my + 97.5,
+      mw - 36,
+    );
+
+    const bw = 236;
+    const dblY = my + 124;
+    const dblH = 54;
+    const dblX = mx + (mw - bw) / 2;
+    this.fillRoundRect(ctx, dblX, dblY + 4, bw, dblH, 14, '#065f46');
+    this.fillRoundRect(ctx, dblX, dblY, bw, dblH, 14, '#059669', '#6ee7b7', 2);
+    drawUiIcon(ctx, 'play', dblX + 26, dblY + dblH / 2, 18);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = `900 14px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('atticCollectDoubleBtn'), dblX + bw / 2 + 8, dblY + 20, bw - 48);
+    ctx.fillStyle = '#fef08a';
+    ctx.font = `800 11px ${FONT_FAMILY}`;
+    ctx.fillText(formatYield(dblCoins, dblShards), dblX + bw / 2 + 8, dblY + 38, bw - 48);
+    core.addRegion({
+      id: 'attic-collect-double-btn',
+      x: dblX,
+      y: dblY,
+      w: bw,
+      h: dblH + 4,
+      onTap: () => { void core.confirmAtticCollectDouble(); },
+    });
+
+    const normY = dblY + 68;
+    const normH = 42;
+    this.fillRoundRect(ctx, dblX, normY, bw, normH, 12, '#fffbeb', '#eab308', 1.6);
+    ctx.fillStyle = '#854d0e';
+    ctx.font = `800 12px ${FONT_FAMILY}`;
+    ctx.fillText(
+      `${core.t('atticCollectNormalBtn')} (${formatYield(normalCoins, normalShards)})`,
+      dblX + bw / 2,
+      normY + normH / 2 + 1,
+      bw - 20,
+    );
+    core.addRegion({
+      id: 'attic-collect-normal-btn',
+      x: dblX,
+      y: normY,
+      w: bw,
+      h: normH,
+      onTap: () => core.confirmAtticCollectNormal(),
+    });
+
+    this.drawModalCloseButton(ctx, core, 'attic-collect-close', mx + mw / 2, my + mh - 56, 170, 42);
+  }
+
+  private drawDailyRewardModal(ctx: CanvasRenderingContext2D, core: GameCore, timeMs: number): void {
+    const mx = 22;
+    const my = 152;
+    const mw = 331;
+    const mh = 364;
+    this.fillRoundRect(ctx, mx, my + 6, mw, mh, 16, '#284a6b');
+    this.fillRoundRect(ctx, mx, my, mw, mh, 16, '#f4f9ff', '#ffd564', 2.4);
+
+    ctx.textAlign = 'center';
+    ctx.font = `900 20px ${FONT_FAMILY}`;
+    this.drawOutlinedText(ctx, core.t('dailyRewardTitle'), mx + mw / 2, my + 34, '#1e4e78', '#ffffff', 3);
+
+    // Subtitle badge
+    this.fillRoundRect(ctx, mx + (mw - 188) / 2, my + 54, 188, 22, 11, '#eff6ff', '#60a5fa', 1.2);
+    ctx.fillStyle = '#1d4ed8';
+    ctx.font = `800 10.5px ${FONT_FAMILY}`;
+    ctx.fillText('⚡ 全城通电答谢 · 奖励翻倍', mx + mw / 2, my + 65.5, 176);
+
+    // Reward display cards (Base vs Double)
+    const cardY = my + 86;
+    const cardW = (mw - 36 - 10) / 2;
+    const cardH = 76;
+
+    // Normal Reward Preview Box (Left)
+    const normBoxX = mx + 18;
+    this.fillRoundRect(ctx, normBoxX, cardY, cardW, cardH, 12, '#ffffff', '#cbd5e1', 1.3);
+    ctx.fillStyle = '#64748b';
+    ctx.font = `800 11px ${FONT_FAMILY}`;
+    ctx.fillText('基础答谢 (100%)', normBoxX + cardW / 2, cardY + 18, cardW - 12);
+    ctx.fillStyle = '#1e3a5f';
+    ctx.font = `900 13px ${FONT_FAMILY}`;
+    ctx.fillText('+20~35 电量', normBoxX + cardW / 2, cardY + 40, cardW - 12);
+    ctx.fillStyle = '#0284c7';
+    ctx.font = `800 12px ${FONT_FAMILY}`;
+    ctx.fillText('+2 齿轮碎片', normBoxX + cardW / 2, cardY + 59, cardW - 12);
+
+    // Doubled Reward Preview Box (Right with golden glowing highlight)
+    const dblBoxX = normBoxX + cardW + 10;
+    this.fillRoundRect(ctx, dblBoxX, cardY, cardW, cardH, 12, '#fefce8', '#eab308', 2);
+    // Double badge tag
+    this.fillRoundRect(ctx, dblBoxX + cardW - 46, cardY - 7, 44, 18, 9, '#ef4444', '#b91c1c', 1);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 10px ${FONT_FAMILY}`;
+    ctx.fillText('×2 加倍', dblBoxX + cardW - 24, cardY + 5, 38);
+
+    ctx.fillStyle = '#b45309';
+    ctx.font = `800 11px ${FONT_FAMILY}`;
+    ctx.fillText('加倍答谢 (200%)', dblBoxX + cardW / 2 - 6, cardY + 18, cardW - 16);
+    ctx.fillStyle = '#92400e';
+    ctx.font = `900 14px ${FONT_FAMILY}`;
+    ctx.fillText('+40~70 电量', dblBoxX + cardW / 2, cardY + 40, cardW - 12);
+    ctx.fillStyle = '#0369a1';
+    ctx.font = `900 13px ${FONT_FAMILY}`;
+    ctx.fillText('+4 齿轮碎片', dblBoxX + cardW / 2, cardY + 59, cardW - 12);
+
+    // Double CTA Button (Primary)
+    const bw = 240;
+    const dblY = my + 176;
+    const dblH = 54;
+    const dblX = mx + (mw - bw) / 2;
+    this.fillRoundRect(ctx, dblX, dblY + 4, bw, dblH, 14, '#065f46');
+    this.fillRoundRect(ctx, dblX, dblY, bw, dblH, 14, '#059669', '#6ee7b7', 2);
+    drawUiIcon(ctx, 'play', dblX + 24, dblY + dblH / 2, 18);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = `900 14px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('dailyRewardDoubleBtn'), dblX + bw / 2 + 10, dblY + 22, bw - 50);
+    ctx.fillStyle = '#fef08a';
+    ctx.font = `800 11px ${FONT_FAMILY}`;
+    ctx.fillText('全城答谢电量与碎片双倍全收！', dblX + bw / 2 + 10, dblY + 40, bw - 50);
+    core.addRegion({
+      id: 'daily-reward-double-btn',
+      x: dblX,
+      y: dblY,
+      w: bw,
+      h: dblH + 4,
+      onTap: () => { void core.confirmDailyRewardDouble(); },
+    });
+
+    // Normal CTA Button (Secondary)
+    const normY = dblY + 66;
+    const normH = 40;
+    this.fillRoundRect(ctx, dblX, normY, bw, normH, 12, '#fffbeb', '#eab308', 1.5);
+    ctx.fillStyle = '#854d0e';
+    ctx.font = `800 12px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('dailyRewardNormalBtn') + ' (+20~35 电量 · 2 碎片)', dblX + bw / 2, normY + normH / 2 + 1, bw - 20);
+    core.addRegion({
+      id: 'daily-reward-normal-btn',
+      x: dblX,
+      y: normY,
+      w: bw,
+      h: normH,
+      onTap: () => core.confirmDailyRewardNormal(),
+    });
+
+    // Close button
+    this.drawModalCloseButton(ctx, core, 'daily-reward-close', mx + mw / 2, my + mh - 56, 160, 40);
+  }
+
+  private drawDoubleBurstAnimation(ctx: CanvasRenderingContext2D, core: GameCore, timeMs: number): void {
+    const ttl = core.doubleBurstTtl;
+    const dur = core.doubleBurstDuration;
+    const elapsed = Math.max(0, dur - ttl);
+    const alpha = Math.min(1, ttl / 0.3);
+
+    // Register full-screen tap-to-dismiss region
+    core.addRegion({
+      id: 'double-burst-dismiss',
+      x: 0,
+      y: 0,
+      w: this.vw,
+      h: this.vh,
+      cursor: 'pointer',
+      onTap: () => core.dismissDoubleBurst(),
+    });
+
+    ctx.save();
+
+    // Dark backdrop overlay
+    const bgAlpha = Math.min(0.82, (elapsed / 0.25) * 0.82) * alpha;
+    ctx.fillStyle = `rgba(8, 20, 38, ${bgAlpha})`;
+    ctx.fillRect(0, 0, this.vw, this.vh);
+
+    const cx = this.vw / 2;
+    const cy = this.vh / 2 - 35;
+
+    // 1. Rotating Golden Light Rays
+    const rayCount = 12;
+    const rayAngleStep = (Math.PI * 2) / rayCount;
+    const rayBaseRot = (timeMs * 0.0008) % (Math.PI * 2);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rayBaseRot);
+    for (let i = 0; i < rayCount; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      const a1 = i * rayAngleStep - 0.12;
+      const a2 = i * rayAngleStep + 0.12;
+      ctx.arc(0, 0, 220, a1, a2);
+      ctx.closePath();
+      ctx.fillStyle = i % 2 === 0 ? `rgba(253, 224, 71, ${0.12 * alpha})` : `rgba(245, 158, 11, ${0.07 * alpha})`;
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 2. High-speed Spinning Clock Dial (Time Warp / Acceleration feedback)
+    const clockR = 48;
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Glowing outer halo
+    const glowGrad = ctx.createRadialGradient(0, 0, clockR * 0.7, 0, 0, clockR * 1.5);
+    glowGrad.addColorStop(0, `rgba(56, 189, 248, ${0.35 * alpha})`);
+    glowGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = glowGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, clockR * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Clock Face plate
+    ctx.fillStyle = '#0f2b48';
+    ctx.beginPath();
+    ctx.arc(0, 0, clockR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+
+    // Subtle inner rim
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, clockR - 6, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 12 Clock ticks
+    for (let i = 0; i < 12; i++) {
+      const ta = (i * Math.PI) / 6;
+      const inner = i % 3 === 0 ? clockR - 12 : clockR - 8;
+      const outer = clockR - 4;
+      ctx.beginPath();
+      ctx.moveTo(Math.sin(ta) * inner, -Math.cos(ta) * inner);
+      ctx.lineTo(Math.sin(ta) * outer, -Math.cos(ta) * outer);
+      ctx.strokeStyle = i % 3 === 0 ? '#fde047' : '#93c5fd';
+      ctx.lineWidth = i % 3 === 0 ? 2.5 : 1.5;
+      ctx.stroke();
+    }
+
+    // Sweeping time-warp speed trail
+    const trailRot = (timeMs * 0.035) % (Math.PI * 2);
+    ctx.beginPath();
+    ctx.arc(0, 0, clockR - 10, trailRot - 1.2, trailRot);
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    // Rapidly spinning Minute Hand
+    const rotMin = (timeMs * 0.035) % (Math.PI * 2);
+    ctx.save();
+    ctx.rotate(rotMin);
+    ctx.beginPath();
+    ctx.moveTo(0, 6);
+    ctx.lineTo(0, -(clockR - 12));
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.restore();
+
+    // Rapidly spinning Hour Hand
+    const rotHour = (timeMs * 0.01) % (Math.PI * 2);
+    ctx.save();
+    ctx.rotate(rotHour);
+    ctx.beginPath();
+    ctx.moveTo(0, 4);
+    ctx.lineTo(0, -(clockR - 20));
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.restore();
+
+    // Center jewel pin
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(0, 0, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.restore();
+
+    // 3. Multiplier Badge (Pulsing bounce: ⏱ 挂机时间加倍 ×2 / ⚡ 每日任务答谢加倍 ×2)
+    const isAttic = core.doubleBurstKind === 'attic';
+    const badgeText = isAttic ? core.t('timeDoubleAtticBadge') : core.t('timeDoubleDailyBadge');
+    const badgeScale = Math.min(1.15, 0.8 + Math.sin(Math.min(Math.PI * 0.5, elapsed * 6)) * 0.35);
+    ctx.save();
+    ctx.translate(cx, cy - 80);
+    ctx.scale(badgeScale, badgeScale);
+    const badgeW = 200;
+    const badgeH = 34;
+    this.fillRoundRect(ctx, -badgeW / 2, -badgeH / 2 + 2, badgeW, badgeH, 17, '#b45309');
+    this.fillRoundRect(ctx, -badgeW / 2, -badgeH / 2, badgeW, badgeH, 17, '#f59e0b', '#fef08a', 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 14px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(badgeText, 0, 5, badgeW - 16);
+    ctx.restore();
+
+    // 4. Header & Subtitle
+    ctx.textAlign = 'center';
+    ctx.font = `900 22px ${FONT_FAMILY}`;
+    this.drawOutlinedText(ctx, core.t('timeDoubleTitle'), cx, cy + 76, '#1e3a5f', '#ffffff', 3);
+
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = `800 12px ${FONT_FAMILY}`;
+    const descText = isAttic ? core.t('timeDoubleAtticDesc') : core.t('timeDoubleDailyDesc');
+    ctx.fillText(descText, cx, cy + 100, this.vw - 40);
+
+    // 5. Doubled Reward Bubbles
+    const coins = core.doubleBurstValues.coins;
+    const shards = core.doubleBurstValues.shards;
+    const hasShards = shards > 0;
+    const bubbleY = cy + 120;
+
+    if (hasShards) {
+      const bW = 128;
+      const bH = 38;
+      // Coins Bubble (Left)
+      const b1X = cx - bW - 8;
+      this.fillRoundRect(ctx, b1X, bubbleY, bW, bH, 14, 'rgba(15, 43, 72, 0.92)', '#eab308', 2);
+      drawUiIcon(ctx, 'bolt', b1X + 22, bubbleY + bH / 2, 16);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#fef08a';
+      ctx.font = `900 14px ${FONT_FAMILY}`;
+      ctx.fillText(`+${coins}`, b1X + 42, bubbleY + bH / 2 + 4.5, bW - 48);
+
+      // Shards Bubble (Right)
+      const b2X = cx + 8;
+      this.fillRoundRect(ctx, b2X, bubbleY, bW, bH, 14, 'rgba(15, 43, 72, 0.92)', '#38bdf8', 2);
+      drawUiIcon(ctx, 'shard', b2X + 22, bubbleY + bH / 2, 16);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = `900 14px ${FONT_FAMILY}`;
+      ctx.fillText(`+${shards}`, b2X + 42, bubbleY + bH / 2 + 4.5, bW - 48);
+    } else {
+      const bW = 150;
+      const bH = 40;
+      const bX = cx - bW / 2;
+      this.fillRoundRect(ctx, bX, bubbleY, bW, bH, 14, 'rgba(15, 43, 72, 0.92)', '#eab308', 2);
+      drawUiIcon(ctx, 'bolt', bX + 28, bubbleY + bH / 2, 18);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#fef08a';
+      ctx.font = `900 16px ${FONT_FAMILY}`;
+      ctx.fillText(`+${coins}`, bX + 54, bubbleY + bH / 2 + 5.5, bW - 60);
+    }
+
+    // 6. Burst Particles (coins, shards, sparks, clocks)
+    for (const p of core.doubleBurstParticles) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.globalAlpha = p.alpha * alpha;
+
+      if (p.kind === 'coin') {
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#b45309';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = '#fff7ed';
+        ctx.font = `900 8px ${FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('¢', 0, 3);
+      } else if (p.kind === 'shard') {
+        ctx.fillStyle = '#38bdf8';
+        ctx.strokeStyle = '#0284c7';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        const s = p.size * 0.6;
+        ctx.moveTo(-s, -s);
+        ctx.lineTo(s, -s * 0.5);
+        ctx.lineTo(s * 0.7, s);
+        ctx.lineTo(-s * 0.7, s * 0.8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.kind === 'spark') {
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        const s = p.size * 0.7;
+        ctx.moveTo(0, -s);
+        ctx.lineTo(s * 0.3, -s * 0.3);
+        ctx.lineTo(s, 0);
+        ctx.lineTo(s * 0.3, s * 0.3);
+        ctx.lineTo(0, s);
+        ctx.lineTo(-s * 0.3, s * 0.3);
+        ctx.lineTo(-s, 0);
+        ctx.lineTo(-s * 0.3, -s * 0.3);
+        ctx.closePath();
+        ctx.fill();
+      } else if (p.kind === 'clock') {
+        ctx.fillStyle = '#0284c7';
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#bae6fd';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -p.size * 0.35);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(p.size * 0.25, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 7. Tap to continue footer
+    const pulsePrompt = 0.65 + 0.35 * Math.sin(timeMs * 0.007);
+    ctx.fillStyle = `rgba(255, 255, 255, ${pulsePrompt * alpha})`;
+    ctx.textAlign = 'center';
+    ctx.font = `800 12px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('tapToContinue'), cx, this.vh - 60);
+
+    ctx.restore();
+  }
+
   private drawUpgradeModal(ctx: CanvasRenderingContext2D, core: GameCore): void {
     const canReroll = core.canRerollRunUpgrade();
     const mx = 20;
@@ -5417,10 +6503,11 @@ export class CanvasRenderer {
     const tabContainerW = mw - 16;
     const tabW = (tabContainerW - 12) / 4;
     this.fillRoundRect(ctx, mx + 8, tabY, tabContainerW, tabH, 11, '#dcebf9', '#b6d2ee', 1.0);
-    const dailyTabs: { id: 'today' | 'log' | 'week' | 'arena'; label: string }[] = [
-      { id: 'today', label: core.t('dailyTabToday') },
+    const ordersAttention = core.hasTownOrdersAttention();
+    const dailyTabs: { id: 'today' | 'log' | 'week' | 'arena'; label: string; badge?: boolean }[] = [
+      { id: 'today', label: core.t('dailyTabToday'), badge: ordersAttention.todayIncomplete },
       { id: 'log', label: core.t('dailyTabLog', { count: logView.summary.totalOrders }) },
-      { id: 'week', label: core.t('dailyTabWeek') },
+      { id: 'week', label: core.t('dailyTabWeek'), badge: ordersAttention.weekIncomplete },
       { id: 'arena', label: core.t('dailyTabArena') },
     ];
     dailyTabs.forEach((tab, idx) => {
@@ -5433,6 +6520,15 @@ export class CanvasRenderer {
       ctx.fillStyle = active ? '#1e4e78' : '#577796';
       ctx.font = `${active ? '900' : '700'} 10px ${FONT_FAMILY}`;
       ctx.fillText(tab.label, tx + tabW / 2, tabY + tabH / 2 + 0.5, tabW - 6);
+      if (tab.badge) {
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(tx + tabW - 8, tabY + 8, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
       core.addRegion({
         id: `daily-tab-${tab.id}`,
         x: tx,
@@ -5457,7 +6553,7 @@ export class CanvasRenderer {
       return;
     }
     if (core.dailySection === 'arena') {
-      this.drawDailyArenaSection(ctx, core, mx, mw, bodyY, timeMs);
+      this.drawDailyArenaSection(ctx, core, mx, mw, bodyY, footerY, timeMs);
       this.drawDailyModalFooter(ctx, core, mx, mw, footerY);
       return;
     }
@@ -5550,7 +6646,14 @@ export class CanvasRenderer {
         ? `${core.t('claimSupplyBox')}`
         : core.t('dailyStartBtn', { done: dailyCleared });
       ctx.fillText(ctaLabel, ctaX + ctaW / 2, ctaY + ctaH / 2 + 0.5, ctaW - 10);
-      core.addRegion({ id: 'daily-start-or-claim', x: ctaX, y: ctaY, w: ctaW, h: ctaH, onTap: () => core.startDailyPatrol() });
+      core.addRegion({
+        id: 'daily-start-or-claim',
+        x: ctaX,
+        y: ctaY,
+        w: ctaW,
+        h: ctaH,
+        onTap: canOpenBox ? () => core.requestDailyBoxReward() : () => core.startDailyPatrol(),
+      });
     } else {
       // Completed state: button removed, directly represented by a clean checkmark
       const checkX = mx + mw - 56;
@@ -5844,12 +6947,31 @@ export class CanvasRenderer {
       );
       core.addRegion({ id: 'daily-claim-weekly', x: wBtnX, y: wBtnY, w: wBtnW, h: wBtnH, onTap: () => core.claimWeeklyAttendance() });
     } else if (weekly.canMakeup) {
-      this.fillRoundRect(ctx, wBtnX, wBtnY, wBtnW, wBtnH, 17, '#e0f2fe', '#0284c7', 1.8);
-      ctx.fillStyle = '#075985';
+      const useAd = core.hasRewardedAds;
+      this.fillRoundRect(
+        ctx,
+        wBtnX,
+        wBtnY,
+        wBtnW,
+        wBtnH,
+        17,
+        useAd ? '#0284c7' : '#e0f2fe',
+        useAd ? '#0369a1' : '#0284c7',
+        1.8,
+      );
+      if (useAd) {
+        drawUiIcon(ctx, 'play', wBtnX + 22, wBtnY + wBtnH / 2, 13);
+      }
+      ctx.fillStyle = useAd ? '#ffffff' : '#075985';
       ctx.textAlign = 'center';
       ctx.font = `900 11px ${FONT_FAMILY}`;
-      ctx.fillText(`${core.t('weeklyMakeupBtn')}`, wBtnX + wBtnW / 2, wBtnY + wBtnH / 2 + 0.5, wBtnW - 16);
-      core.addRegion({ id: 'daily-makeup', x: wBtnX, y: wBtnY, w: wBtnW, h: wBtnH, onTap: () => core.claimWeeklyMakeup() });
+      ctx.fillText(
+        `${core.t(useAd ? 'weeklyMakeupAdBtn' : 'weeklyMakeupBtn')}`,
+        wBtnX + wBtnW / 2 + (useAd ? 6 : 0),
+        wBtnY + wBtnH / 2 + 0.5,
+        wBtnW - (useAd ? 38 : 16),
+      );
+      core.addRegion({ id: 'daily-makeup', x: wBtnX, y: wBtnY, w: wBtnW, h: wBtnH, onTap: () => { void core.requestWeeklyMakeup(); } });
     } else if (weekly.rewardClaimed) {
       this.fillRoundRect(ctx, wBtnX, wBtnY, wBtnW, wBtnH, 17, '#d1fae5', '#10b981', 1.6);
       ctx.fillStyle = '#065f46';
@@ -5873,25 +6995,27 @@ export class CanvasRenderer {
     mx: number,
     mw: number,
     y: number,
+    footerY: number,
     timeMs: number,
   ): void {
     const info = core.getArenaDailyInfo();
     const cardX = mx + 12;
     const cardW = mw - 24;
-    this.fillRoundRect(ctx, cardX, y, cardW, 184, 14, '#eff6ff', '#3b82f6', 1.6);
-    drawUiIcon(ctx, 'clock', cardX + 26, y + 30, 24);
+    const entryH = 166;
+    this.fillRoundRect(ctx, cardX, y, cardW, entryH, 14, '#eff6ff', '#3b82f6', 1.6);
+    drawUiIcon(ctx, 'clock', cardX + 26, y + 28, 22);
     ctx.textAlign = 'left';
     ctx.fillStyle = '#1e3a8a';
-    ctx.font = `900 16px ${FONT_FAMILY}`;
-    ctx.fillText(core.t('arenaEntryTitle'), cardX + 48, y + 26, cardW - 70);
+    ctx.font = `900 15.5px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('arenaEntryTitle'), cardX + 46, y + 24, cardW - 68);
     ctx.fillStyle = '#3b82f6';
     ctx.font = `700 10.5px ${FONT_FAMILY}`;
-    ctx.fillText(core.t('arenaEntryOpen'), cardX + 48, y + 45, cardW - 70);
+    ctx.fillText(core.t('arenaEntryOpen'), cardX + 46, y + 42, cardW - 68);
 
-    this.fillRoundRect(ctx, cardX + 16, y + 62, cardW - 32, 56, 10, '#ffffff', '#bfdbfe', 1.2);
+    this.fillRoundRect(ctx, cardX + 14, y + 56, cardW - 28, 46, 10, '#ffffff', '#bfdbfe', 1.2);
     ctx.textAlign = 'center';
     ctx.fillStyle = info.hasOfficialToday && info.bestSeconds !== null ? '#92400e' : '#64748b';
-    ctx.font = `900 14px ${FONT_FAMILY}`;
+    ctx.font = `900 13.5px ${FONT_FAMILY}`;
     ctx.fillText(
       info.hasOfficialToday && info.bestSeconds !== null
         ? core.t('arenaEntryBest', {
@@ -5901,28 +7025,228 @@ export class CanvasRenderer {
           })
         : core.t('leaderboardArenaEmpty'),
       cardX + cardW / 2,
-      y + 94,
-      cardW - 48,
+      y + 79,
+      cardW - 44,
     );
 
-    this.fillRoundRect(ctx, cardX + 16, y + 130, cardW - 32, 40, 20, '#2563eb', '#1d4ed8', 1.4);
+    this.fillRoundRect(ctx, cardX + 14, y + 114, cardW - 28, 40, 20, '#2563eb', '#1d4ed8', 1.4);
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.font = `900 13px ${FONT_FAMILY}`;
     ctx.fillText(
       core.t(info.hasOfficialToday ? 'arenaPracticeBtn' : 'arenaStartBtn'),
       cardX + cardW / 2,
-      y + 150,
+      y + 134,
     );
     core.addRegion({
       id: 'daily-arena-start',
-      x: cardX + 16,
-      y: y + 128,
-      w: cardW - 32,
+      x: cardX + 14,
+      y: y + 112,
+      w: cardW - 28,
       h: 44,
       cursor: 'pointer',
       onTap: () => core.startDailyArena(),
     });
+
+    // Lower Panel: Current Challenge Top 3 Best Records & Side-by-Side Comparison
+    const topPanelY = y + entryH + 10;
+    const topPanelH = Math.max(206, footerY - 14 - topPanelY);
+    this.fillRoundRect(ctx, cardX, topPanelY, cardW, topPanelH, 14, '#f8fafc', '#cbd5e1', 1.3);
+
+    drawUiIcon(ctx, 'trophy', cardX + 22, topPanelY + 18, 16);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#1e3a5f';
+    ctx.font = `900 12.5px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('arenaTop3Title'), cardX + 36, topPanelY + 18.5, cardW - 156);
+
+    const seedLabel = core.t('arenaTop3SeedPar', { seed: info.seed, par: info.arenaPar });
+    ctx.font = `800 9.5px ${FONT_FAMILY}`;
+    const seedPillW = Math.min(134, ctx.measureText(seedLabel).width + 18);
+    this.fillRoundRect(ctx, cardX + cardW - seedPillW - 10, topPanelY + 8, seedPillW, 20, 10, '#fff7ed', '#f59e0b', 1.0);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#b45309';
+    ctx.fillText(seedLabel, cardX + cardW - seedPillW / 2 - 10, topPanelY + 18.5, seedPillW - 10);
+
+    // Comparison Banner (Best #1 vs Official / Par)
+    const bannerY = topPanelY + 34;
+    const bannerH = 26;
+    const top1 = info.topRecords[0] ?? null;
+    this.fillRoundRect(
+      ctx,
+      cardX + 10,
+      bannerY,
+      cardW - 20,
+      bannerH,
+      8,
+      top1 ? '#eef6ff' : '#f1f5f9',
+      top1 ? '#93c5fd' : '#e2e8f0',
+      1.0,
+    );
+    if (top1) {
+      const leftSummary = `#1 ${top1.seconds.toFixed(1)}秒 · ${core.t('arenaTimeLeftUnit', { sec: Math.max(0, 60 - top1.seconds).toFixed(1) })}`;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#1e40af';
+      ctx.font = `800 10px ${FONT_FAMILY}`;
+      ctx.fillText(leftSummary, cardX + 18, bannerY + 13.5, (cardW - 36) * 0.48);
+
+      let rightComp = core.t('arenaBestTag');
+      let rightColor = '#0369a1';
+      if (info.hasOfficialToday && info.bestSeconds !== null) {
+        const officialDelta = Math.round((info.bestSeconds - top1.seconds) * 10) / 10;
+        if (officialDelta > 0.05) {
+          rightComp = core.t('arenaVsOfficialFaster', { sec: officialDelta.toFixed(1) });
+          rightColor = '#059669';
+        } else {
+          rightComp = core.t('arenaVsOfficialSame');
+          rightColor = '#b45309';
+        }
+      }
+      ctx.textAlign = 'right';
+      ctx.fillStyle = rightColor;
+      ctx.font = `800 10px ${FONT_FAMILY}`;
+      ctx.fillText(rightComp, cardX + cardW - 18, bannerY + 13.5, (cardW - 36) * 0.5);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#64748b';
+      ctx.font = `700 10px ${FONT_FAMILY}`;
+      ctx.fillText(core.t('arenaTop3Empty'), cardX + cardW / 2, bannerY + 13.5, cardW - 32);
+    }
+
+    // 3 Top Record Slots (#1 / #2 / #3)
+    const rowsY = bannerY + bannerH + 8;
+    const rowGap = 6;
+    const rowH = Math.max(42, Math.min(62, Math.floor((topPanelY + topPanelH - 10 - rowsY - rowGap * 2) / 3)));
+    const rankPalette = [
+      { bg: '#fffbeb', border: '#fbbf24', badgeBg: '#f59e0b', badgeText: '#ffffff' },
+      { bg: '#f8fafc', border: '#94a3b8', badgeBg: '#64748b', badgeText: '#ffffff' },
+      { bg: '#fff7ed', border: '#fb923c', badgeBg: '#ea580c', badgeText: '#ffffff' },
+    ];
+
+    for (let i = 0; i < 3; i++) {
+      const ry = rowsY + i * (rowH + rowGap);
+      const rec = info.topRecords[i] ?? null;
+      const pal = rankPalette[i]!;
+      this.fillRoundRect(
+        ctx,
+        cardX + 10,
+        ry,
+        cardW - 20,
+        rowH,
+        10,
+        rec ? pal.bg : '#f1f5f9',
+        rec ? pal.border : '#cbd5e1',
+        rec ? 1.4 : 1.0,
+      );
+
+      // Rank Medal Badge
+      const badgeX = cardX + 28;
+      const badgeY = ry + rowH / 2;
+      ctx.fillStyle = rec ? pal.badgeBg : '#cbd5e1';
+      ctx.beginPath();
+      ctx.arc(badgeX, badgeY, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = rec ? pal.badgeText : '#475569';
+      ctx.font = `900 11px ${FONT_FAMILY}`;
+      ctx.fillText(String(i + 1), badgeX, badgeY + 0.5);
+
+      if (rec) {
+        // Time + Official/Practice tag
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#0f172a';
+        ctx.font = `900 13px ${FONT_FAMILY}`;
+        const secStr = `${rec.seconds.toFixed(1)} 秒`;
+        ctx.fillText(secStr, cardX + 48, ry + rowH * 0.35);
+
+        const tagX = cardX + 48 + Math.min(62, ctx.measureText(secStr).width + 8);
+        const tagLabel = core.t(rec.official ? 'arenaTagOfficial' : 'arenaTagPractice');
+        this.fillRoundRect(
+          ctx,
+          tagX,
+          ry + rowH * 0.35 - 8,
+          30,
+          15,
+          7.5,
+          rec.official ? '#fef3c7' : '#dbeafe',
+          rec.official ? '#f59e0b' : '#60a5fa',
+          0.9,
+        );
+        ctx.textAlign = 'center';
+        ctx.fillStyle = rec.official ? '#92400e' : '#1d4ed8';
+        ctx.font = `800 8.5px ${FONT_FAMILY}`;
+        ctx.fillText(tagLabel, tagX + 15, ry + rowH * 0.35);
+
+        // Sub-line: Moves / Par + Time remaining
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#475569';
+        ctx.font = `700 9.5px ${FONT_FAMILY}`;
+        ctx.fillText(
+          `${core.t('moves')} ${rec.moves}/${rec.par} · ${core.t('arenaTimeLeftUnit', { sec: Math.max(0, 60 - rec.seconds).toFixed(1) })}`,
+          cardX + 48,
+          ry + rowH * 0.72,
+          (cardW - 76) * 0.54,
+        );
+
+        // Right comparison column
+        let compTop = '';
+        let compTopColor = '#059669';
+        let compBot = '';
+        let compBotColor = '#475569';
+        if (i === 0 || !top1) {
+          compTop = core.t('arenaBestTag');
+          compTopColor = '#b45309';
+          const parDiff = rec.moves - rec.par;
+          if (parDiff === 0) {
+            compBot = core.t('arenaMovesExact');
+            compBotColor = '#059669';
+          } else if (parDiff < 0) {
+            compBot = core.t('arenaMovesUnder', { n: Math.abs(parDiff) });
+            compBotColor = '#059669';
+          } else {
+            compBot = core.t('arenaMovesOver', { n: parDiff });
+            compBotColor = '#64748b';
+          }
+        } else {
+          const timeDelta = Math.round((rec.seconds - top1.seconds) * 10) / 10;
+          if (timeDelta <= 0.05) {
+            compTop = core.t('arenaVsRank1Tie');
+            compTopColor = '#0284c7';
+          } else {
+            compTop = core.t('arenaVsRank1Slower', { sec: timeDelta.toFixed(1) });
+            compTopColor = '#d97706';
+          }
+          const moveDelta = rec.moves - top1.moves;
+          if (moveDelta === 0) {
+            compBot = core.t('arenaMovesVs1Same');
+            compBotColor = '#475569';
+          } else if (moveDelta > 0) {
+            compBot = core.t('arenaMovesVs1More', { n: moveDelta });
+            compBotColor = '#64748b';
+          } else {
+            compBot = core.t('arenaMovesVs1Less', { n: Math.abs(moveDelta) });
+            compBotColor = '#059669';
+          }
+        }
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = compTopColor;
+        ctx.font = `900 10px ${FONT_FAMILY}`;
+        ctx.fillText(compTop, cardX + cardW - 20, ry + rowH * 0.35, (cardW - 76) * 0.44);
+        ctx.fillStyle = compBotColor;
+        ctx.font = `800 9.5px ${FONT_FAMILY}`;
+        ctx.fillText(compBot, cardX + cardW - 20, ry + rowH * 0.72, (cardW - 76) * 0.44);
+      } else {
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = `800 11.5px ${FONT_FAMILY}`;
+        ctx.fillText(core.t('arenaTop3SlotEmpty'), cardX + 48, ry + rowH / 2 + 0.5);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = `700 9.5px ${FONT_FAMILY}`;
+        ctx.fillText(core.t('arenaTop3SlotHint'), cardX + cardW - 20, ry + rowH / 2 + 0.5);
+      }
+    }
     void timeMs;
   }
 
@@ -6208,64 +7532,7 @@ export class CanvasRenderer {
     mw: number,
     footerY: number,
   ): void {
-    const closeW = 146;
-    const techW = 154;
-    const closeX = mx + 16;
-    const techX = mx + mw - 16 - techW;
-    this.drawModalCloseButton(ctx, core, 'daily-ok', closeX + closeW / 2, footerY, closeW, 46);
-
-    const workshopUnlocked = core.isWorkshopUnlocked();
-    if (workshopUnlocked && core.techButtonGlowTtl > 0) {
-      const ga = Math.min(1, core.techButtonGlowTtl / 1.2);
-      this.fillRoundRect(
-        ctx,
-        techX - 4,
-        footerY - 4,
-        techW + 8,
-        54,
-        16,
-        `rgba(52, 211, 153, ${(0.28 * ga).toFixed(3)})`,
-        `rgba(253, 224, 71, ${(0.85 * ga).toFixed(3)})`,
-        2.0,
-      );
-    }
-    if (workshopUnlocked) {
-      this.fillRoundRect(ctx, techX, footerY + 4, techW, 44, 13, '#064e3b');
-      const techGrad = ctx.createLinearGradient(techX, footerY, techX, footerY + 44);
-      techGrad.addColorStop(0, '#34d399');
-      techGrad.addColorStop(1, '#059669');
-      this.fillRoundRect(ctx, techX, footerY, techW, 44, 13, techGrad, '#ecfdf5', 1.8);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `900 13px ${FONT_FAMILY}`;
-      ctx.fillText(`${core.t('dailyOpenTechBtn')}`, techX + techW / 2, footerY + 23, techW - 14);
-      if (core.hasUnlockableTech()) {
-        ctx.fillStyle = '#fde047';
-        ctx.beginPath();
-        ctx.arc(techX + techW - 12, footerY + 11, 4.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else {
-      ctx.save();
-      ctx.globalAlpha = 0.72;
-      this.fillRoundRect(ctx, techX, footerY + 4, techW, 44, 13, '#334155');
-      this.fillRoundRect(ctx, techX, footerY, techW, 44, 13, '#475569', '#94a3b8', 1.6);
-      drawUiIcon(ctx, 'lock', techX + 20, footerY + 22, 13);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#e2e8f0';
-      ctx.font = `900 12.5px ${FONT_FAMILY}`;
-      ctx.fillText(`${core.t('dailyOpenTechBtn')}`, techX + techW / 2 + 8, footerY + 23, techW - 34);
-      ctx.restore();
-    }
-    core.addRegion({
-      id: 'daily-open-tech',
-      x: techX,
-      y: footerY,
-      w: techW,
-      h: 48,
-      cursor: 'pointer',
-      onTap: () => core.openTechTree(),
-    });
+    this.drawModalCloseButton(ctx, core, 'daily-ok', mx + mw / 2, footerY, 184, 46);
   }
 
 
@@ -6380,16 +7647,35 @@ export class CanvasRenderer {
       this.fillRoundRect(ctx, pbX, pbY, pbW, pbH, 3, '#e2e8f0');
       this.fillRoundRect(ctx, pbX, pbY, Math.max(pbH, pbW * (cityPct / 100)), pbH, 3, '#f59e0b');
 
+      const canDoubleModal = hasCollectible && core.canWatchAtticDouble();
       ctx.fillStyle = '#475569';
       ctx.font = `700 9px ${FONT_FAMILY}`;
       ctx.fillText(
         `+${attic.rates.coinsPerHour}/时${attic.rates.shardsPerHour > 0 ? ` · +${attic.rates.shardsPerHour}/时` : ''}`,
         pbX + pbW + 8,
         stripY + 28.5,
-        mw - 216,
+        mw - (canDoubleModal ? 250 : 216),
       );
 
-      if (hasCollectible) {
+      if (canDoubleModal) {
+        const bx1 = mx + mw - 134;
+        const bx2 = mx + mw - 82;
+        const by = stripY + 7;
+        this.fillRoundRect(ctx, bx1, by, 48, 28, 14, '#f59e0b', '#b45309', 1.3);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `900 10px ${FONT_FAMILY}`;
+        ctx.fillText(core.t('atticCollectShortBtn'), bx1 + 24, by + 14.5, 42);
+        core.addRegion({ id: 'house-collect-modal', x: bx1 - 1, y: by - 2, w: 50, h: 32, cursor: 'pointer', onTap: () => core.collectHouseOutput() });
+
+        this.fillRoundRect(ctx, bx2, by, 66, 28, 14, '#059669', '#065f46', 1.3);
+        drawUiIcon(ctx, 'play', bx2 + 13, by + 14, 10);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `900 9.5px ${FONT_FAMILY}`;
+        ctx.fillText(core.t('atticDoubleBadge'), bx2 + 22, by + 14.5, 40);
+        core.addRegion({ id: 'house-collect-double', x: bx2 - 1, y: by - 2, w: 68, h: 32, cursor: 'pointer', onTap: () => { void core.collectHouseOutputDouble(); } });
+      } else if (hasCollectible) {
         const bx = mx + mw - 104;
         const by = stripY + 7;
         this.fillRoundRect(ctx, bx, by, 86, 28, 14, '#f59e0b', '#b45309', 1.3);
@@ -7776,7 +9062,7 @@ export class CanvasRenderer {
         ? (() => {
             if (isDoneDaily) {
               return core.session.canOpenDailyBox
-                ? { label: `${core.t('claimSupplyBox')}`, onTap: () => core.claimDailySupplyBox() }
+                ? { label: `${core.t('claimSupplyBox')}`, onTap: () => core.requestDailyBoxReward() }
                 : { label: `${core.t('supplyBoxClaimed')}`, onTap: () => core.showToast(core.t('boxClaimed')) };
             }
             return { label: core.t('nextStage'), onTap: () => core.advanceRunStage() };

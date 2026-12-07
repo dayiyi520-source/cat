@@ -40,7 +40,7 @@ function makeCore(options: { rewarded?: boolean } = {}) {
   const game = new GameCore(adapter);
   game.ready = true;
   game.session.progress.unlocked = LEVELS.length;
-  return { game, events, advanceClock: (ms: number) => { clock += ms; } };
+  return { game, events, advanceClock: (ms: number) => { clock += ms; }, now: () => clock };
 }
 
 test('first launch walks through three onboarding pages and starts level one', () => {
@@ -238,3 +238,124 @@ test('rewarded path grants +1 hint, records the request/result, and applies the 
   assert.equal(game.session.usedHint, true);
   assert.equal(game.session.progress.dailyHints, 0, 'the granted hint was immediately applied');
 });
+
+test('attic double harvest opens choice modal when rewarded ad is ready and doubles vault rewards', async () => {
+  const { game, events, advanceClock, now } = makeCore({ rewarded: true });
+  game.session.addCoins(500);
+  assert.equal(game.session.buyHouseItem('feeder', now()), true);
+  assert.equal(game.session.buyHouseItem('post', now()), true);
+  advanceClock(3 * 3_600_000);
+  assert.equal(game.session.syncHouseProduction(now(), 1, '2026-12-03'), true);
+
+  const summary = game.getAtticSummary();
+  assert(summary.vaultCoins > 0 && summary.vaultShards > 0);
+  const coinsBefore = game.session.progress.coins;
+  const shardsBefore = game.session.progress.gearShards;
+
+  game.requestHouseCollect('coins');
+  assert.equal(game.session.overlay, 'atticCollect');
+  assert.equal(game.pendingAtticCollectTarget, 'coins');
+
+  assert.equal(await game.confirmAtticCollectDouble(), true);
+  assert.equal(game.session.overlay, null);
+  assert.equal(game.session.progress.coins, coinsBefore + summary.vaultCoins * 2);
+  assert.equal(game.session.progress.gearShards, shardsBefore + summary.vaultShards * 2);
+  assert.equal(game.getAtticSummary().vaultCoins, 0);
+  assert.equal(game.getAtticSummary().vaultShards, 0);
+  assert.equal(game.session.progress.adAtticDouble, 1);
+  assert(events.some((e) => e.event === 'ad_request' && e.data.reason === 'attic-double'));
+  assert(events.some((e) => e.event === 'coin_gain' && e.data.source === 'attic_double'));
+});
+
+test('attic harvest collects 1x immediately when ads are unavailable and supports normal confirm', () => {
+  const { game, advanceClock, now } = makeCore({ rewarded: false });
+  game.session.addCoins(500);
+  assert.equal(game.session.buyHouseItem('feeder', now()), true);
+  advanceClock(2 * 3_600_000);
+  game.session.syncHouseProduction(now(), 1, '2026-12-03');
+  const expected = game.getAtticSummary().vaultCoins;
+  assert(expected > 0);
+  const before = game.session.progress.coins;
+
+  game.session.setOverlay(null);
+  game.requestHouseCollect('coins');
+  assert.equal(game.session.overlay, null, 'no double-choice modal when ads unavailable');
+  assert.equal(game.session.progress.coins, before + expected);
+});
+
+test('weekly make-up check-in requires rewarded ad when enabled and falls back cleanly otherwise', async () => {
+  const withAd = makeCore({ rewarded: true });
+  withAd.game.session.refreshDailyChallenge('2026-12-01');
+  withAd.game.session.markDailyClear(0, '2026-12-01');
+  withAd.game.session.refreshDailyChallenge('2026-12-02');
+  withAd.game.session.markDailyClear(0, '2026-12-02');
+  withAd.game.session.refreshDailyChallenge('2026-12-03');
+  assert.equal(withAd.game.canWatchWeeklyMakeup(), true);
+
+  assert.equal(await withAd.game.requestWeeklyMakeup(), true);
+  assert.equal(withAd.game.session.progress.weeklyStreak, 3);
+  assert.equal(withAd.game.session.progress.weeklyMakeupUsed, true);
+  assert.equal(withAd.game.session.progress.adRewarded, 1);
+  assert(withAd.events.some((e) => e.event === 'ad_request' && e.data.reason === 'weekly-makeup'));
+
+  const noAd = makeCore({ rewarded: false });
+  noAd.game.session.refreshDailyChallenge('2026-12-01');
+  noAd.game.session.markDailyClear(0, '2026-12-01');
+  noAd.game.session.refreshDailyChallenge('2026-12-02');
+  assert.equal(await noAd.game.requestWeeklyMakeup(), true);
+  assert.equal(noAd.game.session.progress.weeklyStreak, 2);
+  assert.equal(noAd.game.session.progress.weeklyMakeupUsed, true);
+});
+
+test('daily supply box reward opens double choice modal and triggers double burst animation', async () => {
+  const { game, events } = makeCore({ rewarded: true });
+  game.session.refreshDailyChallenge('2026-12-03');
+  game.session.markDailyClear(0, '2026-12-03');
+  game.session.markDailyClear(1, '2026-12-03');
+  game.session.markDailyClear(2, '2026-12-03');
+  assert.equal(game.session.canOpenDailyBox, true);
+  assert.equal(game.canWatchDailyDouble(), true);
+
+  // Requesting box reward opens the dedicated settlement modal
+  game.requestDailyBoxReward();
+  assert.equal(game.session.overlay, 'dailyReward');
+
+  const coinsBefore = game.session.progress.coins;
+  const shardsBefore = game.session.progress.gearShards;
+
+  // Confirm watching rewarded ad for double
+  const ok = await game.confirmDailyRewardDouble();
+  assert.equal(ok, true);
+  assert.equal(game.session.overlay, null);
+  assert.equal(game.session.canOpenDailyBox, false);
+  assert.equal(game.session.progress.adDailyDouble, 1);
+  assert.equal(game.session.progress.gearShards, shardsBefore + 4, 'doubled fragments (2x2)');
+  assert(game.session.progress.coins >= coinsBefore + 40, 'doubled power coins (2x20~35)');
+
+  // Verifies time double burst animation was triggered
+  assert(game.doubleBurstTtl > 0);
+  assert.equal(game.doubleBurstKind, 'daily');
+  assert(game.doubleBurstParticles.length > 0);
+  assert(events.some((e) => e.event === 'ad_request' && e.data.reason === 'daily-double'));
+
+  // Dismiss burst clears TTL and particles
+  game.dismissDoubleBurst();
+  assert.equal(game.doubleBurstTtl, 0);
+  assert.equal(game.doubleBurstParticles.length, 0);
+});
+
+test('daily supply box falls back to 1x when ads unavailable or normal confirm chosen', () => {
+  const { game } = makeCore({ rewarded: false });
+  game.session.refreshDailyChallenge('2026-12-03');
+  game.session.markDailyClear(0, '2026-12-03');
+  game.session.markDailyClear(1, '2026-12-03');
+  game.session.markDailyClear(2, '2026-12-03');
+  assert.equal(game.canWatchDailyDouble(), false);
+
+  game.session.setOverlay(null);
+  // Directly claims 1x when ad is not available
+  game.requestDailyBoxReward();
+  assert.equal(game.session.overlay, null);
+  assert.equal(game.session.canOpenDailyBox, false);
+});
+
