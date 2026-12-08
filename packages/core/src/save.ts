@@ -147,7 +147,6 @@ export interface Progress {
   adDay: string;
   adRewarded: number;
   adRewardedAt: number;
-  adInterstitialAt: number;
   adDailyRevive: number;
   adDailySteps: number;
   adToolRefill: number;
@@ -289,7 +288,7 @@ export function defaultProgress(): Progress {
     houseCapDay: '', houseDailyCoins: 0, houseDailyShards: 0,
     gearShards: 0,
     weatherPreset: 'auto',
-    adDay: '', adRewarded: 0, adRewardedAt: 0, adInterstitialAt: 0, adDailyRevive: 0, adDailySteps: 0, adToolRefill: 0, adAtticDouble: 0, adDailyDouble: 0,
+    adDay: '', adRewarded: 0, adRewardedAt: 0, adDailyRevive: 0, adDailySteps: 0, adToolRefill: 0, adAtticDouble: 0, adDailyDouble: 0,
     tutorialFlags: 0,
     installDay: '',
     onboarded: false,
@@ -394,7 +393,6 @@ export function parseProgress(raw: string | null): Progress {
     if (typeof data.adDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.adDay)) base.adDay = data.adDay;
     if (integer(data.adRewarded, 0, 999)) base.adRewarded = data.adRewarded;
     if (integer(data.adRewardedAt, 0, 10_000_000_000_000)) base.adRewardedAt = data.adRewardedAt;
-    if (integer(data.adInterstitialAt, 0, 10_000_000_000_000)) base.adInterstitialAt = data.adInterstitialAt;
     if (integer(data.adDailyRevive, 0, 1)) base.adDailyRevive = data.adDailyRevive;
     if (integer(data.adDailySteps, 0, 1)) base.adDailySteps = data.adDailySteps;
     if (integer(data.adToolRefill, 0, 2)) base.adToolRefill = data.adToolRefill;

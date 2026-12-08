@@ -26,7 +26,6 @@ const zh = {
   doubleAdBtn: '让橘师傅再跑一趟 ×2',
   toolRefillAdBtn: '看视频借 1 个{tool}',
   toolRefillToast: '橘师傅借来了 1 个{tool}！',
-  doubleCoinsBtn: '×2（{count} 电量）',
   reviveAdBtn: '让橘师傅去借个工具',
   reviveStepsAdBtn: '让橘师傅去借点电',
   reviveStepsCost: '+5 步（{count} 电量）',

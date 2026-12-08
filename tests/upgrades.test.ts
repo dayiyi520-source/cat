@@ -32,7 +32,6 @@ function makeAdapter(rewardedOk: () => boolean, getNow: () => number = () => 1_7
     track: () => {},
     rewardedAvailable: rewardedOk,
     showRewardedAd: async () => rewardedOk(),
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
     shareChallenge: async () => false,

@@ -1,4 +1,4 @@
-// Platform-neutral rewarded/interstitial ad policy.
+// Platform-neutral rewarded ad policy.
 // The platform adapter only knows *how* to show an ad; all pacing, caps and
 // economy fallbacks live here so they can be unit-tested without WeChat.
 export const AD_CONFIG = {
@@ -6,15 +6,8 @@ export const AD_CONFIG = {
   rewardedDailyCap: 8,
   /** Minimum gap between two rewarded videos. */
   rewardedCooldownMs: 30_000,
-  /** Show an interstitial when entering every Nth level. */
-  interstitialEveryLevels: 3,
-  /** No interstitial during the first few levels. */
-  interstitialMinLevel: 6,
-  /** Minimum gap between two interstitials. */
-  interstitialCooldownMs: 120_000,
-  /** Hint reward per video; double/revive fallback costs. */
+  /** Hint reward per video; revive fallback cost. */
   hintAdReward: 1,
-  doubleCoinCost: 25,
   reviveCoinCost: 25,
 } as const;
 
@@ -42,7 +35,6 @@ export interface AdProgress {
   adDay: string;
   adRewarded: number;
   adRewardedAt: number;
-  adInterstitialAt: number;
   adDailyRevive?: number;
   adDailySteps?: number;
   adToolRefill?: number;
@@ -108,19 +100,4 @@ export function markRewarded(
   }
   progress.adRewarded = Math.min(config.rewardedDailyCap, progress.adRewarded + 1);
   progress.adRewardedAt = Math.max(0, Math.round(nowMs));
-}
-
-export function interstitialDue(
-  progress: AdProgress,
-  nowMs: number,
-  levelNumber: number,
-  config: typeof AD_CONFIG = AD_CONFIG,
-): boolean {
-  if (levelNumber < config.interstitialMinLevel) return false;
-  if (levelNumber % config.interstitialEveryLevels !== 0) return false;
-  return nowMs - progress.adInterstitialAt >= config.interstitialCooldownMs;
-}
-
-export function markInterstitial(progress: AdProgress, nowMs: number): void {
-  progress.adInterstitialAt = Math.max(0, Math.round(nowMs));
 }

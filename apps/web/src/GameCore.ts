@@ -25,7 +25,7 @@ import type { Change, RunKind } from '@circuit/core/session';
 import { computeWeatherEffects, getWeatherBackdrop, resolveWeather } from '@circuit/core/weather';
 import type { WeatherBackdropSpec, WeatherEffects, WeatherPreset, WeatherState } from '@circuit/core/weather';
 import {
-  AD_CONFIG, AD_PLACEMENT_CAPS, interstitialDue, markInterstitial, markPlacement, markRewarded,
+  AD_CONFIG, AD_PLACEMENT_CAPS, markPlacement, markRewarded,
   placementReady, placementUsed, refreshAdDay, rewardedReady,
 } from '@circuit/core/ads';
 import { Tracker } from '@circuit/core/analytics';
@@ -3541,9 +3541,7 @@ export class GameCore {
     this.play('select');
     this.armedTool = null;
     this.dailyStageWeather = null;
-    const wasWon = this.session.phase === 'won';
     this.session.load(index);
-    if (wasWon) this.maybeInterstitial(index + 1);
     this.trackLevelStart();
   }
 
@@ -3666,14 +3664,6 @@ export class GameCore {
       limit: run?.steps ?? 0,
       time: run?.time ?? 0,
     });
-  }
-
-  private maybeInterstitial(levelNumber: number): void {
-    const now = this.adapter.now();
-    if (!interstitialDue(this.session.progress, now, levelNumber)) return;
-    markInterstitial(this.session.progress, now);
-    this.session.persistNow();
-    this.adapter.showInterstitial();
   }
 
   openLeaderboard(): void {
@@ -4111,10 +4101,12 @@ export class GameCore {
     this.performHint('ad');
   }
 
+  canWatchDoubleCoins(): boolean {
+    return !this.doubleClaimed && this.runCoinsEarned > 0 && this.canWatchRewarded();
+  }
+
   doubleClaimLabel(): string {
-    return this.canWatchRewarded()
-      ? this.t('doubleAdBtn')
-      : this.t('doubleCoinsBtn', { count: AD_CONFIG.doubleCoinCost });
+    return this.t('doubleAdBtn');
   }
 
   reviveLabel(kind: 'run' | 'steps'): string {
@@ -4214,23 +4206,17 @@ export class GameCore {
 
   async claimDoubleCoins(): Promise<void> {
     if (this.doubleClaimed || this.runCoinsEarned <= 0) return;
+    if (!this.canWatchRewarded()) {
+      this.showToast(this.t('adUnavailable'));
+      return;
+    }
     this.doubleClaimed = true;
     this.play('select');
-    if (this.canWatchRewarded()) {
-      const ok = await this.showRewarded('double');
-      if (!ok) {
-        this.doubleClaimed = false;
-        this.showToast(this.t('adUnavailable'));
-        return;
-      }
-    } else {
-      const cost = AD_CONFIG.doubleCoinCost;
-      if (!this.session.spendCoins(cost)) {
-        this.doubleClaimed = false;
-        this.showToast(this.t('needCoins', { count: Math.max(0, cost - this.session.progress.coins) }));
-        return;
-      }
-      this.track('coin_spend', { amount: cost, source: 'double' });
+    const ok = await this.showRewarded('double');
+    if (!ok) {
+      this.doubleClaimed = false;
+      this.showToast(this.t('adUnavailable'));
+      return;
     }
     const bonus = Math.round(this.runCoinsEarned * (ECONOMY_WEIGHTS.power.doubleClaimMultiplier - 1));
     this.session.addCoins(bonus);

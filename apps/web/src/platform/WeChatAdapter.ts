@@ -11,11 +11,9 @@ type Osc = { frequency: { setValueAtTime(v: number, t: number): void }; type: st
 type Gain = { gain: { value: number; setValueAtTime(v: number, t: number): void; linearRampToValueAtTime(v: number, t: number): void; exponentialRampToValueAtTime(v: number, t: number): void; setTargetAtTime(v: number, t: number, c: number): void }; connect(n: any): void; disconnect(): void };
 type WxAudio = { currentTime: number; destination: any; state?: string; createOscillator(): Osc; createGain(): Gain; resume?(): Promise<void> };
 
-// Fill these after the mini-game opens 流量主 (WeChat ad console).
-// Leaving them empty keeps every ad button on its Power fallback instead of
-// showing a broken ad request.
+// Fill this after the mini-game opens 流量主 (WeChat ad console).
+// Leaving it empty hides ad-only bonus buttons instead of showing a broken ad request.
 export const REWARDED_AD_UNIT_ID = '';
-export const INTERSTITIAL_AD_UNIT_ID = '';
 
 const TONES: Record<SoundName, { f: number; d: number; delay?: number; type?: string; v?: number }[]> = {
   rotate: [{ f: 330, d: 0.045, type: 'triangle', v: 0.22 }, { f: 185, d: 0.055, delay: 0.018, type: 'triangle', v: 0.1 }],
@@ -59,7 +57,6 @@ export class WeChatAdapter implements PlatformAdapter {
   private bgmTimer: ReturnType<typeof setInterval> | null = null;
   private bgmNextAt = 0;
   private rewardedAd: any = null;
-  private interstitialAd: any = null;
   private rewardedBusy = false;
   private rewardedResolve: ((ok: boolean) => void) | null = null;
   private launchChallenge: LaunchChallengeQuery | null = null;
@@ -382,18 +379,6 @@ export class WeChatAdapter implements PlatformAdapter {
       };
       void show();
     });
-  }
-
-  showInterstitial(): void {
-    if (!INTERSTITIAL_AD_UNIT_ID || typeof wx.createInterstitialAd !== 'function') return;
-    try {
-      if (!this.interstitialAd) {
-        this.interstitialAd = wx.createInterstitialAd({ adUnitId: INTERSTITIAL_AD_UNIT_ID });
-        this.interstitialAd.onError?.(() => undefined);
-      }
-      const shown = this.interstitialAd.show?.();
-      if (shown && typeof shown.catch === 'function') shown.catch(() => undefined);
-    } catch { /* no inventory, skip */ }
   }
 
   onShow(handler: () => void): () => void {

@@ -211,7 +211,6 @@ test('Dedicated drill, wrench, and screwdriver tool sequences keep tools above h
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
     shareChallenge: async () => false,
@@ -335,7 +334,6 @@ test('Dynamic weather equips raincoat, activates lamp warming mood, scales tool 
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -446,7 +444,6 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -709,7 +706,6 @@ test('GameCore workshop sub-tabs and tech tree state integrate with cat house up
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -781,7 +777,6 @@ test('Cat House Tech Tree injects +1 step, +15% energy, weather shield, obstacle
       track: () => {},
       rewardedAvailable: () => false,
       showRewardedAd: async () => false,
-      showInterstitial: () => {},
       onShow: () => () => {},
       shareScoreCard: async () => false,
       shareChallenge: async () => false,
@@ -880,7 +875,6 @@ test('Cat House particle system triggers themed glows & sparkles on tech upgrade
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -997,7 +991,6 @@ test('Town Order Log records completed daily orders in GameCore and renders log 
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -1091,7 +1084,6 @@ test('Town Order completion triggers flying energy particles to Cat House Tech T
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -1208,7 +1200,6 @@ test('Workshop and Tech Tree remain locked from Daily Order and Tech Tree modals
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -1302,7 +1293,6 @@ test('Home Town Status Bar reports electrification pct, 4 district lights, curre
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -1390,7 +1380,6 @@ test('Home CTA prioritizes Daily Work Orders while keeping Campaign and 4-item D
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -1529,7 +1518,6 @@ test('Cat House Feed buffs render only when owned on Home and display active sta
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -1627,7 +1615,6 @@ test('Starter power grants +30 coins once after 5 campaign clears without feeder
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -1718,7 +1705,6 @@ test('Daily order district loop, HUD active buffs (max 2), tech connection toast
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -1854,7 +1840,6 @@ test('daily 60s arena, same-seed friend challenge, share card, and honest no-clo
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => shareShouldSucceed,
     shareChallenge: async (payload) => {
@@ -2074,7 +2059,6 @@ test('full-screen overlays vs lightweight modals fit 375x667 and 414x896 without
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -2190,7 +2174,6 @@ test('8-node Cat House Tech Tree renders non-overlapping cards with rule badges 
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -2289,7 +2272,6 @@ test('Daily 3-order completion triggers District Light-Up Climax: current arcs t
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -2445,7 +2427,6 @@ test('boot splash renders nocturnal circuit artwork, allows skip after 0.6s on f
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };
@@ -2541,7 +2522,6 @@ test('locked and snow-frozen tiles render crisp padlock badge and show matching 
     track: () => {},
     rewardedAvailable: () => false,
     showRewardedAd: async () => false,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
   };

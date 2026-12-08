@@ -55,7 +55,6 @@
 - **提示位 ad ok < 60%**：把"看视频 +1 提示"改成"看视频 +2 提示"，或降低每日免费次数（3 → 2）看转化变化。
 - **某 stage quit > 30%**：先用 `size/bulbs/limit` 定位是尺寸还是限步太紧，再决定是否放宽 `limit`。
 - **无尽模式 `endless_end` 平均 streak < 3**：说明随机难度过陡，把步数上限从 `ref+12` 放宽到 `ref+16`。
-- **插屏不出现**：检查 `INTERSTITIAL_EVERY/COOLDOWN` 与 `level 3` 门槛，`ad_request` 应能看到对应 reason。
 
 ## 5. 本地调试
 

@@ -9026,10 +9026,11 @@ export class CanvasRenderer {
       ctx.textAlign = 'center';
       ctx.fillText(`${core.t('newBestRecord')}`, mx + mw / 2, my + 306);
     } else if (!isFail && !core.session.running) {
+      const showDoubleBtn = core.canWatchDoubleCoins();
       ctx.fillStyle = '#8c5c19';
       ctx.font = `800 12px ${FONT_FAMILY}`;
-      ctx.fillText(`${core.t('coinsEarned', { count: core.runCoinsEarned })}`, mx + (core.doubleClaimed ? mw / 2 : 110), my + 300);
-      if (!core.doubleClaimed) {
+      ctx.fillText(`${core.t('coinsEarned', { count: core.runCoinsEarned })}`, mx + (showDoubleBtn ? 110 : mw / 2), my + 300);
+      if (showDoubleBtn) {
         this.fillRoundRect(ctx, mx + 190, my + 286, 114, 26, 13, '#ffd65c', '#d49425', 1.4);
         ctx.fillStyle = '#71450f';
         ctx.font = `800 10px ${FONT_FAMILY}`;

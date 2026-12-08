@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  AD_CONFIG, interstitialDue, markInterstitial, markPlacement, markRewarded, placementReady, refreshAdDay, rewardedReady,
+  AD_CONFIG, markPlacement, markRewarded, placementReady, refreshAdDay, rewardedReady,
 } from '../packages/core/src/ads';
 
-const empty = () => ({ adDay: '', adRewarded: 0, adRewardedAt: 0, adInterstitialAt: 0 });
+const empty = () => ({ adDay: '', adRewarded: 0, adRewardedAt: 0 });
 
 test('rewarded videos reset daily and honour the daily cap', () => {
   const state = empty();
@@ -28,19 +28,6 @@ test('rewarded videos respect the cooldown between views', () => {
   markRewarded(state, 100_000, day);
   assert.equal(rewardedReady(state, 100_000 + 1_000, day), false);
   assert.equal(rewardedReady(state, 100_000 + AD_CONFIG.rewardedCooldownMs, day), true);
-});
-
-test('interstitials wait for level six, fire every third level and cool down', () => {
-  const state = empty();
-  const now = 5_000_000;
-  for (const level of [1, 3, 5]) {
-    assert.equal(interstitialDue(state, now, level), false, `level ${level} is protected`);
-  }
-  assert.equal(interstitialDue(state, now, 6), true);
-  markInterstitial(state, now);
-  assert.equal(interstitialDue(state, now + 1_000, 9), false);
-  assert.equal(interstitialDue(state, now + AD_CONFIG.interstitialCooldownMs, 9), true);
-  assert.equal(interstitialDue(state, now + AD_CONFIG.interstitialCooldownMs, 8), false);
 });
 
 test('rewarded placements have independent daily caps and reset with the ad day', () => {

@@ -35,7 +35,6 @@ function makeTestCore(options: { rewarded?: boolean } = {}) {
     track: () => {},
     rewardedAvailable: () => options.rewarded === true,
     showRewardedAd: async () => options.rewarded === true,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
     shareChallenge: async () => false,

@@ -116,8 +116,6 @@ export interface PlatformAdapter {
   rewardedAvailable(): boolean;
   /** Resolves true only when the rewarded video was watched to the end. */
   showRewardedAd(): Promise<boolean>;
-  /** Fire-and-forget interstitial; platforms without ads simply do nothing. */
-  showInterstitial(): void;
   /** Notify when the app returns to the foreground (WeChat onShow / tab focus). */
   onShow(handler: () => void): () => void;
   /**
@@ -627,10 +625,6 @@ export class WebPlatformAdapter implements PlatformAdapter {
 
   async showRewardedAd(): Promise<boolean> {
     return false;
-  }
-
-  showInterstitial(): void {
-    // The web build has no ad inventory.
   }
 
   onShow(handler: () => void): () => void {

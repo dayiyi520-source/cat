@@ -32,7 +32,6 @@ function makeCore(options: { rewarded?: boolean } = {}) {
     track: (event, data = {}) => events.push({ event, data }),
     rewardedAvailable: () => options.rewarded === true,
     showRewardedAd: async () => options.rewarded === true,
-    showInterstitial: () => {},
     onShow: () => () => {},
     shareScoreCard: async () => false,
     shareChallenge: async () => false,
@@ -191,18 +190,33 @@ test('hint quota keeps a coin fallback so campaign hints do not depend on ads', 
   assert.equal(game.session.progress.coins, before - 20);
 });
 
-test('double reward falls back to Power when no rewarded ad exists', async () => {
-  const { game, events } = makeCore();
-  game.session.addCoins(100);
-  game.runCoinsEarned = 10;
-  game.doubleClaimed = false;
+test('double reward requires rewarded ad (never spends coins at a loss) and doubles when ad is watched', async () => {
+  const noAd = makeCore({ rewarded: false });
+  noAd.game.session.addCoins(100);
+  noAd.game.runCoinsEarned = 10;
+  noAd.game.doubleClaimed = false;
+  assert.equal(noAd.game.canWatchDoubleCoins(), false);
 
-  await game.claimDoubleCoins();
-  assert.equal(game.doubleClaimed, true);
-  assert.equal(game.session.progress.coins, 100 - AD_CONFIG.doubleCoinCost + 10);
-  assert.equal(game.runCoinsEarned, 20);
-  assert(events.some((e) => e.event === 'coin_spend' && e.data.source === 'double'));
-  assert(events.some((e) => e.event === 'coin_gain' && e.data.source === 'double'));
+  await noAd.game.claimDoubleCoins();
+  assert.equal(noAd.game.doubleClaimed, false);
+  assert.equal(noAd.game.session.progress.coins, 100);
+  assert.equal(noAd.game.runCoinsEarned, 10);
+  assert.equal(noAd.game.toastText, noAd.game.t('adUnavailable'));
+  assert.equal(noAd.events.some((e) => e.event === 'coin_spend'), false);
+
+  const withAd = makeCore({ rewarded: true });
+  withAd.game.session.addCoins(100);
+  withAd.game.runCoinsEarned = 10;
+  withAd.game.doubleClaimed = false;
+  assert.equal(withAd.game.canWatchDoubleCoins(), true);
+  assert.equal(withAd.game.doubleClaimLabel(), withAd.game.t('doubleAdBtn'));
+
+  await withAd.game.claimDoubleCoins();
+  assert.equal(withAd.game.doubleClaimed, true);
+  assert.equal(withAd.game.canWatchDoubleCoins(), false);
+  assert.equal(withAd.game.session.progress.coins, 110);
+  assert.equal(withAd.game.runCoinsEarned, 20);
+  assert(withAd.events.some((e) => e.event === 'coin_gain' && e.data.source === 'double' && e.data.amount === 10));
 });
 
 test('revive in a run costs Power when ads are unavailable', async () => {
