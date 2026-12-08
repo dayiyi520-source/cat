@@ -39,8 +39,8 @@ import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, claimableGoals, goalState } from '@cir
 import type { GoalReward } from '@circuit/core/goals';
 import { drawArenaShareCard, drawShareCard } from './ShareCard';
 import {
-  calculateCampaignStageReward, calculateDailyStageReward, calculateEndlessStageReward, ECONOMY_WEIGHTS, HOUSE_EXPANSION, PRESTIGE,
-  WEEKLY_ATTENDANCE_TARGET, WEEKLY_MID_MILESTONE_DAY,
+  calculateArenaStageReward, calculateCampaignStageReward, calculateDailyStageReward, calculateEndlessStageReward, ECONOMY_WEIGHTS,
+  HOUSE_EXPANSION, PRESTIGE, WEEKLY_ATTENDANCE_TARGET, WEEKLY_MID_MILESTONE_DAY,
 } from '@circuit/core/economy';
 import { findHint } from '@circuit/core/solver';
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH, SAFE_TOP } from './PlatformAdapter';
@@ -437,6 +437,8 @@ export class GameCore {
   arenaElapsedSeconds = 0;
   arenaIsOfficialClear = false;
   arenaIsPracticeClear = false;
+  arenaRewardKind: 'first' | 'record' | 'cap' | 'none' = 'none';
+  arenaRecordDeltaSeconds = 0;
   private handledChallengeKey = '';
   private firstClearBeforeWin = true;
   private pendingOverlay: 'result' | 'fail' | null = null;
@@ -864,6 +866,8 @@ export class GameCore {
       this.arenaElapsedSeconds = 0;
       this.arenaIsOfficialClear = false;
       this.arenaIsPracticeClear = false;
+      this.arenaRewardKind = 'none';
+      this.arenaRecordDeltaSeconds = 0;
       this.particles = [];
       this.tilePopAt = {};
       this.litAt = {};
@@ -1035,6 +1039,8 @@ export class GameCore {
           const elapsed = Math.max(0.1, Math.min(60, Math.round((60 - remaining) * 10) / 10));
           this.arenaElapsedSeconds = elapsed;
           this.runCoinsEarned = 0;
+          this.arenaRewardKind = 'none';
+          this.arenaRecordDeltaSeconds = 0;
           if (!this.isFriendChallenge()) {
             const rec = this.session.recordArenaOfficialResult(
               this.adapter.getDayKey(),
@@ -1044,6 +1050,17 @@ export class GameCore {
             );
             this.arenaIsOfficialClear = rec.recordedOfficial;
             this.arenaIsPracticeClear = !rec.recordedOfficial;
+            this.arenaRewardKind = rec.rewardType;
+            this.arenaRecordDeltaSeconds = rec.recordDeltaSeconds;
+            const baseArenaPower = calculateArenaStageReward(
+              rec.rewardType === 'first',
+              rec.rewardType === 'record',
+            );
+            if (baseArenaPower > 0) {
+              this.runCoinsEarned = Math.round(
+                this.session.applyTechEnergyBonus(baseArenaPower) * this.prestigePowerMultiplier(),
+              );
+            }
           }
           this.track('arena_clear', {
             seed: this.arenaChallengeSeed ?? this.runSeed,
@@ -1052,6 +1069,8 @@ export class GameCore {
             par: this.session.level.par,
             official: this.arenaIsOfficialClear,
             friend: this.isFriendChallenge(),
+            reward: this.arenaRewardKind,
+            coins: this.runCoinsEarned,
           });
         } else if (this.session.run.kind === 'daily') {
           const prevWeekly = this.session.progress.weeklyStreak;
@@ -1249,6 +1268,12 @@ export class GameCore {
   }
 
   openDailyFeature(): void {
+    const cleared = this.session.progress.stars.filter((s) => s > 0).length;
+    if (cleared < WORKSHOP_UNLOCK_LEVEL) {
+      this.play('locked');
+      this.showToast(this.t('unlockHint', { level: WORKSHOP_UNLOCK_LEVEL }));
+      return;
+    }
     this.play('select');
     const today = this.adapter.getDayKey();
     this.session.refreshDailyChallenge(today);
@@ -3355,7 +3380,12 @@ export class GameCore {
     bestSeconds: number | null;
     bestMoves: number | null;
     bestPar: number | null;
+    fastestSeconds: number | null;
     topRecords: ArenaRecordEntry[];
+    recordRewardsUsed: number;
+    recordRewardsCap: number;
+    firstWinPower: number;
+    recordBreakPower: number;
   } {
     const today = this.adapter.getDayKey();
     const p = this.session.progress;
@@ -3378,6 +3408,17 @@ export class GameCore {
         official: true,
       }];
     }
+    const fastestSeconds = topRecords[0]?.seconds ?? (hasOfficialToday ? p.arenaBestSeconds : null);
+    const recordRewardsCap = ECONOMY_WEIGHTS.power.arenaRecordDailyCap;
+    const recordRewardsUsed = hasOfficialToday
+      ? Math.max(0, Math.min(recordRewardsCap, p.arenaRecordRewardCount ?? 0))
+      : 0;
+    const firstWinPower = Math.round(
+      this.session.applyTechEnergyBonus(ECONOMY_WEIGHTS.power.arenaFirstWinBase) * this.prestigePowerMultiplier(),
+    );
+    const recordBreakPower = Math.round(
+      this.session.applyTechEnergyBonus(ECONOMY_WEIGHTS.power.arenaRecordBreakBase) * this.prestigePowerMultiplier(),
+    );
     return {
       day: today,
       seed,
@@ -3386,7 +3427,12 @@ export class GameCore {
       bestSeconds: hasOfficialToday ? p.arenaBestSeconds : null,
       bestMoves: hasOfficialToday ? p.arenaBestMoves : null,
       bestPar: hasOfficialToday ? p.arenaBestPar : null,
+      fastestSeconds,
       topRecords,
+      recordRewardsUsed,
+      recordRewardsCap,
+      firstWinPower,
+      recordBreakPower,
     };
   }
 
@@ -3591,6 +3637,12 @@ export class GameCore {
   }
 
   startDailyArena(): void {
+    const cleared = this.session.progress.stars.filter((s) => s > 0).length;
+    if (cleared < WORKSHOP_UNLOCK_LEVEL) {
+      this.play('locked');
+      this.showToast(this.t('unlockHint', { level: WORKSHOP_UNLOCK_LEVEL }));
+      return;
+    }
     this.play('select');
     this.armedTool = null;
     this.toolSequence = null;
@@ -3610,6 +3662,8 @@ export class GameCore {
     this.arenaElapsedSeconds = 0;
     this.arenaIsOfficialClear = false;
     this.arenaIsPracticeClear = false;
+    this.arenaRewardKind = 'none';
+    this.arenaRecordDeltaSeconds = 0;
     const level = generateArenaLevel(seed, this.t('arenaLevelName'));
     this.session.startRun('arena', level, { steps: null, time: 60 }, 1, 0);
     this.track('arena_start', { seed, friend: false });
@@ -3635,6 +3689,8 @@ export class GameCore {
     this.arenaElapsedSeconds = 0;
     this.arenaIsOfficialClear = false;
     this.arenaIsPracticeClear = false;
+    this.arenaRewardKind = 'none';
+    this.arenaRecordDeltaSeconds = 0;
     const level = generateArenaLevel(safeSeed, this.t('friendChallengeLevelName'));
     this.session.startRun('arena', level, { steps: null, time: 60 }, 1, 0);
     this.track('arena_start', { seed: safeSeed, friend: true });
@@ -3786,17 +3842,51 @@ export class GameCore {
     if (kind === 'daily') {
       const stage = Math.min(index, 2);
       seed = this.runSeed + index * 1337;
-      size = 5 + (seed % 3);
-      bulbs = 2 + ((seed >> 2) % 3);
-      obstacles = 1 + ((seed >> 4) % 2);
-      locked = (seed % 2 === 0 || stage >= 1) ? 1 : 0;
-      bridges = stage >= 1 ? 1 : 0;
-      links = stage >= 2 ? 1 : 0;
-      rocks = stage >= 1 ? 1 : 0;
-      pits = stage >= 2 ? 1 : 0;
-      switches = stage >= 2 ? 1 : 0;
-      const pool = ['none', 'tight', 'crowded'];
-      modifier = pool[seed % pool.length] ?? 'none';
+      if (stage === 0) {
+        // Daily Order 1: Friendly starter order (4x4, 1-2 bulbs, no obstacles/locks/rocks/pits/switches, no modifier)
+        size = 4;
+        bulbs = 1 + (Math.abs(seed) % 2);
+        obstacles = 0;
+        locked = 0;
+        bridges = 0;
+        links = 0;
+        rocks = 0;
+        pits = 0;
+        oneWay = 0;
+        switches = 0;
+        color = false;
+        modifier = 'none';
+      } else if (stage === 1) {
+        // Daily Order 2: Moderate progression (5x5, gentle obstacles)
+        size = 5;
+        bulbs = 2 + (Math.abs(seed >> 2) % 2);
+        obstacles = Math.abs(seed >> 4) % 2;
+        locked = Math.abs(seed) % 2 === 0 ? 1 : 0;
+        bridges = 1;
+        links = 0;
+        rocks = Math.abs(seed >> 1) % 2 === 0 ? 1 : 0;
+        pits = 0;
+        oneWay = 0;
+        switches = 0;
+        color = false;
+        const pool = ['none', 'crowded'];
+        modifier = pool[Math.abs(seed) % pool.length] ?? 'none';
+      } else {
+        // Daily Order 3: Full challenge (5x5 - 6x6, deeper features)
+        size = 5 + (Math.abs(seed) % 2);
+        bulbs = 2 + (Math.abs(seed >> 2) % 2);
+        obstacles = 1 + (Math.abs(seed >> 4) % 2);
+        locked = 1;
+        bridges = 1;
+        links = 1;
+        rocks = 1;
+        pits = 1;
+        oneWay = 0;
+        switches = 1;
+        color = false;
+        const pool = ['none', 'tight', 'crowded'];
+        modifier = pool[Math.abs(seed) % pool.length] ?? 'none';
+      }
     } else {
       const profile = endlessStageProfile(index, this.runSeed);
       size = profile.size;
@@ -3830,10 +3920,18 @@ export class GameCore {
 
     // Dynamic weather terrain & time effects
     const eff = this.getWeatherEffects();
-    obstacles = Math.max(0, obstacles + eff.obstacleDelta);
-    pits = Math.max(0, Math.min(3, pits + eff.pitDelta));
-    rocks = Math.max(0, Math.min(4, rocks + eff.rockDelta));
-    locked = Math.max(0, Math.min(4, locked + eff.lockedDelta));
+    if (kind === 'daily' && index === 0) {
+      // First daily order remains completely clean of terrain hazards
+      obstacles = 0;
+      pits = 0;
+      rocks = 0;
+      locked = 0;
+    } else {
+      obstacles = Math.max(0, obstacles + eff.obstacleDelta);
+      pits = Math.max(0, Math.min(3, pits + eff.pitDelta));
+      rocks = Math.max(0, Math.min(4, rocks + eff.rockDelta));
+      locked = Math.max(0, Math.min(4, locked + eff.lockedDelta));
+    }
 
     const dailyReq = kind === 'daily' ? this.getDailyTownRequests()[Math.max(0, Math.min(2, index))] : null;
     const name = dailyReq
@@ -3844,9 +3942,11 @@ export class GameCore {
       ? (backdrop.matchedRegions[(seed + index) % backdrop.matchedRegions.length] ?? 0)
       : Math.min(3, Math.max(0, size - 4));
     const level = generateLevel(seed, { size, bulbs, obstacles, rocks, pits, bridges, locked, links, oneWay, switches, color, name, region });
-    const baseSteps = modifier === 'tight'
-      ? Math.max(level.reference + 4, Math.ceil(level.reference * 1.45))
-      : Math.max(level.reference + 8, Math.ceil(level.reference * 1.9));
+    const baseSteps = kind === 'daily' && index === 0
+      ? Math.max(level.reference + 8, Math.ceil(level.reference * 2.2))
+      : modifier === 'tight'
+        ? Math.max(level.reference + 4, Math.ceil(level.reference * 1.45))
+        : Math.max(level.reference + 8, Math.ceil(level.reference * 1.9));
     const stepMods = this.session.computeStageModifiers({
       steps: baseSteps,
       obstacles,
@@ -4225,7 +4325,7 @@ export class GameCore {
   }
 
   getAttemptStars(): number {
-    return score(this.session.moves, this.session.level.par, this.session.usedHint);
+    return score(this.session.moves, this.session.threeStarTarget, this.session.usedHint);
   }
 
   getLevelSubtitle(): string {

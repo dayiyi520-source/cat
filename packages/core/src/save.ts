@@ -177,6 +177,7 @@ export interface Progress {
   arenaBestMoves: number | null;
   arenaBestPar: number | null;
   arenaTopRecords: ArenaRecordEntry[];
+  arenaRecordRewardCount: number;
 }
 
 export const DAILY_HINTS = 3;
@@ -314,6 +315,7 @@ export function defaultProgress(): Progress {
     arenaBestMoves: null,
     arenaBestPar: null,
     arenaTopRecords: [],
+    arenaRecordRewardCount: 0,
   };
 }
 
@@ -428,6 +430,7 @@ export function parseProgress(raw: string | null): Progress {
         .sort((a, b) => (a.seconds !== b.seconds ? a.seconds - b.seconds : a.moves - b.moves))
         .slice(0, 3);
     }
+    if (integer(data.arenaRecordRewardCount, 0, 99)) base.arenaRecordRewardCount = data.arenaRecordRewardCount;
     if (integer(data.totalDailyStages, 0, 1_000_000)) base.totalDailyStages = data.totalDailyStages;
     if (integer(data.totalToolsUsed, 0, 1_000_000)) base.totalToolsUsed = data.totalToolsUsed;
     if (Array.isArray(data.questClaimed)) {

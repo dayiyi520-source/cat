@@ -1,5 +1,5 @@
 import { LEVELS } from './campaign';
-import { canRotateTile, evaluate, linkedCells, score, tilePorts } from './rules';
+import { canRotateTile, evaluate, linkedCells, score, threeStarPar, tilePorts } from './rules';
 import type { Circuit, Level, ToolKind } from './rules';
 import {
   calendarDayDiff, CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, isItemUnlocked, isSkinUnlocked, refreshDaily,
@@ -96,6 +96,8 @@ export class GameSession {
   }
 
   get level(): Level { return this.working ?? this.staged ?? LEVELS[this.levelIndex]; }
+
+  get threeStarTarget(): number { return threeStarPar(this.level.par, this.level.id, !this.run); }
 
   get running(): boolean { return this.run !== null; }
 
@@ -297,7 +299,7 @@ export class GameSession {
     change.newlyEdges = this.circuit.edges.filter(([a, b]) => !prevEdgeKeys.has(`${Math.min(a, b)}-${Math.max(a, b)}`));
     if (this.circuit.solved && this.phase !== 'won') {
       this.phase = 'won';
-      this.earned = score(this.moves, this.level.par, this.usedHint);
+      this.earned = score(this.moves, this.threeStarTarget, this.usedHint);
       if (this.run) {
         this.run.streak += 1;
         this.run.best = Math.max(this.run.best, this.run.streak);
@@ -812,24 +814,63 @@ export class GameSession {
     seconds: number,
     moves: number,
     par: number,
-  ): { recordedOfficial: boolean; isNewDay: boolean } {
+  ): {
+    recordedOfficial: boolean;
+    isNewDay: boolean;
+    isNewRecord: boolean;
+    recordDeltaSeconds: number;
+    rewardType: 'first' | 'record' | 'cap' | 'none';
+    recordRewardsUsed: number;
+    recordRewardsCap: number;
+  } {
+    const cap = ECONOMY_WEIGHTS.power.arenaRecordDailyCap;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) {
-      return { recordedOfficial: false, isNewDay: false };
+      return {
+        recordedOfficial: false,
+        isNewDay: false,
+        isNewRecord: false,
+        recordDeltaSeconds: 0,
+        rewardType: 'none',
+        recordRewardsUsed: 0,
+        recordRewardsCap: cap,
+      };
     }
     const clampedSeconds = Math.max(0.1, Math.min(60, Math.round(seconds * 10) / 10));
     const safeMoves = Math.max(0, Math.round(moves));
     const safePar = Math.max(1, Math.round(par));
     const isFirstOfficial = !(this.progress.arenaDay === dayKey && this.progress.arenaBestSeconds !== null);
+    const sameDayRecords = (this.progress.arenaTopRecords ?? [])
+      .filter((entry) => entry.day === dayKey);
+    const prevFastest = sameDayRecords.length > 0
+      ? Math.min(...sameDayRecords.map((entry) => entry.seconds))
+      : (this.progress.arenaDay === dayKey ? this.progress.arenaBestSeconds : null);
 
     if (isFirstOfficial) {
       this.progress.arenaDay = dayKey;
       this.progress.arenaBestSeconds = clampedSeconds;
       this.progress.arenaBestMoves = safeMoves;
       this.progress.arenaBestPar = safePar;
+      this.progress.arenaRecordRewardCount = 0;
     }
 
-    const sameDayRecords = (this.progress.arenaTopRecords ?? [])
-      .filter((entry) => entry.day === dayKey);
+    const isNewRecord = !isFirstOfficial && prevFastest !== null && clampedSeconds < prevFastest;
+    const recordDeltaSeconds = isNewRecord && prevFastest !== null
+      ? Math.round((prevFastest - clampedSeconds) * 10) / 10
+      : 0;
+
+    let rewardType: 'first' | 'record' | 'cap' | 'none' = 'none';
+    if (isFirstOfficial) {
+      rewardType = 'first';
+    } else if (isNewRecord) {
+      const used = Math.max(0, this.progress.arenaRecordRewardCount ?? 0);
+      if (used < cap) {
+        this.progress.arenaRecordRewardCount = used + 1;
+        rewardType = 'record';
+      } else {
+        rewardType = 'cap';
+      }
+    }
+
     const nextEntry: ArenaRecordEntry = {
       day: dayKey,
       seconds: clampedSeconds,
@@ -843,7 +884,15 @@ export class GameSession {
 
     this.store();
     this.emit({ type: 'settings' });
-    return { recordedOfficial: isFirstOfficial, isNewDay: isFirstOfficial };
+    return {
+      recordedOfficial: isFirstOfficial,
+      isNewDay: isFirstOfficial,
+      isNewRecord,
+      recordDeltaSeconds,
+      rewardType,
+      recordRewardsUsed: Math.min(cap, this.progress.arenaRecordRewardCount ?? 0),
+      recordRewardsCap: cap,
+    };
   }
 
   shuffle(): boolean {

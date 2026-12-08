@@ -2355,15 +2355,20 @@ export class CanvasRenderer {
     const eff = core.getWeatherEffects();
     const effPct = Math.round(eff.efficiencyMultiplier * 100);
 
-    const dailyBorder = dailyCompleted ? '#34d399' : dailyChestReady ? '#fbbf24' : weeklyState.canClaim ? '#fde047' : '#60a5fa';
-    const dailyBg = dailyCompleted ? 'rgba(6, 78, 59, 0.88)' : dailyChestReady ? 'rgba(120, 53, 15, 0.9)' : 'rgba(16, 42, 72, 0.88)';
+    const dailyLocked = meta.cleared < 5;
+    const dailyBorder = dailyLocked ? '#64748b' : dailyCompleted ? '#34d399' : dailyChestReady ? '#fbbf24' : weeklyState.canClaim ? '#fde047' : '#60a5fa';
+    const dailyBg = dailyLocked ? 'rgba(16, 42, 72, 0.65)' : dailyCompleted ? 'rgba(6, 78, 59, 0.88)' : dailyChestReady ? 'rgba(120, 53, 15, 0.9)' : 'rgba(16, 42, 72, 0.88)';
+    ctx.save();
+    if (dailyLocked) ctx.globalAlpha = 0.72;
     this.fillRoundRect(ctx, dailyX, barY, dailyW, 30, 15, dailyBg, dailyBorder, 1.6);
     drawUiIcon(ctx, 'calendar', dailyX + 14, barY + 15, 13);
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = dailyLocked ? '#cbd5e1' : '#f8fafc';
     ctx.font = `800 11px ${FONT_FAMILY}`;
     ctx.fillText(core.t('dailyPill', { done: dailyCleared }), dailyX + 24, barY + 15.5, dailyW - 38);
-    if (dailyChestReady) {
+    if (dailyLocked) {
+      drawUiIcon(ctx, 'lock', dailyX + dailyW - 14, barY + 15, 12);
+    } else if (dailyChestReady) {
       const pulse = p.reducedMotion ? 1 : 0.5 + 0.5 * Math.sin(timeMs / 260);
       ctx.fillStyle = `rgba(253, 224, 71, ${0.55 + pulse * 0.45})`;
       ctx.beginPath();
@@ -2374,6 +2379,7 @@ export class CanvasRenderer {
       ctx.font = `900 11px ${FONT_FAMILY}`;
       drawUiIcon(ctx, 'check', dailyX + dailyW - 13, barY + 15, 10);
     }
+    ctx.restore();
     core.addRegion({ id: 'home-daily', x: dailyX - 2, y: barY - 2, w: dailyW + 4, h: 34, onTap: () => core.openDailyFeature() });
 
     const weatherBorder = weather.weather === 'rain' ? '#38bdf8' : weather.weather === 'snow' ? '#bae6fd' : weather.timeOfDay === 'night' ? '#a78bfa' : '#fbbf24';
@@ -2745,7 +2751,10 @@ export class CanvasRenderer {
       statX += statWidths[index] + statGap;
     });
 
-    // 5.3 Primary CTA (Daily Work Orders when incomplete; Continue Campaign when completed)
+    // 5.3 Primary CTA (Continue Campaign in early game < 5 cleared; Daily Work Orders when incomplete; Continue Campaign when completed)
+    const clearedCount = meta.cleared;
+    const isEarlyGame = clearedCount < 5;
+
     this.fillRoundRect(ctx, ctaX, ctaY + 4, ctaW, ctaH, 23, '#a33905');
     const ctaGrad = ctx.createLinearGradient(ctaX, ctaY, ctaX, ctaY + ctaH);
     ctaGrad.addColorStop(0, '#ffa933');
@@ -2754,25 +2763,45 @@ export class CanvasRenderer {
     this.fillRoundRect(ctx, ctaX, ctaY, ctaW, ctaH, 23, ctaGrad, '#fff6e3', 2.6);
     this.fillRoundRect(ctx, ctaX + 18, ctaY + 4, ctaW - 36, 12, 6, 'rgba(255,255,255,0.28)');
 
-    if (!dailyAllDone) {
-      const ctaText = core.t('homeDailyCta', { done: dailyCleared });
+    if (isEarlyGame) {
+      const ctaText = core.t('homeEarlyCampaignCta');
+      ctx.textAlign = 'center';
+      ctx.font = `900 18px ${FONT_FAMILY}`;
+      const ctaTextW = Math.min(ctaW - 60, ctx.measureText(ctaText).width);
+      const playIconX = this.vw / 2 - ctaTextW / 2 - 14;
+      this.drawHomeVectorIcon(ctx, 'play', playIconX, ctaY + ctaH / 2 + 0.5, 20);
+      this.drawOutlinedText(ctx, ctaText, this.vw / 2 + 10, ctaY + ctaH / 2 + 1, '#ffffff', '#7d2902', 3.4, ctaW - 56);
+      core.addRegion({ id: 'home-campaign', x: ctaX, y: ctaY, w: ctaW, h: ctaH + 5, onTap: () => core.playCampaign() });
+
+      // Secondary Entry below Primary CTA: Level Map
+      const subW = 196;
+      const subX = (this.vw - subW) / 2;
+      this.fillRoundRect(ctx, subX, subCtaY, subW, subCtaH, 13, 'rgba(15, 34, 58, 0.86)', '#38bdf8', 1.3);
+      this.drawHomeVectorIcon(ctx, 'levels', subX + 20, subCtaY + subCtaH / 2, 13);
+      ctx.textAlign = 'center';
+      ctx.font = `800 12px ${FONT_FAMILY}`;
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillText(core.t('levels'), this.vw / 2 + 7, subCtaY + subCtaH / 2 + 0.5, subW - 44);
+      core.addRegion({ id: 'home-levels-sub', x: subX, y: subCtaY, w: subW, h: subCtaH, onTap: () => core.openLevels() });
+    } else if (!dailyAllDone) {
+      const ctaText = core.t('dailyPill', { done: core.getDailyClearedCount() });
       ctx.textAlign = 'center';
       ctx.font = `900 18px ${FONT_FAMILY}`;
       const ctaTextW = Math.min(ctaW - 60, ctx.measureText(ctaText).width);
       const iconX = this.vw / 2 - ctaTextW / 2 - 14;
-      this.drawHomeVectorIcon(ctx, 'daily-progress', iconX, ctaY + ctaH / 2 + 0.5, 20, dailyCleared);
+      this.drawHomeVectorIcon(ctx, 'daily-progress', iconX, ctaY + ctaH / 2 + 0.5, 20);
       this.drawOutlinedText(ctx, ctaText, this.vw / 2 + 10, ctaY + ctaH / 2 + 1, '#ffffff', '#7d2902', 3.4, ctaW - 56);
       core.addRegion({ id: 'home-daily-cta', x: ctaX, y: ctaY, w: ctaW, h: ctaH + 5, onTap: () => core.openDailyFeature() });
 
-      // Secondary Entry below Primary CTA: Always-accessible Campaign stage button
+      // Secondary Entry below Primary CTA: Continue Campaign
       const subW = 196;
       const subX = (this.vw - subW) / 2;
-      this.fillRoundRect(ctx, subX, subCtaY, subW, subCtaH, 13, 'rgba(15, 34, 58, 0.86)', '#f59e0b', 1.3);
+      this.fillRoundRect(ctx, subX, subCtaY, subW, subCtaH, 13, 'rgba(15, 34, 58, 0.86)', '#38bdf8', 1.3);
       this.drawHomeVectorIcon(ctx, 'play', subX + 20, subCtaY + subCtaH / 2, 13);
       ctx.textAlign = 'center';
       ctx.font = `800 12px ${FONT_FAMILY}`;
-      ctx.fillStyle = '#fef3c7';
-      ctx.fillText(core.t('homeCampaignSub', { level: currentLvl }), this.vw / 2 + 7, subCtaY + subCtaH / 2 + 0.5, subW - 44);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillText(core.t('homeCampaignContinueCta'), this.vw / 2 + 7, subCtaY + subCtaH / 2 + 0.5, subW - 44);
       core.addRegion({ id: 'home-campaign', x: subX, y: subCtaY, w: subW, h: subCtaH, onTap: () => core.playCampaign() });
     } else {
       const ctaText = core.t('homeCampaignContinueCta');
@@ -2815,7 +2844,6 @@ export class CanvasRenderer {
     }
 
     // 6. Compact cartoon dock with progressive unlocks (Orders / Map / Repair / Workshop)
-    const clearedCount = meta.cleared;
     const dockItems: {
       id: string;
       iconKind: 'levels' | 'endless' | 'workshop' | 'daily-progress';
@@ -2823,7 +2851,7 @@ export class CanvasRenderer {
       unlockLevel: number;
       onTap: () => void;
     }[] = [
-      { id: 'home-orders', iconKind: 'daily-progress', label: core.t('homeOrdersLabel'), unlockLevel: 0, onTap: () => core.openDailyFeature() },
+      { id: 'home-orders', iconKind: 'daily-progress', label: core.t('homeOrdersLabel'), unlockLevel: 5, onTap: () => core.openDailyFeature() },
       { id: 'home-levels', iconKind: 'levels', label: core.t('levels'), unlockLevel: 0, onTap: () => core.openLevels() },
       { id: 'home-endless', iconKind: 'endless', label: core.t('endless'), unlockLevel: 8, onTap: () => core.startRun('endless') },
       { id: 'home-workshop', iconKind: 'workshop', label: core.t('workshop'), unlockLevel: core.workshopUnlockLevel, onTap: () => core.openWorkshop('house') },
@@ -3281,7 +3309,7 @@ export class CanvasRenderer {
     ctx.fillText(core.t('target'), 303, headTop + 14);
     ctx.fillStyle = '#ffe58d';
     ctx.font = `900 13px ${FONT_FAMILY}`;
-    ctx.fillText(`≤ ${level.par} 步`, 286, headTop + 32);
+    ctx.fillText(`≤ ${core.session.threeStarTarget} 步`, 286, headTop + 32);
 
     // 2. Status Bar (y: 130..164)
     this.fillRoundRect(ctx, 12, statusTop, 351, 34, 8, '#edf7ff', '#80acd1', 1.8);
@@ -7014,7 +7042,7 @@ export class CanvasRenderer {
     this.fillRoundRect(ctx, cardX + 14, y + 56, cardW - 28, 46, 10, '#ffffff', '#bfdbfe', 1.2);
     ctx.textAlign = 'center';
     ctx.fillStyle = info.hasOfficialToday && info.bestSeconds !== null ? '#92400e' : '#64748b';
-    ctx.font = `900 13.5px ${FONT_FAMILY}`;
+    ctx.font = `900 12.5px ${FONT_FAMILY}`;
     ctx.fillText(
       info.hasOfficialToday && info.bestSeconds !== null
         ? core.t('arenaEntryBest', {
@@ -7024,9 +7052,18 @@ export class CanvasRenderer {
           })
         : core.t('leaderboardArenaEmpty'),
       cardX + cardW / 2,
-      y + 79,
+      y + 70,
       cardW - 44,
     );
+    const rewardLeft = Math.max(0, info.recordRewardsCap - info.recordRewardsUsed);
+    const arenaRewardHint = !info.hasOfficialToday
+      ? core.t('arenaEntryRewardsFirst', { first: info.firstWinPower, rec: info.recordBreakPower })
+      : rewardLeft > 0
+        ? core.t('arenaEntryRewardsPractice', { rec: info.recordBreakPower, left: rewardLeft, cap: info.recordRewardsCap })
+        : core.t('arenaEntryRewardsMaxed');
+    ctx.fillStyle = !info.hasOfficialToday || rewardLeft > 0 ? '#b45309' : '#64748b';
+    ctx.font = `800 9.5px ${FONT_FAMILY}`;
+    ctx.fillText(arenaRewardHint, cardX + cardW / 2, y + 90, cardW - 40);
 
     this.fillRoundRect(ctx, cardX + 14, y + 114, cardW - 28, 40, 20, '#2563eb', '#1d4ed8', 1.4);
     ctx.fillStyle = '#ffffff';
@@ -8947,7 +8984,7 @@ export class CanvasRenderer {
           ]
         : [
             { k: core.t('thisMoves'), v: String(core.session.moves) },
-            { k: core.t('targetGoal'), v: `≤ ${core.session.level.par}` },
+            { k: core.t('targetGoal'), v: `≤ ${core.session.threeStarTarget}` },
             { k: core.t('best'), v: `${p.stars[core.session.levelIndex]}` },
           ];
     this.fillRoundRect(ctx, mx + 18, my + 222, mw - 36, 56, 10, '#e8f3fe', '#bcd7ef', 1.2);
@@ -9027,6 +9064,7 @@ export class CanvasRenderer {
       ctx.fillText(`${core.t('newBestRecord')}`, mx + mw / 2, my + 306);
     } else if (!isFail && !core.session.running) {
       const showDoubleBtn = core.canWatchDoubleCoins();
+      ctx.textAlign = 'center';
       ctx.fillStyle = '#8c5c19';
       ctx.font = `800 12px ${FONT_FAMILY}`;
       ctx.fillText(`${core.t('coinsEarned', { count: core.runCoinsEarned })}`, mx + (showDoubleBtn ? 110 : mw / 2), my + 300);
@@ -9037,7 +9075,16 @@ export class CanvasRenderer {
         ctx.fillText(core.doubleClaimLabel(), mx + 247, my + 299.5, 108);
         core.addRegion({ id: 'res-dbl', x: mx + 188, y: my + 284, w: 118, h: 30, onTap: () => { void core.claimDoubleCoins(); } });
       }
-      if (core.session.usedHint) {
+      const earned = core.session.earned || core.getAttemptStars();
+      const stepsDelta = Math.max(0, core.session.moves - core.session.threeStarTarget);
+      if (earned < 3 && stepsDelta > 0) {
+        ctx.fillStyle = '#b45309';
+        ctx.font = `800 11px ${FONT_FAMILY}`;
+        const gapText = core.session.usedHint
+          ? `${core.t('stepsToThreeStars', { count: stepsDelta })} · ${core.t('hintUsed')}`
+          : core.t('stepsToThreeStars', { count: stepsDelta });
+        ctx.fillText(gapText, mx + mw / 2, my + 324, mw - 36);
+      } else if (core.session.usedHint) {
         ctx.fillStyle = '#7691a6';
         ctx.font = `700 10.5px ${FONT_FAMILY}`;
         ctx.fillText(core.t('hintUsed'), mx + mw / 2, my + 324);
@@ -9185,16 +9232,16 @@ export class CanvasRenderer {
     const comp = core.getFriendComparison();
 
     ctx.fillStyle = '#1e4e78';
-    ctx.font = `900 28px ${FONT_FAMILY}`;
-    ctx.fillText(core.t('arenaSecondsUnit', { sec: secStr }), mx + mw / 2, my + 142);
+    ctx.font = `900 26px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('arenaSecondsUnit', { sec: secStr }), mx + mw / 2, my + 134);
 
     ctx.fillStyle = '#244f77';
-    ctx.font = `900 16px ${FONT_FAMILY}`;
-    ctx.fillText(core.localizedLevel(), mx + mw / 2, my + 172);
+    ctx.font = `900 15px ${FONT_FAMILY}`;
+    ctx.fillText(core.localizedLevel(), mx + mw / 2, my + 159);
 
     ctx.fillStyle = '#68849d';
-    ctx.font = `700 11px ${FONT_FAMILY}`;
-    ctx.fillText(core.t('arenaShareSeed', { seed }), mx + mw / 2, my + 194, mw - 32);
+    ctx.font = `700 10.5px ${FONT_FAMILY}`;
+    ctx.fillText(core.t('arenaShareSeed', { seed }), mx + mw / 2, my + 177, mw - 32);
 
     const thirdStat = isFriend && core.arenaFriendTarget?.seconds != null
       ? { k: '好友用时', v: `${core.arenaFriendTarget.seconds.toFixed(1)}s` }
@@ -9207,19 +9254,19 @@ export class CanvasRenderer {
       { k: core.t('arenaMovesParLabel'), v: `${moves} / ${par}` },
       thirdStat,
     ];
-    this.fillRoundRect(ctx, mx + 18, my + 212, mw - 36, 56, 10, '#e8f3fe', '#bcd7ef', 1.2);
+    this.fillRoundRect(ctx, mx + 18, my + 190, mw - 36, 52, 10, '#e8f3fe', '#bcd7ef', 1.2);
     winStats.forEach((st, i) => {
       const colW = (mw - 36) / 3;
       const cx = mx + 18 + colW * i + colW / 2;
       ctx.fillStyle = '#6b88a1';
-      ctx.font = `700 10.5px ${FONT_FAMILY}`;
-      ctx.fillText(st.k, cx, my + 227);
+      ctx.font = `700 10px ${FONT_FAMILY}`;
+      ctx.fillText(st.k, cx, my + 204);
       ctx.fillStyle = '#204d73';
-      ctx.font = `900 18px ${FONT_FAMILY}`;
-      ctx.fillText(st.v, cx, my + 250);
+      ctx.font = `900 17px ${FONT_FAMILY}`;
+      ctx.fillText(st.v, cx, my + 226);
     });
 
-    const noteY = my + 278;
+    const noteY = my + 250;
     const noteBg = comp
       ? comp.deltaSeconds <= 0 ? '#ecfdf5' : '#fffbeb'
       : core.arenaIsPracticeClear ? '#f1f5f9' : '#ecfdf5';
@@ -9236,11 +9283,67 @@ export class CanvasRenderer {
         : core.arenaIsPracticeClear && arenaInfo.bestSeconds !== null
           ? core.t('arenaPracticeNotice', { sec: arenaInfo.bestSeconds.toFixed(1) })
           : core.t('arenaOfficialSaved');
-    this.fillRoundRect(ctx, mx + 18, noteY, mw - 36, 46, 10, noteBg, noteBorder, 1.3);
+    this.fillRoundRect(ctx, mx + 18, noteY, mw - 36, 36, 9, noteBg, noteBorder, 1.2);
     ctx.fillStyle = noteColor;
-    ctx.font = `800 11.5px ${FONT_FAMILY}`;
+    ctx.font = `800 11px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
-    ctx.fillText(noteText, mx + mw / 2, noteY + 23.5, mw - 52);
+    ctx.fillText(noteText, mx + mw / 2, noteY + 18.5, mw - 52);
+
+    // Arena Power Reward & Rewarded-Video x2 Bar
+    const rewardY = my + 294;
+    const rewardH = 38;
+    const hasReward = core.runCoinsEarned > 0;
+    const showDoubleBtn = hasReward && core.canWatchDoubleCoins();
+    this.fillRoundRect(
+      ctx,
+      mx + 18,
+      rewardY,
+      mw - 36,
+      rewardH,
+      10,
+      hasReward ? '#fffbeb' : '#f8fafc',
+      hasReward ? '#f59e0b' : '#cbd5e1',
+      1.2,
+    );
+    if (hasReward) {
+      const tag = core.arenaRewardKind === 'first'
+        ? core.t('arenaFirstWinTag')
+        : core.t('arenaRecordBreakTag', { sec: core.arenaRecordDeltaSeconds.toFixed(1) });
+      const rewardLabel = core.doubleClaimed
+        ? `${core.t('coinsEarned', { count: core.runCoinsEarned })} · ${core.t('arenaRewardDoubledTag')}`
+        : `${core.t('coinsEarned', { count: core.runCoinsEarned })}（${tag}）`;
+      ctx.fillStyle = '#92400e';
+      ctx.font = `900 11.5px ${FONT_FAMILY}`;
+      if (showDoubleBtn) {
+        ctx.textAlign = 'left';
+        ctx.fillText(rewardLabel, mx + 28, rewardY + rewardH / 2 + 0.5, mw - 172);
+        const dblW = 120;
+        const dblH = 26;
+        const dblX = mx + mw - 24 - dblW;
+        const dblY = rewardY + (rewardH - dblH) / 2;
+        this.fillRoundRect(ctx, dblX, dblY, dblW, dblH, 13, '#ffd65c', '#d49425', 1.4);
+        ctx.fillStyle = '#71450f';
+        ctx.font = `800 10px ${FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(core.doubleClaimLabel(), dblX + dblW / 2, dblY + dblH / 2 + 0.5, dblW - 10);
+        core.addRegion({ id: 'res-dbl', x: dblX - 2, y: dblY - 2, w: dblW + 4, h: dblH + 4, onTap: () => { void core.claimDoubleCoins(); } });
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillText(rewardLabel, mx + mw / 2, rewardY + rewardH / 2 + 0.5, mw - 52);
+      }
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = core.arenaRewardKind === 'cap' ? '#b45309' : '#64748b';
+      ctx.font = `700 10.5px ${FONT_FAMILY}`;
+      const emptyRewardText = isFriend
+        ? core.t('arenaFriendNoRewardHint')
+        : core.arenaRewardKind === 'cap'
+          ? core.t('arenaRewardCapReached', { used: arenaInfo.recordRewardsUsed, cap: arenaInfo.recordRewardsCap })
+          : arenaInfo.fastestSeconds !== null
+            ? core.t('arenaPracticeTargetHint', { sec: arenaInfo.fastestSeconds.toFixed(1), coins: arenaInfo.recordBreakPower })
+            : core.t('arenaEntryRewardsFirst', { first: arenaInfo.firstWinPower, rec: arenaInfo.recordBreakPower });
+      ctx.fillText(emptyRewardText, mx + mw / 2, rewardY + rewardH / 2 + 0.5, mw - 48);
+    }
 
     const btnY = my + 344;
     const bw = 138;

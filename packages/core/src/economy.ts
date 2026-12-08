@@ -53,6 +53,9 @@ export const ECONOMY_WEIGHTS = {
     dailyStageWeight: 1.4,
     dailyStageBase: 6,
     dailyStageStep: 2,
+    arenaFirstWinBase: 18,
+    arenaRecordBreakBase: 10,
+    arenaRecordDailyCap: 3,
     weatherBonusMaxWeight: 0.25,
     doubleClaimMultiplier: 2,
   },
@@ -205,6 +208,13 @@ export function calculateDailyStageReward(stageIndex: number, weatherBonusPct = 
   const stage = Math.max(0, Math.min(2, Math.round(stageIndex)));
   const raw = (w.dailyStageBase + stage * w.dailyStageStep) * w.dailyStageWeight;
   return applyWeatherPowerWeight(Math.round(raw), weatherBonusPct);
+}
+
+export function calculateArenaStageReward(isFirstWin: boolean, isNewRecord: boolean): number {
+  const w = ECONOMY_WEIGHTS.power;
+  if (isFirstWin) return w.arenaFirstWinBase;
+  if (isNewRecord) return w.arenaRecordBreakBase;
+  return 0;
 }
 
 export function calculateDailyCompletionBonus(houseBonus: number): number {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { arenaSeedForDay, clearArenaLevelCache, generateArenaLevel, generateLevel } from '../packages/core/src/generate';
 import { evaluate, isRotatable, referenceRotations } from '../packages/core/src/rules';
 import { GameSession } from '../packages/core/src/session';
+import { GameCore } from '../apps/web/src/GameCore';
 import { parseChallengeQuery } from '../apps/web/src/PlatformAdapter';
 import {
   buildExponentialCurve, calculateCampaignStageReward, calculateDailyStageReward, calculateEndlessStageReward,
@@ -780,6 +781,8 @@ test('daily 60s arena seeds are deterministic per day, cached safely, and lock o
   const session = new GameSession(defaultProgress(), () => {});
   const first = session.recordArenaOfficialResult('2026-12-05', 18.4, 9, 8);
   assert.equal(first.recordedOfficial, true);
+  assert.equal(first.rewardType, 'first');
+  assert.equal(first.isNewRecord, false);
   assert.equal(session.progress.arenaDay, '2026-12-05');
   assert.equal(session.progress.arenaBestSeconds, 18.4);
   assert.equal(session.progress.arenaBestMoves, 9);
@@ -787,31 +790,49 @@ test('daily 60s arena seeds are deterministic per day, cached safely, and lock o
 
   const practice = session.recordArenaOfficialResult('2026-12-05', 12.1, 8, 8);
   assert.equal(practice.recordedOfficial, false, 'repeat clear same day does not overwrite official best');
+  assert.equal(practice.isNewRecord, true);
+  assert.equal(practice.recordDeltaSeconds, 6.3);
+  assert.equal(practice.rewardType, 'record');
+  assert.equal(practice.recordRewardsUsed, 1);
   assert.equal(session.progress.arenaBestSeconds, 18.4);
   assert.equal(session.progress.arenaBestMoves, 9);
   assert.equal(session.progress.arenaTopRecords.length, 2);
   assert.equal(session.progress.arenaTopRecords[0]!.seconds, 12.1);
 
-  session.recordArenaOfficialResult('2026-12-05', 15.0, 9, 8);
+  const slower = session.recordArenaOfficialResult('2026-12-05', 15.0, 9, 8);
+  assert.equal(slower.isNewRecord, false);
+  assert.equal(slower.rewardType, 'none');
   session.recordArenaOfficialResult('2026-12-05', 22.0, 11, 8);
   assert.equal(session.progress.arenaTopRecords.length, 3);
   assert.deepEqual(session.progress.arenaTopRecords.map((r) => r.seconds), [12.1, 15.0, 18.4]);
 
-  // Next calendar day allows a new official result
+  // Additional record breaks respect daily cap (3/day)
+  assert.equal(session.recordArenaOfficialResult('2026-12-05', 11.0, 8, 8).rewardType, 'record');
+  assert.equal(session.recordArenaOfficialResult('2026-12-05', 10.0, 8, 8).rewardType, 'record');
+  const capped = session.recordArenaOfficialResult('2026-12-05', 9.0, 8, 8);
+  assert.equal(capped.isNewRecord, true);
+  assert.equal(capped.rewardType, 'cap');
+  assert.equal(session.progress.arenaRecordRewardCount, 3);
+
+  // Next calendar day allows a new official result and resets daily record-break quota
   const nextDay = session.recordArenaOfficialResult('2026-12-06', 21.7, 10, 8);
   assert.equal(nextDay.recordedOfficial, true);
+  assert.equal(nextDay.rewardType, 'first');
+  assert.equal(nextDay.recordRewardsUsed, 0);
   assert.equal(session.progress.arenaDay, '2026-12-06');
   assert.equal(session.progress.arenaBestSeconds, 21.7);
   assert.equal(session.progress.arenaTopRecords.length, 1);
+  assert.equal(session.recordArenaOfficialResult('2026-12-06', 19.5, 9, 8).rewardType, 'record');
 
-  // parseProgress preserves and validates arena official & top3 fields
+  // parseProgress preserves and validates arena official, top3, and record reward count fields
   const parsed = parseProgress(JSON.stringify(session.progress));
   assert.equal(parsed.arenaDay, '2026-12-06');
   assert.equal(parsed.arenaBestSeconds, 21.7);
   assert.equal(parsed.arenaBestMoves, 10);
   assert.equal(parsed.arenaBestPar, 8);
-  assert.equal(parsed.arenaTopRecords.length, 1);
-  assert.equal(parsed.arenaTopRecords[0]!.seconds, 21.7);
+  assert.equal(parsed.arenaTopRecords.length, 2);
+  assert.equal(parsed.arenaTopRecords[0]!.seconds, 19.5);
+  assert.equal(parsed.arenaRecordRewardCount, 1);
 });
 
 test('parseChallengeQuery extracts seed/seconds/moves from URL strings and WeChat query objects safely', () => {
@@ -872,5 +893,57 @@ test('rule-changing tech nodes alter move cost and daily stage 3 shard payout', 
   assert(bonus > 0);
   assert.equal(session.progress.gearShards - shardsBefore, 2, 'daily 3rd order awards base 1 + collector 1 gear shards');
 });
+
+test('first daily order provides gentle 4x4 starter experience with zero hazards and generous steps', () => {
+  const store = new Map<string, string>();
+  const adapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k: string, v: string) => { store.set(k, v); return true; },
+    loadData: (k: string) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+    shareChallenge: async () => false,
+  };
+  const game = new GameCore(adapter as never);
+  game.ready = true;
+  for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
+
+  // Test across multiple calendar days
+  for (const day of ['2026-12-01', '2026-12-05', '2026-12-10', '2026-12-25']) {
+    (adapter as { getDayKey: () => string }).getDayKey = () => day;
+    game.startRun('daily');
+    assert.equal(game.session.mode, 'daily');
+    assert.equal(game.session.level.size, 4, `${day} daily stage 0 is 4x4`);
+    assert(game.session.level.goals.length <= 2, `${day} daily stage 0 has 1-2 bulbs`);
+    assert.equal(game.runModifier, 'none', `${day} daily stage 0 has no tight/crowded modifier`);
+    assert.equal(game.session.level.tiles.some((t) => t.kind === 'rock'), false, `${day} has no rocks`);
+    assert.equal(game.session.level.tiles.some((t) => t.kind === 'pit'), false, `${day} has no pits`);
+    assert.equal(game.session.level.tiles.some((t) => t.locked), false, `${day} has no locked wires`);
+    assert.equal(game.session.level.tiles.some((t) => t.switchId !== undefined), false, `${day} has no switches`);
+    assert(
+      (game.session.stepLimit ?? 0) >= game.session.level.reference + 8,
+      `${day} has generous step allowance: limit=${game.session.stepLimit} ref=${game.session.level.reference}`,
+    );
+    game.openHome();
+  }
+});
+
 
 

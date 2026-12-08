@@ -9,7 +9,7 @@ const zh = {
   storageError: '当前环境无法保存进度', hintError: '提示暂不可用，请重试',
   backBoard: '返回棋盘', close: '关闭', repairComplete: '电路全通啦', townComplete: '全城大停电解除！',
   levelNumber: '第 {level} 关', thisMoves: '本次步数', best: '历史最佳', starUnit: '星',
-  hintUsed: '已用提示', tryAgain: '再玩一次', next: '下一关', backLevels: '返回选关',
+  hintUsed: '已用提示', stepsToThreeStars: '还差 {count} 步得三星', tryAgain: '再玩一次', next: '下一关', backLevels: '返回选关',
   sound: '游戏音效', motion: '减少动效', on: '开启', off: '关闭', backGame: '返回游戏',
   initialSkin: '默认样式', starPrice: '{count} 颗星',
   skinLocked: '需 {count} 颗星', selected: '使用中', locked: '未解锁',
@@ -384,6 +384,7 @@ const zh = {
   townDistrictPowering: '第 {n} 街区 · 正在送电',
   townDistrictAllLit: '全城 4 街区 · 已点亮',
   homeDailyCta: '今日工单 {done}/3',
+  homeEarlyCampaignCta: '继续主线闯关',
   homeCampaignContinueCta: '继续主线',
   homeCampaignSub: '主线第 {level} 关',
   homeDailySupplySub: '今日补给',
@@ -472,6 +473,15 @@ const zh = {
   arenaMovesVs1Same: '步数持平',
   arenaMovesVs1More: '多 +{n} 步',
   arenaMovesVs1Less: '少 {n} 步',
+  arenaFirstWinTag: '每日首胜',
+  arenaRecordBreakTag: '破纪录 -{sec}秒',
+  arenaRewardDoubledTag: '已双倍',
+  arenaRewardCapReached: '刷新最快！今日破纪录奖励已领满 ({used}/{cap})',
+  arenaPracticeTargetHint: '再破最快 ({sec}秒) 可再获 +{coins} 电量',
+  arenaFriendNoRewardHint: '好友同图纯比拼 · 每日擂台可领首胜电量',
+  arenaEntryRewardsFirst: '今日首胜 +{first} 电量 · 破纪录 +{rec} 电量（可视频×2）',
+  arenaEntryRewardsPractice: '首胜已领 · 再破最快纪录 +{rec} 电量（剩余 {left}/{cap}）',
+  arenaEntryRewardsMaxed: '今日首胜与破纪录奖励已全额领完',
 } as const;
 
 export type TextKey = keyof typeof zh;

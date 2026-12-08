@@ -117,6 +117,26 @@ test('campaign 1-80 global difficulty curve progresses continuously and L61-80 c
     assert(LEVELS[i].goals.length <= 2, `L${i + 1} <= 2 bulbs`);
     assert.equal(LEVELS[i].tiles.some((t) => t.kind === 'rock' || t.kind === 'pit' || t.locked), false);
   }
+
+  // L21-23 progressive obstacle decoupling:
+  // L21 introduces 5x5 + pit ONLY (no rocks or locked wires)
+  const l21 = LEVELS[20];
+  assert(l21.tiles.some((t) => t.kind === 'pit'), 'L21 introduces pit');
+  assert.equal(l21.tiles.some((t) => t.kind === 'rock'), false, 'L21 has no rocks');
+  assert.equal(l21.tiles.some((t) => t.locked), false, 'L21 has no locked wires');
+
+  // L22 combines pit + rock (no locked wires yet)
+  const l22 = LEVELS[21];
+  assert(l22.tiles.some((t) => t.kind === 'pit'), 'L22 has pit');
+  assert(l22.tiles.some((t) => t.kind === 'rock'), 'L22 has rock');
+  assert.equal(l22.tiles.some((t) => t.locked), false, 'L22 has no locked wires');
+
+  // L23 combines all three (pit + rock + locked)
+  const l23 = LEVELS[22];
+  assert(l23.tiles.some((t) => t.kind === 'pit'), 'L23 has pit');
+  assert(l23.tiles.some((t) => t.kind === 'rock'), 'L23 has rock');
+  assert(l23.tiles.some((t) => t.locked), 'L23 has locked wire');
+
   for (let i = 0; i < 25; i++) {
     assert.equal(LEVELS[i].tiles.some((t) => t.switchId !== undefined), false, `L${i + 1} has no switches yet`);
   }

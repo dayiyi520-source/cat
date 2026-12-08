@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LEVELS } from '../packages/core/src/campaign';
-import { BASE_MASK, canRotateTile, evaluate, isRotatable, referenceRotations, rotateMask, score, turnsToMask, turnsToTileRotation } from '../packages/core/src/rules';
+import { BASE_MASK, canRotateTile, evaluate, isRotatable, referenceRotations, rotateMask, score, threeStarPar, turnsToMask, turnsToTileRotation } from '../packages/core/src/rules';
 import { GameSession } from '../packages/core/src/session';
 import { ECONOMY_COSTS } from '../packages/core/src/economy';
 import { CAT_ACCESSORIES, CAT_POSES, defaultProgress, parseProgress, loadProgress, saveProgress, SKINS } from '../packages/core/src/save';
@@ -60,7 +60,7 @@ test('all 80 campaign boards start unsolved, have a validated solution and corre
     session.subscribe((change) => { if (change.type === 'win') wins++; });
     finish(session);
     assert.equal(session.phase, 'won', `Playable solution ${level.id}`);
-    assert.equal(session.earned, score(session.moves, level.par, false));
+    assert.equal(session.earned, score(session.moves, session.threeStarTarget, false));
     assert.equal(wins, 1, `One completion event ${level.id}`);
     assert.equal(session.rotate(level.source), false);
     if (level.par < level.reference) {
@@ -130,6 +130,20 @@ test('star boundaries, hint cap, retained best result and unlocking', () => {
   session.usedHint = true;
   finish(session);
   assert.equal(session.progress.stars[0], 3);
+
+  // First 10 campaign levels relax 3-star threshold to par + 2; level 11+ uses exact par
+  assert.equal(threeStarPar(LEVELS[0].par, 1, true), LEVELS[0].par + 2);
+  assert.equal(threeStarPar(LEVELS[9].par, 10, true), LEVELS[9].par + 2);
+  assert.equal(threeStarPar(LEVELS[10].par, 11, true), LEVELS[10].par);
+  assert.equal(threeStarPar(LEVELS[0].par, 1, false), LEVELS[0].par);
+  const relaxed = new GameSession(unlocked());
+  relaxed.load(0);
+  assert.equal(relaxed.threeStarTarget, relaxed.level.par + 2);
+  assert.equal(score(relaxed.level.par + 2, relaxed.threeStarTarget, false), 3);
+  assert.equal(score(relaxed.level.par + 3, relaxed.threeStarTarget, false), 2);
+  relaxed.load(10);
+  assert.equal(relaxed.threeStarTarget, relaxed.level.par);
+  assert.equal(score(relaxed.level.par + 1, relaxed.threeStarTarget, false), 2);
 });
 
 test('SAT hints find feasible solutions without auto-rotating, and stale hints are discarded', () => {
@@ -279,8 +293,10 @@ test('generated campaign levels follow each region profile', () => {
 
 test('locked wires, insulated bridges, linked groups and cat cosmetics work end-to-end', () => {
   const session = new GameSession(unlocked());
-  // Locked level (Region 2 level 21)
-  session.load(20);
+  // Locked level
+  const lockedLevelIdx = LEVELS.findIndex((lvl) => lvl.tiles.some((t) => t.locked));
+  assert(lockedLevelIdx >= 0, 'Campaign has locked levels');
+  session.load(lockedLevelIdx);
   const lockedIdx = session.level.tiles.findIndex((t) => t.locked);
   assert(lockedIdx >= 0);
   assert.equal(session.rotate(lockedIdx), false);
@@ -355,11 +371,13 @@ test('goBack returns to origin screen (home vs game) and tactical tools modify w
   assert.equal(LEVELS[pitLevelIdx].tiles[pitCell].kind, 'pit');
 
   // Wrench locked & linkGroup
-  session.load(20);
+  const lockedToolLevelIdx = LEVELS.findIndex((lvl) => lvl.tiles.some((t) => t.locked));
+  assert(lockedToolLevelIdx >= 0, 'Campaign has locked levels');
+  session.load(lockedToolLevelIdx);
   const lockedCell = session.level.tiles.findIndex((t) => t.locked);
   assert.equal(session.useTool('wrench', lockedCell), true);
   assert.equal(session.level.tiles[lockedCell].locked, false);
-  assert.equal(LEVELS[20].tiles[lockedCell].locked, true);
+  assert.equal(LEVELS[lockedToolLevelIdx].tiles[lockedCell].locked, true);
 
   // Buying tools requires coins
   assert.equal(session.buyTool('drill'), false);

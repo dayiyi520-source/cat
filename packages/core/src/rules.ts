@@ -346,7 +346,12 @@ export function referenceRotations(level: Level): number[] {
   return level.tiles.map((tile) => tile.required ? tile.solution : tile.initial);
 }
 
-export function score(moves: number, par: number, usedHint: boolean): number {
-  const earned = moves <= par ? 3 : moves <= Math.ceil(1.5 * par) ? 2 : 1;
+export function threeStarPar(par: number, levelId?: number, isCampaign = true): number {
+  return isCampaign && levelId !== undefined && levelId >= 1 && levelId <= 10 ? par + 2 : par;
+}
+
+export function score(moves: number, par: number, usedHint: boolean, tutorialSlack = 0): number {
+  const starTarget = par + Math.max(0, tutorialSlack);
+  const earned = moves <= starTarget ? 3 : moves <= Math.ceil(1.5 * starTarget) ? 2 : 1;
   return usedHint ? Math.min(2, earned) : earned;
 }

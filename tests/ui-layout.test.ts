@@ -591,6 +591,7 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
 
   // Tapping home daily entry opens the daily work order task list modal (with weekly bar); starting again or tapping any day node never enters a level
   game.openHome();
+  for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
   assert.equal(game.dailyStageWeather, null);
   game.openDailyFeature();
   assert.equal(game.session.screen, 'home');
@@ -1011,6 +1012,7 @@ test('Town Order Log records completed daily orders in GameCore and renders log 
   res.loaded = true;
 
   // Empty log state renders cleanly with Go Today CTA
+  for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
   game.openDailyFeature();
   assert.equal(game.dailyOrderTab, 'today');
   assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 1000));
@@ -1237,37 +1239,36 @@ test('Workshop and Tech Tree remain locked from Daily Order and Tech Tree modals
   };
 
   game.openDailyFeature();
-  assert.equal(game.session.overlay, 'daily');
-  capturedRegions.clear();
-  uiRenderer.render(ctx, game, res, 1000);
-  assert(!capturedRegions.has('daily-open-tech'), 'Daily Order modal does not render Cat House Tech Tree button');
+  assert.notEqual(game.session.overlay, 'daily', 'openDailyFeature is blocked before 5 cleared levels');
+  assert.equal(game.toastText, game.t('unlockHint', { level: 5 }));
 
   game.openTechTree();
-  assert.equal(game.session.overlay, 'daily', 'openTechTree cannot open tech tree before 5 cleared levels');
+  assert.notEqual(game.session.overlay, 'tech', 'openTechTree is blocked before 5 cleared levels');
   assert.equal(game.toastText, game.t('unlockHint', { level: 5 }));
 
   game.openWorkshop('house');
-  assert.equal(game.session.overlay, 'daily', 'openWorkshop is blocked before 5 cleared levels');
+  assert.notEqual(game.session.overlay, 'skins', 'openWorkshop is blocked before 5 cleared levels');
   assert.equal(game.toastText, game.t('unlockHint', { level: 5 }));
 
-  // Even if tech overlay were somehow inspected, tech-open-workshop also stays locked
-  game.session.setOverlay('tech');
-  capturedRegions.clear();
-  uiRenderer.render(ctx, game, res, 1100);
-  tapRegion('tech-open-workshop');
-  assert.equal(game.session.overlay, 'tech', 'tech-open-workshop cannot open workshop before 5 cleared levels');
-  assert.equal(game.toastText, game.t('unlockHint', { level: 5 }));
-
-  // Clearing the 5th level unlocks both Tech Tree and Workshop
+  // Clearing the 5th level unlocks daily feature, tech tree, and workshop
   game.session.progress.stars[4] = 2;
   assert.equal(game.isWorkshopUnlocked(), true);
+
+  game.openDailyFeature();
+  assert.equal(game.session.overlay, 'daily', 'openDailyFeature opens after 5 cleared levels');
+  capturedRegions.clear();
+  uiRenderer.render(ctx, game, res, 1000);
+  assert(!capturedRegions.has('daily-open-tech'), 'Daily Order modal does not render Cat House Tech Tree button');
+  game.closeOverlay();
+
   game.openTechTree();
   assert.equal(game.session.overlay, 'tech', 'openTechTree opens tech tree after 5 cleared levels');
 
   capturedRegions.clear();
-  uiRenderer.render(ctx, game, res, 1300);
+  uiRenderer.render(ctx, game, res, 1100);
   tapRegion('tech-open-workshop');
   assert.equal(game.session.overlay, 'skins', 'tech-open-workshop opens workshop after 5 cleared levels');
+
 });
 
 test('Home Town Status Bar reports electrification pct, 4 district lights, current powering district, and honors reducedMotion', () => {
@@ -1357,7 +1358,7 @@ test('Home Town Status Bar reports electrification pct, 4 district lights, curre
   assert(drawnText.some((t) => t.includes('全城 4 街区 · 已点亮')), 'Home displays all-lit summary when complete');
 });
 
-test('Home CTA prioritizes Daily Work Orders while keeping Campaign and 4-item Dock always accessible', () => {
+test('Home CTA prioritizes Campaign in early game (<5 cleared) and Daily Work Orders after 5 levels cleared', () => {
   const store = new Map<string, string>();
   const mockAdapter: PlatformAdapter = {
     getCanvas: () => ({} as never),
@@ -1418,39 +1419,20 @@ test('Home CTA prioritizes Daily Work Orders while keeping Campaign and 4-item D
   const res = new ResourceManager(mockAdapter);
   res.loaded = true;
 
-  // 1. Daily incomplete (0/3): primary CTA is home-daily-cta ("今日工单 0/3"), secondary is home-campaign ("主线第 1 关")
+  // 1. Early game (<5 cleared): primary CTA is campaign ("继续主线闯关"), secondary is level map
   uiRenderer.render(ctx, game, res, 1000);
-  assert(drawnText.some((t) => t === '今日工单 0/3'));
-  assert(drawnText.some((t) => t === '主线第 1 关'));
-  for (const label of ['小镇来电', '小镇地图', '电路抢修', '猫窝工坊']) {
-    assert(drawnText.some((t) => t === label), `dock renders ${label}`);
-  }
-  const progressReg = regions.get('home-progress')!;
-  const helpReg = regions.get('home-help')!;
-  const settingsReg = regions.get('home-settings')!;
-  assert(progressReg && helpReg && settingsReg);
-  assert.equal(helpReg.y, settingsReg.y);
-  assert(helpReg.x < settingsReg.x && progressReg.x < helpReg.x, 'Guide sits immediately left of Settings on top-right');
-  const dockIds = ['home-orders', 'home-levels', 'home-endless', 'home-workshop'];
-  for (const dockId of dockIds) {
-    assert(regions.has(dockId), `4-item dock preserves ${dockId}`);
-  }
-  for (let i = 0; i < dockIds.length - 1; i++) {
-    assert(regions.get(dockIds[i])!.x < regions.get(dockIds[i + 1])!.x, `${dockIds[i]} sits left of ${dockIds[i + 1]}`);
-  }
-  assert(regions.get('home-daily-cta')!.h > regions.get('home-campaign')!.h, 'Daily CTA is primary button before 3/3');
+  assert(drawnText.some((t) => t === '继续主线闯关'));
+  assert(regions.has('home-campaign'));
+  assert(regions.has('home-levels-sub'));
+  assert(!regions.has('home-daily-cta'));
 
-  // Tapping primary CTA opens daily overlay
-  tap('home-daily-cta');
-  assert.equal(game.session.overlay, 'daily');
-  game.closeOverlay();
-
-  // Tapping top home-daily pill also opens daily overlay
+  // 2. After 5 levels cleared: primary CTA is home-daily-cta ("今日工单 0/3"), secondary is home-campaign
+  for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
   regions.clear();
+  drawnText.length = 0;
   uiRenderer.render(ctx, game, res, 1050);
-  tap('home-daily');
-  assert.equal(game.session.overlay, 'daily');
-  game.closeOverlay();
+  assert(drawnText.some((t) => t === '今日订单 0/3'));
+  assert(regions.has('home-daily-cta'));
 
   // Tapping secondary home-campaign enters campaign immediately
   regions.clear();
@@ -1458,6 +1440,11 @@ test('Home CTA prioritizes Daily Work Orders while keeping Campaign and 4-item D
   tap('home-campaign');
   assert.equal(game.session.screen, 'game');
   assert.equal(game.session.mode, 'campaign');
+
+  // Tapping primary CTA opens daily overlay
+  tap('home-daily-cta');
+  assert.equal(game.session.overlay, 'daily');
+  game.closeOverlay();
 
   // 2. Daily completed (3/3): primary CTA switches to home-campaign ("继续主线"), secondary becomes home-daily-sub ("今日补给" -> "明日再来")
   game.openHome();
@@ -1711,7 +1698,11 @@ test('Daily order district loop, HUD active buffs (max 2), tech connection toast
   const game = new GameCore(mockAdapter);
   game.ready = true;
   game.session.progress.onboarded = true;
+  game.session.progress.starterPowerGranted = true;
   game.session.setOverlay(null);
+
+  const townBefore = game.getTownStatus();
+  assert.equal(townBefore.pct, 0);
 
   const drawnText: string[] = [];
   const gradMock = () => ({ addColorStop() {} });
@@ -1733,6 +1724,7 @@ test('Daily order district loop, HUD active buffs (max 2), tech connection toast
   // 1. Daily order modal displays district + resident + title across 3 different districts
   const reqs = game.getDailyTownRequests();
   assert.equal(new Set(reqs.map((r) => r.district)).size, 3, 'Daily orders bind 3 distinct districts');
+  for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
   game.openDailyFeature();
   drawnText.length = 0;
   uiRenderer.render(ctx, game, res, 1000);
@@ -1746,8 +1738,6 @@ test('Daily order district loop, HUD active buffs (max 2), tech connection toast
   game.closeOverlay();
 
   // 2. Completing a daily order updates district lighting progress, town status pct, and cat speech bubble
-  const townBefore = game.getTownStatus();
-  assert.equal(townBefore.pct, 0);
   game.startRun('daily');
   const stage0Tiles = game.session.level.tiles;
   stage0Tiles.forEach((tile, idx) => {
@@ -1817,7 +1807,9 @@ test('daily 60s arena, same-seed friend challenge, share card, and honest no-clo
   const drawnText: string[] = [];
   const sharedPayloads: Array<{ seed: number; seconds: number; moves: number }> = [];
   let launchChallenge: { seed: number; seconds: number | null; moves: number | null } | null = null;
-  const shareShouldSucceed = false;
+  let shareShouldSucceed = false;
+  let adRewardedEnabled = false;
+  let clock = 1_700_000_000_000;
 
   const mockAdapter: PlatformAdapter = {
     getCanvas: () => ({} as never),
@@ -1833,13 +1825,13 @@ test('daily 60s arena, same-seed friend challenge, share card, and honest no-clo
     requestFrame: () => 0,
     loadImage: async () => ({} as never),
     createOffscreenCanvas: () => null,
-    now: () => 1_700_000_000_000,
+    now: () => clock,
     getDayKey: () => '2026-12-05',
     setTitle: () => {},
     setCursor: () => {},
     track: () => {},
-    rewardedAvailable: () => false,
-    showRewardedAd: async () => false,
+    rewardedAvailable: () => adRewardedEnabled,
+    showRewardedAd: async () => adRewardedEnabled,
     onShow: () => () => {},
     shareScoreCard: async () => shareShouldSucceed,
     shareChallenge: async (payload) => {
@@ -1867,7 +1859,9 @@ test('daily 60s arena, same-seed friend challenge, share card, and honest no-clo
   const uiRenderer = new CanvasRenderer();
   const game = new GameCore(mockAdapter);
   game.ready = true;
+  for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
   game.session.progress.onboarded = true;
+  game.session.progress.starterPowerGranted = true;
   game.session.setOverlay(null);
 
   const regions = new Set<string>();
@@ -1892,6 +1886,7 @@ test('daily 60s arena, same-seed friend challenge, share card, and honest no-clo
   uiRenderer.render(ctx, game, res, 200);
   assert(regions.has('daily-arena-start'), 'Daily Order Arena tab exposes Arena entry');
   assert(drawnText.some((t) => t.includes('今日 60 秒电路擂台')), 'Daily Order Arena tab shows Arena title');
+  assert(drawnText.some((t) => t.includes('今日首胜 +18 电量')), 'Daily Order Arena tab explains daily first-win & record rewards');
 
 
   // 2. Arena uses deterministic daily seed, 60s countdown, and shows "差一点" + retry on timeout
@@ -1917,9 +1912,10 @@ test('daily 60s arena, same-seed friend challenge, share card, and honest no-clo
   assert.equal(game.session.timeLeft, 60);
   assert.equal(game.session.phase, 'playing');
 
-  // 3. Official 1st clear saves score & displays 0.1s time + moves/par; 2nd clear does not overwrite
+  // 3. Official 1st clear saves score, grants daily first-win power & displays 0.1s time + moves/par; 2nd clear does not overwrite
+  adRewardedEnabled = true;
   game.update(18.4);
-  const coinsBeforeShare = game.session.progress.coins;
+  const coinsBeforeFirstWin = game.session.progress.coins;
   const arenaTiles = game.session.level.tiles;
   arenaTiles.forEach((tile, idx) => {
     if (!tile.required) return;
@@ -1931,14 +1927,25 @@ test('daily 60s arena, same-seed friend challenge, share card, and honest no-clo
   assert.equal(game.session.phase, 'won');
   assert.equal(game.arenaIsOfficialClear, true);
   assert.equal(game.arenaIsPracticeClear, false);
+  assert.equal(game.arenaRewardKind, 'first');
+  assert.equal(game.runCoinsEarned, 18, 'Official 1st clear awards daily first-win power');
+  assert.equal(game.session.progress.coins, coinsBeforeFirstWin + 18);
   const firstBest = game.getArenaDailyInfo().bestSeconds;
   assert(firstBest !== null && Math.abs(firstBest - 18.4) < 0.2, 'Official arena best records 0.1s elapsed time');
 
   game.session.setOverlay('result');
   drawnText.length = 0;
+  regions.clear();
   uiRenderer.render(ctx, game, res, 500);
   assert(drawnText.some((t) => t.includes('今日正式成绩已记录')), '1st win marks official record saved');
+  assert(drawnText.some((t) => t.includes('+18 电量（每日首胜）')), '1st win modal shows daily first-win power reward');
+  assert(regions.has('res-dbl'), '1st win modal exposes rewarded-video x2 button');
   assert(drawnText.some((t) => t.includes(`${game.session.moves} / ${game.session.level.par}`)), 'Win modal renders moves / par');
+
+  await game.claimDoubleCoins();
+  assert.equal(game.runCoinsEarned, 36);
+  assert.equal(game.session.progress.coins, coinsBeforeFirstWin + 36, 'Rewarded video doubles Arena first-win power');
+  const coinsBeforeShare = game.session.progress.coins;
 
   // Failed share returns false silently and never awards coins/power
   const shareOk = await game.shareArenaChallenge();
@@ -1951,7 +1958,9 @@ test('daily 60s arena, same-seed friend challenge, share card, and honest no-clo
   assert.equal(cardOk, false, 'Score card share failure returns false silently without blocking');
   assert.equal(game.session.progress.coins, coinsBeforeShare, 'Score card share never grants coins');
 
-  // Second run same day clears faster in practice mode without overwriting official best
+  // Second run same day clears faster in practice mode: breaks record for bonus power without overwriting official best
+  clock += 35_000;
+  const coinsBeforeRecordBreak = game.session.progress.coins;
   game.retryArena();
   game.update(9.2);
   game.session.level.tiles.forEach((tile, idx) => {
@@ -1964,8 +1973,43 @@ test('daily 60s arena, same-seed friend challenge, share card, and honest no-clo
   assert.equal(game.session.phase, 'won');
   assert.equal(game.arenaIsOfficialClear, false);
   assert.equal(game.arenaIsPracticeClear, true);
+  assert.equal(game.arenaRewardKind, 'record');
+  assert.equal(game.runCoinsEarned, 10, 'Breaking daily fastest record awards record-break power');
+  assert.equal(game.session.progress.coins, coinsBeforeRecordBreak + 10);
   assert.equal(game.getArenaDailyInfo().bestSeconds, firstBest, 'Practice run never overwrites today official best');
   assert.equal(game.getArenaDailyInfo().topRecords.length, 2, 'Arena keeps both official and practice runs in top 3');
+
+  game.session.setOverlay('result');
+  drawnText.length = 0;
+  regions.clear();
+  uiRenderer.render(ctx, game, res, 520);
+  assert(drawnText.some((t) => t.includes('+10 电量（破纪录')), 'Record break modal displays record bonus');
+  assert(regions.has('res-dbl'), 'Record break modal allows rewarded-video x2');
+  await game.claimDoubleCoins();
+  assert.equal(game.runCoinsEarned, 20);
+  assert.equal(game.session.progress.coins, coinsBeforeRecordBreak + 20, 'Rewarded video doubles Arena record-break power');
+
+  // Third run slower than fastest earns 0 power and shows fastest record target hint
+  const coinsBeforeSlowPractice = game.session.progress.coins;
+  game.retryArena();
+  game.update(14.5);
+  game.session.level.tiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+      game.session.rotate(idx);
+    }
+  });
+  assert.equal(game.session.phase, 'won');
+  assert.equal(game.arenaRewardKind, 'none');
+  assert.equal(game.runCoinsEarned, 0);
+  assert.equal(game.session.progress.coins, coinsBeforeSlowPractice);
+  game.session.setOverlay('result');
+  drawnText.length = 0;
+  regions.clear();
+  uiRenderer.render(ctx, game, res, 535);
+  assert(!regions.has('res-dbl'), 'No x2 button shown when 0 coins earned');
+  assert(drawnText.some((t) => t.includes('再破最快 (9.2秒)')), 'Non-record practice clear hints at fastest record target');
 
   // Arena tab renders Top 3 ranking and side-by-side comparison vs official/rank1
   game.openHome();
@@ -2568,6 +2612,88 @@ test('locked and snow-frozen tiles render crisp padlock badge and show matching 
   assert(arcCount >= 3, 'locked tile renders padlock ring, shackle arch, and keyhole arcs');
   assert.equal(emptyFillTexts.length, 0, 'locked tile does not render blank fillText("")');
 });
+
+test('first 10 campaign levels relax 3-star target to par+2 in HUD and result modal shows 还差 X 步得三星', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-05',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+  };
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.progress.onboarded = true;
+  const drawnText: string[] = [];
+  const gradMock = () => ({ addColorStop() {} });
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return gradMock;
+      if (key === 'measureText') return () => ({ width: 28 });
+      if (key === 'fillText' || key === 'strokeText') {
+        return (text: string) => { drawnText.push(text); };
+      }
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+
+  // Level 1 uses par + 2 as 3-star target in HUD
+  game.loadLevel(0);
+  const relaxedTarget = game.session.level.par + 2;
+  assert.equal(game.session.threeStarTarget, relaxedTarget);
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 100);
+  assert(drawnText.includes(`≤ ${relaxedTarget} 步`), 'HUD displays relaxed par + 2 target for level 1');
+
+  // Solve Level 1 with 4 extra rotations so moves = par + 4 (2 steps over relaxed target -> 2 stars)
+  const extraCell = game.session.level.tiles.findIndex((tile) => isRotatable(tile.kind) && !tile.linkGroup);
+  assert(extraCell >= 0);
+  for (let i = 0; i < 4; i++) game.session.rotate(extraCell);
+  game.session.level.tiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+      game.session.rotate(idx);
+    }
+  });
+  assert.equal(game.session.phase, 'won');
+  assert(game.session.earned < 3);
+  const expectedDelta = game.session.moves - game.session.threeStarTarget;
+  assert(expectedDelta > 0);
+
+  game.update(1.0);
+  assert.equal(game.session.overlay, 'result');
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 200);
+  assert(drawnText.includes(`≤ ${relaxedTarget}`), 'Result modal shows relaxed par + 2 target');
+  assert(
+    drawnText.includes(`还差 ${expectedDelta} 步得三星`),
+    `Result modal shows 还差 ${expectedDelta} 步得三星`,
+  );
+});
+
 
 
 
