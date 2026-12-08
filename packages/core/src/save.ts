@@ -356,7 +356,8 @@ export function parseProgress(raw: string | null): Progress {
   try {
     const data = JSON.parse(raw);
     if (!data || data.version !== 1 || typeof data !== 'object') return base;
-    if (integer(data.unlocked, 1, 120)) base.unlocked = Math.min(LEVELS.length, data.unlocked);
+    // Accept legacy 120-level saves and clamp to the current 80-level campaign.
+    if (integer(data.unlocked, 1, Math.max(120, LEVELS.length))) base.unlocked = Math.min(LEVELS.length, data.unlocked);
     if (Array.isArray(data.stars)) base.stars = base.stars.map((_star, index) => integer(data.stars[index], 0, 3) ? data.stars[index] : 0);
     if (Array.isArray(data.bestMoves)) base.bestMoves = base.bestMoves.map((_moves, index) => integer(data.bestMoves[index], 0, 1_000_000) ? data.bestMoves[index] : null);
     if (integer(data.lastLevel, 0, base.unlocked - 1)) base.lastLevel = data.lastLevel;

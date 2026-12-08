@@ -254,7 +254,7 @@ test('attic double harvest opens choice modal when rewarded ad is ready and doub
 
   game.requestHouseCollect('coins');
   assert.equal(game.session.overlay, 'atticCollect');
-  assert.equal(game.pendingAtticCollectTarget, 'coins');
+  assert.equal(game.pendingAtticCollectTarget, 'all');
 
   assert.equal(await game.confirmAtticCollectDouble(), true);
   assert.equal(game.session.overlay, null);
@@ -267,20 +267,26 @@ test('attic double harvest opens choice modal when rewarded ad is ready and doub
   assert(events.some((e) => e.event === 'coin_gain' && e.data.source === 'attic_double'));
 });
 
-test('attic harvest collects 1x immediately when ads are unavailable and supports normal confirm', () => {
+test('attic harvest collects 1x both coins and shards immediately when ads are unavailable', () => {
   const { game, advanceClock, now } = makeCore({ rewarded: false });
   game.session.addCoins(500);
   assert.equal(game.session.buyHouseItem('feeder', now()), true);
-  advanceClock(2 * 3_600_000);
+  assert.equal(game.session.buyHouseItem('post', now()), true);
+  advanceClock(3 * 3_600_000);
   game.session.syncHouseProduction(now(), 1, '2026-12-03');
-  const expected = game.getAtticSummary().vaultCoins;
-  assert(expected > 0);
-  const before = game.session.progress.coins;
+  const expectedCoins = game.getAtticSummary().vaultCoins;
+  const expectedShards = game.getAtticSummary().vaultShards;
+  assert(expectedCoins > 0 && expectedShards > 0);
+  const coinsBefore = game.session.progress.coins;
+  const shardsBefore = game.session.progress.gearShards;
 
   game.session.setOverlay(null);
-  game.requestHouseCollect('coins');
+  game.requestHouseCollect('shards');
   assert.equal(game.session.overlay, null, 'no double-choice modal when ads unavailable');
-  assert.equal(game.session.progress.coins, before + expected);
+  assert.equal(game.session.progress.coins, coinsBefore + expectedCoins);
+  assert.equal(game.session.progress.gearShards, shardsBefore + expectedShards);
+  assert.equal(game.getAtticSummary().vaultCoins, 0);
+  assert.equal(game.getAtticSummary().vaultShards, 0);
 });
 
 test('weekly make-up check-in requires rewarded ad when enabled and falls back cleanly otherwise', async () => {

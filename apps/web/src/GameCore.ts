@@ -2094,21 +2094,21 @@ export class GameCore {
     return (attic.vaultCoins > 0 || attic.vaultShards > 0) && this.canWatchPlacement('attic-double');
   }
 
-  requestHouseCollect(target: 'all' | 'coins' | 'shards' = 'all'): void {
+  requestHouseCollect(_target: 'all' | 'coins' | 'shards' = 'all'): void {
+    const unifiedTarget = 'all' as const;
     if (this.canWatchAtticDouble()) {
-      this.pendingAtticCollectTarget = target;
+      this.pendingAtticCollectTarget = unifiedTarget;
       this.play('select');
       this.session.setOverlay('atticCollect');
       return;
     }
-    this.collectHouseOutput(target, 1);
+    this.collectHouseOutput(unifiedTarget, 1);
   }
 
   confirmAtticCollectNormal(): void {
-    const target = this.pendingAtticCollectTarget;
     this.pendingAtticCollectTarget = 'all';
     if (this.session.overlay === 'atticCollect') this.session.setOverlay(null);
-    this.collectHouseOutput(target, 1);
+    this.collectHouseOutput('all', 1);
   }
 
   async confirmAtticCollectDouble(): Promise<boolean> {
@@ -2574,7 +2574,7 @@ export class GameCore {
   currentHeroLine(): string {
     if (this.catBubbleText && this.catBubbleTtl > 0) return this.catBubbleText;
     const currentLvl = Math.min(LEVELS.length, this.session.progress.lastLevel + 1);
-    return this.pickSceneLine(Math.min(3, Math.floor((currentLvl - 1) / 30)));
+    return this.pickSceneLine(Math.min(3, Math.floor((currentLvl - 1) / LEVELS_PER_REGION)));
   }
 
   getCatToolAction(): CatToolActionState | undefined {

@@ -423,7 +423,8 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
 
   // 2. Behavioral verification in GameCore
   const store = new Map<string, string>();
-  let clock = new Date(2026, 11, 3, 12, 0, 0).getTime();
+  let clock = new Date(2026, 11, 2, 12, 0, 0).getTime();
+  let dayKey = '2026-12-02';
   const mockAdapter: PlatformAdapter = {
     getCanvas: () => ({} as never),
     onTouchStart: () => () => {},
@@ -439,7 +440,7 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
     loadImage: async () => ({} as never),
     createOffscreenCanvas: () => null,
     now: () => clock,
-    getDayKey: () => '2026-12-03',
+    getDayKey: () => dayKey,
     setTitle: () => {},
     setCursor: () => {},
     track: () => {},
@@ -453,7 +454,7 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
   const game = new GameCore(mockAdapter);
   game.ready = true;
 
-  // Home selective pickup orbs (power orb vs shard orb)
+  // Home pickup orbs (power orb or shard orb) collect both power and shards together in one tap
   game.session.addCoins(500);
   assert.equal(game.session.buyHouseItem('feeder', clock), true);
   assert.equal(game.session.buyHouseItem('post', clock), true);
@@ -464,16 +465,37 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
   const expectedPower = summaryBefore.vaultCoins;
   const expectedShards = summaryBefore.vaultShards;
 
-  // Tap power orb -> collects only power and displays gained amount, leaves shards intact
-  game.collectHouseOutput('coins');
-  assert.equal(game.toastText, game.t('atticCollect', { coins: expectedPower }));
+  // Tapping power orb collects BOTH power and shards in one click
+  game.requestHouseCollect('coins');
+  assert.equal(game.toastText, game.t('atticCollectBoth', { coins: expectedPower, shards: expectedShards }));
   assert.equal(game.getAtticSummary().vaultCoins, 0);
-  assert.equal(game.getAtticSummary().vaultShards, expectedShards);
-
-  // Tap shard orb -> collects only shards and displays gained shard amount
-  game.collectHouseOutput('shards');
-  assert.equal(game.toastText, game.t('atticCollectShards', { shards: expectedShards }));
   assert.equal(game.getAtticSummary().vaultShards, 0);
+
+  // Produce another batch on the next day and verify tapping shard orb also collects BOTH power and shards
+  dayKey = '2026-12-03';
+  clock += 24 * 3_600_000;
+  game.session.refreshDailyBox(dayKey);
+  game.session.refreshDailyChallenge(dayKey);
+  assert.equal(game.session.syncHouseProduction(clock, 1, dayKey), true);
+  const summarySecond = game.getAtticSummary();
+  assert(summarySecond.vaultCoins > 0 && summarySecond.vaultShards > 0, 'attic produces second batch of both resources');
+  game.requestHouseCollect('shards');
+  assert.equal(game.toastText, game.t('atticCollectBoth', { coins: summarySecond.vaultCoins, shards: summarySecond.vaultShards }));
+  assert.equal(game.getAtticSummary().vaultCoins, 0);
+  assert.equal(game.getAtticSummary().vaultShards, 0);
+  // Restore extra batch shards so the downstream smelter test runs with its exact 4-shard baseline
+  game.session.progress.gearShards -= summarySecond.vaultShards;
+
+  assert(
+    !renderer.includes("level.region * 30") && renderer.includes("level.region * LEVELS_PER_REGION"),
+    'CanvasRenderer uses LEVELS_PER_REGION (20) rather than legacy 30 for district slot calculation',
+  );
+  game.catBubbleTtl = 0;
+  game.catBubbleText = '';
+  game.session.progress.lastLevel = 20; // level 21 -> region 1 (校园)
+  assert.match(game.currentHeroLine(), /校园|锁定|立交桥/, 'level 21 hero speech matches campus district (20/region)');
+  game.session.progress.lastLevel = 60; // level 61 -> region 3 (广场)
+  assert.match(game.currentHeroLine(), /广场|双色|万家灯火/, 'level 61 hero speech matches square district (20/region)');
 
   // Campaign allows tools & hint and enforces 2-use per-level cap
   game.session.progress.unlocked = 80;
@@ -2526,10 +2548,10 @@ test('locked and snow-frozen tiles render crisp padlock badge and show matching 
 
   const game = new GameCore(mockAdapter);
   game.ready = true;
-  game.session.progress.unlocked = 120;
+  game.session.progress.unlocked = 80;
   game.session.progress.tools.wrench = 1;
   let lockedIdx = -1;
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 80; i++) {
     game.loadLevel(i);
     lockedIdx = game.session.level.tiles.findIndex((t) => t.locked);
     if (lockedIdx >= 0) break;

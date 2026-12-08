@@ -1,6 +1,6 @@
 # Circuit Craftsman: Agent Guide
 
-A circuit puzzle game with 120 levels in four regions (40 authored, 80 generated). Rotate tiles
+A circuit puzzle game with 80 levels in four regions (40 authored, 40 generated). Rotate tiles
 clockwise to connect the power source to every bulb. Both the web build and the
 WeChat Mini Game build use the same zero-DOM canvas client in `apps/web`.
 
@@ -23,7 +23,7 @@ WeChat Mini Game build use the same zero-DOM canvas client in `apps/web`.
 
 - `apps/web/` — 单 `<canvas>` 零 DOM 架构入口（`PlatformAdapter.ts`、`ResourceManager.ts`、`GameCore.ts`、`CanvasRenderer.ts`、`main.ts`）。
 - `dist-wechat/` — 微信小游戏产物（`npm run build:wechat`，Canvas 客户端）。
-- `packages/core/src/` — 纯游戏规则、120 关战役、生成器、会话状态机、存档校验与 i18n，禁止引入任何 DOM / `wx` / 浏览器 API。
+- `packages/core/src/` — 纯游戏规则、80 关战役、生成器、会话状态机、存档校验与 i18n，禁止引入任何 DOM / `wx` / 浏览器 API。
 - `public/art/` & `public/assets/cat/` — 运行时贴图与猫咪角色资源。
 
 ## Run and check
@@ -47,7 +47,7 @@ when available and report skips otherwise.
 | Area | Files |
 | --- | --- |
 | Authored layouts and the level builder | `packages/core/src/levels.ts` |
-| 120-level campaign composition | `packages/core/src/campaign.ts` |
+| 80-level campaign composition | `packages/core/src/campaign.ts` |
 | Procedural levels (daily / endless) | `packages/core/src/generate.ts` |
 | Ports, connectivity and star scoring | `packages/core/src/rules.ts` |
 | Rotations, undo, hints and screen state | `packages/core/src/session.ts` |
@@ -88,7 +88,7 @@ desktop and mobile sizes. In development,
 `window.__OHMYGAME_PLAYTEST__.snapshot()` exposes state and layout, and
 `reset()` restarts the current level. These hooks are excluded from production.
 
-Tests cover all 120 reference solutions, generated levels, run modes (step and
+Tests cover all 80 reference solutions, generated levels, run modes (step and
 time limits, streak), the daily chest, cat-house purchases, analytics, hints,
 scoring, save validation, Chinese copy, asset hashes and geometry.
 

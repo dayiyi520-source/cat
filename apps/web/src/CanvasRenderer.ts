@@ -1,4 +1,4 @@
-import { LEVELS } from '@circuit/core/campaign';
+import { AUTHORED_PER_REGION, LEVELS, LEVELS_PER_REGION } from '@circuit/core/campaign';
 import {
   BASE_MASK, canRotateTile, DIRECTIONS, isRotatable, neighbor, rotateMask, score, turnsToMask,
 } from '@circuit/core/rules';
@@ -2652,13 +2652,13 @@ export class CanvasRenderer {
       const orbX = stageCx - 92;
       const orbY = stageCy - 102 + (p.reducedMotion ? 0 : Math.sin(timeMs / 340) * 4);
       this.drawHomePickupOrb(ctx, orbX, orbY, 'power', attic.vaultCoins, timeMs, p.reducedMotion, canDoubleAttic);
-      core.addRegion({ id: 'home-collect-power', x: orbX - 25, y: orbY - 25, w: 50, h: 56, onTap: () => core.requestHouseCollect('coins') });
+      core.addRegion({ id: 'home-collect-power', x: orbX - 25, y: orbY - 25, w: 50, h: 56, onTap: () => core.requestHouseCollect('all') });
     }
     if (attic.vaultShards > 0) {
       const orbX = stageCx + 92;
       const orbY = stageCy - 102 + (p.reducedMotion ? 0 : Math.sin(timeMs / 340 + 2.1) * 4);
       this.drawHomePickupOrb(ctx, orbX, orbY, 'shards', attic.vaultShards, timeMs, p.reducedMotion, canDoubleAttic);
-      core.addRegion({ id: 'home-collect-shards', x: orbX - 25, y: orbY - 25, w: 50, h: 56, onTap: () => core.requestHouseCollect('shards') });
+      core.addRegion({ id: 'home-collect-shards', x: orbX - 25, y: orbY - 25, w: 50, h: 56, onTap: () => core.requestHouseCollect('all') });
     }
 
     // Portrait Card Speech Bubble matching reference character card style
@@ -3210,10 +3210,10 @@ export class CanvasRenderer {
     ctx.textAlign = 'left';
     const levelTitle = core.localizedLevel();
     const levelSub = core.getLevelSubtitle();
-    const slotInDistrict = level.id - level.region * 30;
+    const slotInDistrict = level.id - level.region * LEVELS_PER_REGION;
     const isDaily = Boolean(core.session.running && core.session.run?.kind === 'daily');
     const isDuplicateTitle = isDaily
-      || (!core.session.running && (slotInDistrict > 10 || levelSub.replace(/\s*\/\s*/g, ' ') === levelTitle));
+      || (!core.session.running && (slotInDistrict >= AUTHORED_PER_REGION || levelSub.replace(/\s*\/\s*/g, ' ') === levelTitle));
     const hudBuffs = core.getActiveLevelTechBuffLabels().slice(0, 2);
 
     if (hudBuffs.length > 0) {
@@ -5934,9 +5934,8 @@ export class CanvasRenderer {
 
   private drawAtticCollectModal(ctx: CanvasRenderingContext2D, core: GameCore): void {
     const attic = core.getAtticSummary();
-    const target = core.pendingAtticCollectTarget;
-    const normalCoins = target === 'shards' ? 0 : attic.vaultCoins;
-    const normalShards = target === 'coins' ? 0 : attic.vaultShards;
+    const normalCoins = attic.vaultCoins;
+    const normalShards = attic.vaultShards;
     const dblCoins = attic.vaultCoins * 2;
     const dblShards = attic.vaultShards * 2;
     const offlineHours = core.getAtticOfflineHours();
