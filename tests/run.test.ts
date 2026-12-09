@@ -925,20 +925,23 @@ test('first daily order provides gentle 4x4 starter experience with zero hazards
   game.ready = true;
   for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
 
-  // Test across multiple calendar days
-  for (const day of ['2026-12-01', '2026-12-05', '2026-12-10', '2026-12-25']) {
+  // Test across multiple calendar days including 2026-12-08 from screenshot
+  for (const day of ['2026-12-01', '2026-12-05', '2026-12-08', '2026-12-10', '2026-12-25']) {
     (adapter as { getDayKey: () => string }).getDayKey = () => day;
     game.startRun('daily');
     assert.equal(game.session.mode, 'daily');
     assert.equal(game.session.level.size, 4, `${day} daily stage 0 is 4x4`);
-    assert(game.session.level.goals.length <= 2, `${day} daily stage 0 has 1-2 bulbs`);
+    assert.equal(game.session.level.goals.length, 1, `${day} daily stage 0 has strictly 1 bulb`);
     assert.equal(game.runModifier, 'none', `${day} daily stage 0 has no tight/crowded modifier`);
     assert.equal(game.session.level.tiles.some((t) => t.kind === 'rock'), false, `${day} has no rocks`);
     assert.equal(game.session.level.tiles.some((t) => t.kind === 'pit'), false, `${day} has no pits`);
     assert.equal(game.session.level.tiles.some((t) => t.locked), false, `${day} has no locked wires`);
     assert.equal(game.session.level.tiles.some((t) => t.switchId !== undefined), false, `${day} has no switches`);
+    assert(game.session.level.par <= 6, `${day} daily stage 0 par <= 6 (was ${game.session.level.par})`);
+    assert(game.session.threeStarTarget <= 7, `${day} daily stage 0 threeStarTarget <= 7`);
+    assert((game.session.stepLimit ?? 0) <= 18, `${day} daily stage 0 stepLimit <= 18 (was ${game.session.stepLimit})`);
     assert(
-      (game.session.stepLimit ?? 0) >= game.session.level.reference + 8,
+      (game.session.stepLimit ?? 0) >= game.session.level.reference + 4,
       `${day} has generous step allowance: limit=${game.session.stepLimit} ref=${game.session.level.reference}`,
     );
     game.openHome();

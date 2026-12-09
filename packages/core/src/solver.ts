@@ -132,9 +132,6 @@ function buildCircuitModel(level: Level, current: readonly number[]): CircuitSat
     return triggerNodeForGate.get(gateId) ?? -1;
   });
   const switchCount = triggerNodeForGate.size;
-  const maxDepth = switchCount > 0
-    ? Math.min(nodeIds.length * (switchCount + 1), nodeIds.length + switchCount * 14)
-    : nodeIds.length;
 
   // Directed incoming adjacency: incoming[v] holds { prev: u, edge: u->v }
   const incoming: { prev: number; edge: string }[][] = nodeIds.map(() => []);
@@ -156,18 +153,47 @@ function buildCircuitModel(level: Level, current: readonly number[]): CircuitSat
     }
   });
 
+  const computeMinDist = (starts: Iterable<number>): number[] => {
+    const dist = new Array<number>(nodeIds.length).fill(Infinity);
+    const outgoing: number[][] = nodeIds.map(() => []);
+    for (let v = 0; v < incoming.length; v++) {
+      for (const e of incoming[v]) outgoing[e.prev].push(v);
+    }
+    const queue: number[] = [];
+    for (const s of starts) {
+      dist[s] = 0;
+      queue.push(s);
+    }
+    for (let head = 0; head < queue.length; head++) {
+      const u = queue[head];
+      const nextDist = dist[u] + 1;
+      for (const v of outgoing[u]) {
+        if (nextDist < dist[v]) {
+          dist[v] = nextDist;
+          queue.push(v);
+        }
+      }
+    }
+    return dist;
+  };
+
   if (!level.sources || level.sources.length === 0) {
     const sourceNode = nodeIndex.get(`${level.source}:all`);
     if (sourceNode === undefined) throw new Error(`Invalid source in level ${level.id}`);
+    const minDist = computeMinDist([sourceNode]);
+    const activeNodes = minDist.reduce((n, d) => n + (Number.isFinite(d) ? 1 : 0), 0);
+    const maxDepth = switchCount > 0
+      ? Math.min(activeNodes * (switchCount + 1), activeNodes + switchCount * 10)
+      : activeNodes;
 
     let previous: string[] = nodeIds.map((_key, id) => (id === sourceNode && nodeGateTrigger[id] === null ? Logic.TRUE : Logic.FALSE));
     for (let depth = 1; depth < maxDepth; depth++) {
       const nextLayer = [...previous];
       for (let id = 0; id < nodeIds.length; id++) {
-        if (id === sourceNode) continue;
+        if (id === sourceNode || incoming[id].length === 0 || depth < minDist[id]) continue;
         const trigNode = nodeGateTrigger[id];
-        if (trigNode === -1) {
-          nextLayer[id] = Logic.FALSE;
+        if (trigNode === -1 || (trigNode !== null && depth <= minDist[trigNode])) {
+          nextLayer[id] = trigNode === -1 ? Logic.FALSE : previous[id];
           continue;
         }
         const reached = `reach_${depth}_${id}`;
@@ -198,15 +224,28 @@ function buildCircuitModel(level: Level, current: readonly number[]): CircuitSat
     throw new Error(`Colored circuit requires both red and blue sources in level ${level.id}`);
   }
 
+  const redMinDist = computeMinDist(redSourceNodes);
+  const blueMinDist = computeMinDist(blueSourceNodes);
+  const activeColorNodes = nodeIds.reduce((n, _k, id) =>
+    n + (Number.isFinite(redMinDist[id]) || Number.isFinite(blueMinDist[id]) ? 1 : 0), 0);
+  const maxDepth = switchCount > 0
+    ? Math.min(activeColorNodes * (switchCount + 1), activeColorNodes + switchCount * 10)
+    : activeColorNodes;
+
   let redPrev: string[] = nodeIds.map((_key, id) => (redSourceNodes.has(id) && nodeGateTrigger[id] === null ? Logic.TRUE : Logic.FALSE));
   let bluePrev: string[] = nodeIds.map((_key, id) => (blueSourceNodes.has(id) && nodeGateTrigger[id] === null ? Logic.TRUE : Logic.FALSE));
   for (let depth = 1; depth < maxDepth; depth++) {
     const nextRed = [...redPrev];
     const nextBlue = [...bluePrev];
     for (let id = 0; id < nodeIds.length; id++) {
+      if (incoming[id].length === 0) continue;
       const trigNode = nodeGateTrigger[id];
+      const trigMinDist = trigNode !== null && trigNode >= 0
+        ? Math.min(redMinDist[trigNode], blueMinDist[trigNode])
+        : 0;
+      if (trigNode !== null && depth <= trigMinDist) continue;
       const trigLit = trigNode !== null && trigNode >= 0 ? Logic.or(redPrev[trigNode], bluePrev[trigNode]) : null;
-      if (!redSourceNodes.has(id)) {
+      if (!redSourceNodes.has(id) && depth >= redMinDist[id]) {
         if (trigNode === -1) {
           nextRed[id] = Logic.FALSE;
         } else {
@@ -217,7 +256,7 @@ function buildCircuitModel(level: Level, current: readonly number[]): CircuitSat
           nextRed[id] = r;
         }
       }
-      if (!blueSourceNodes.has(id)) {
+      if (!blueSourceNodes.has(id) && depth >= blueMinDist[id]) {
         if (trigNode === -1) {
           nextBlue[id] = Logic.FALSE;
         } else {
@@ -235,7 +274,9 @@ function buildCircuitModel(level: Level, current: readonly number[]): CircuitSat
 
   // Strictly forbid red & blue sharing any conductor node (bridges keep :h and :v nodes isolated)
   for (let id = 0; id < nodeIds.length; id++) {
-    solver.require(Logic.not(Logic.and(redPrev[id], bluePrev[id])));
+    if (redPrev[id] !== Logic.FALSE && bluePrev[id] !== Logic.FALSE) {
+      solver.require(Logic.not(Logic.and(redPrev[id], bluePrev[id])));
+    }
   }
 
   level.goals.forEach((goal, idx) => {
@@ -451,7 +492,33 @@ export function solveOptimal(
 export function findHint(level: Level, current: number[]): Hint | null {
   const existing = evaluate(level, current);
   if (existing.solved) return null;
-  const solution = solveCircuit(level, current);
+
+  // Fast path: reuse valid reference solution when it preserves currently powered sub-branches
+  // (or when no bulb is lit / lit bulbs already match refSol ports), avoiding MiniSAT freezes on 7x7 boards.
+  const refSol = level.tiles.map((tile, index) => (canRotateTile(tile) ? tile.solution : (current[index] ?? tile.initial)));
+  let solution: number[] | null = null;
+  if (evaluate(level, refSol).solved) {
+    if (existing.lit.size === 0) {
+      solution = refSol;
+    } else {
+      const hybrid = level.tiles.map((tile, index) =>
+        existing.powered.has(index) && canRotateTile(tile) ? (current[index] ?? tile.initial) : refSol[index]);
+      if (evaluate(level, hybrid).solved) {
+        solution = hybrid;
+      } else {
+        // Check if currently lit bulbs still stay lit when adopting refSol's orientation on any mismatched powered tile
+        const litPreserved = [...existing.lit].every((goalIdx) => {
+          const pCur = tilePorts(level.tiles[goalIdx], current[goalIdx] ?? level.tiles[goalIdx].initial);
+          const pRef = tilePorts(level.tiles[goalIdx], refSol[goalIdx]);
+          return pCur.inMask === pRef.inMask;
+        });
+        if (litPreserved) solution = refSol;
+      }
+    }
+  }
+  if (!solution) {
+    solution = solveCircuit(level, current);
+  }
   const solPorts = level.tiles.map((tile, index) => tilePorts(tile, solution[index]));
   const curPorts = level.tiles.map((tile, index) => tilePorts(tile, current[index] ?? tile.initial));
 

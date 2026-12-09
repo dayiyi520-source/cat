@@ -13,7 +13,7 @@ const PAR_MAP: Record<string, number> = parData;
 const VETTED_CAMPAIGN_SEEDS: Readonly<Record<number, number>> = {
   10: 20983, 11: 20984, 12: 20985, 13: 20986, 14: 20987, 15: 20988, 16: 20989, 17: 20990, 18: 20991, 19: 20992,
   30: 21983, 31: 21984, 32: 21985, 33: 21986, 34: 21987, 35: 21988, 36: 21989, 37: 21990, 38: 21991, 39: 21992,
-  50: 22983, 51: 22984, 52: 22985, 53: 22986, 54: 22987, 55: 22988, 56: 22989, 57: 22990, 58: 22991, 59: 22992,
+  50: 22983, 51: 22984, 52: 22985, 53: 22986, 54: 22987, 55: 22993, 56: 22994, 57: 22990, 58: 22991, 59: 22992,
   70: 23983, 71: 23984, 72: 23985, 73: 23986, 74: 23987, 75: 24119, 76: 23989, 77: 24121, 78: 24122, 79: 23992,
 };
 
@@ -109,14 +109,30 @@ function globalProfile(levelNum: number): {
       color: false,
     };
   }
+  if (levelNum <= 33) {
+    // 31-33: 5x5, introduce links + switches + bridges cleanly without rocks/pits/locks overload
+    return {
+      size: 5,
+      bulbs: 3,
+      obstacles: 1,
+      rocks: 0,
+      pits: 0,
+      bridges: 1,
+      locked: 0,
+      links: 1,
+      oneWay: 0,
+      switches: 1,
+      color: false,
+    };
+  }
   if (levelNum <= 35) {
-    // 31-35: 5x5, bridges + pits + links + first generated switch node
+    // 34-35: 5x5, add rocks + locked gates alongside switches + links + bridges
     return {
       size: 5,
       bulbs: 3,
       obstacles: 1,
       rocks: 1,
-      pits: 1,
+      pits: 0,
       bridges: 1,
       locked: 1,
       links: 1,
@@ -126,16 +142,16 @@ function globalProfile(levelNum: number): {
     };
   }
   if (levelNum <= 40) {
-    // 36-40: 5x5, deeper switch + double link groups
+    // 36-40: 5x5, add rocks + pits + double locked gates below 6x6 tier
     return {
       size: 5,
       bulbs: 3,
-      obstacles: 2,
+      obstacles: 1,
       rocks: 1,
       pits: 1,
       bridges: 1,
       locked: 2,
-      links: 2,
+      links: 1,
       oneWay: 0,
       switches: 1,
       color: false,
@@ -158,23 +174,23 @@ function globalProfile(levelNum: number): {
     };
   }
   if (levelNum <= 60) {
-    // 56-60: 6x6, double oneWay + switch + bridges
+    // 56-60: 6x6, double oneWay + switch + bridge/link (kept compact below 7x7 tier)
     return {
       size: 6,
       bulbs: 4,
       obstacles: 2,
       rocks: 1,
       pits: 1,
-      bridges: 2,
+      bridges: 1,
       locked: 2,
-      links: 2,
+      links: 1,
       oneWay: 2,
       switches: 1,
       color: false,
     };
   }
   if (levelNum <= 75) {
-    // 71-75: 7x7, dual-color + oneWay + switch synergy
+    // 71-75: 7x7, dual-color + double oneWay + dual switch synergy
     return {
       size: 7,
       bulbs: 4,
@@ -185,7 +201,7 @@ function globalProfile(levelNum: number): {
       locked: 2,
       links: 2,
       oneWay: 2,
-      switches: 1,
+      switches: 2,
       color: true,
     };
   }

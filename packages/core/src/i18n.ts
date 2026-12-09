@@ -366,7 +366,7 @@ const zh = {
   upgradeShield: '猫爪护盾',
   upgradeShieldDesc: '本轮免费复活 +1 次',
   upgradeHint: '灵感一闪',
-  upgradeHintDesc: '提示 +1',
+  upgradeHintDesc: '提示 +1 · 立即获得 +12 电量',
   upgradeBulbStep: '点灯返步',
   upgradeBulbStepDesc: '每点亮 1 个灯泡返 1 步（每关最多 +2 步）',
   upgradeBulbStepToast: '点灯返步：+{count} 步',
@@ -376,6 +376,7 @@ const zh = {
   upgradeRerolled: '已刷新一组新强化！',
   upgradeShieldReady: '猫爪护盾复活',
   upgradePickToast: '获得强化：{name}',
+  upgradeFallbackCoins: '强化已达上限，折算为 +{count} 电量！',
   upgradeChoose: '选择',
   powerUrgencyTitle: '电量 电能告急！',
   powerUrgencyDesc: '步数已耗尽且电路未全通！观看激励视频恢复 +5 步或直接返回首页。',
@@ -482,6 +483,14 @@ const zh = {
   arenaEntryRewardsFirst: '今日首胜 +{first} 电量 · 破纪录 +{rec} 电量（可视频×2）',
   arenaEntryRewardsPractice: '首胜已领 · 再破最快纪录 +{rec} 电量（剩余 {left}/{cap}）',
   arenaEntryRewardsMaxed: '今日首胜与破纪录奖励已全额领完',
+  tomorrowForecastTitle: '明日预告 · 连勤冲刺',
+  tomorrowForecastLine: '明日 {weather} · {resident} 待送电',
+  tomorrowHomeHook: '明日{weather} · 全勤 {done}/{target} 天',
+  tomorrowHomeStreakHook: '明日{weather} · 已连勤 {days} 天',
+  weeklyNextMidHook: '再打卡 {left} 天领【第3天 +{power}电量 +{shards}碎片】',
+  weeklyNextGrandHook: '再打卡 {left} 天解锁【{item}】+{power}电量',
+  weeklyGrandReadyHook: '本周全勤大奖已解锁，点击领取【{item}】！',
+  dailyStreakKeepHook: '连续出勤 {days} 天 · 明日继续冲连胜！',
 } as const;
 
 export type TextKey = keyof typeof zh;

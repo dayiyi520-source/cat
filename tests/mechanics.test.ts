@@ -459,3 +459,52 @@ test('evaluateLevelQuality enforces uniqueness, non-triviality, and essential me
   }
   assert(uniqueCount >= 70, `High unique-solution ratio across 80-level campaign (${uniqueCount}/80 unique)`);
 });
+
+test('L41-80 late-campaign pacing, instant hint responsiveness, and tool safety across oneWay+dual-color+switch boards', () => {
+  const scores = LEVELS.map((level) => difficultyScore(level));
+  // L56-60 stay crisp below 7x7 marathon bloat
+  for (let i = 55; i < 60; i++) {
+    assert(LEVELS[i].par <= 28, `L${LEVELS[i].id} stays compact (par=${LEVELS[i].par} <= 28)`);
+  }
+  // L70 ('万家灯火') no longer spikes far above L71-75 & L76-80
+  const l70Diff = scores[69];
+  const avg71_75 = scores.slice(70, 75).reduce((sum, s) => sum + s, 0) / 5;
+  assert(l70Diff <= avg71_75 + 15, `L70 (${l70Diff}) bridges smoothly into L71-75 avg (${avg71_75.toFixed(1)})`);
+
+  // Instant hints across all 40 late-game levels (L41-80)
+  const t0 = Date.now();
+  for (let i = 40; i < 80; i++) {
+    const lv = LEVELS[i];
+    const hint = findHint(lv, lv.tiles.map((t) => t.initial));
+    assert(hint !== null, `L${lv.id} produces a hint`);
+    assert.equal(evaluate(lv, hint.solution).solved, true, `L${lv.id} hint solution solves cleanly`);
+  }
+  const elapsedMs = Date.now() - t0;
+  assert(elapsedMs < 250, `L41-80 findHint completes fast (${elapsedMs}ms < 250ms)`);
+
+  // Using drill, patch, and wrench on dual-color + oneWay + switch boards (L70, L75, L80) keeps circuit solvable and hints accurate
+  for (const idx of [69, 74, 79]) {
+    const session = new GameSession(defaultProgress(), () => {}, true);
+    session.progress.unlocked = 80;
+    session.addTool('drill', 2);
+    session.addTool('patch', 2);
+    session.addTool('wrench', 2);
+    session.load(idx);
+    const rockCell = session.level.tiles.findIndex((t) => t.kind === 'rock');
+    const pitCell = session.level.tiles.findIndex((t) => t.kind === 'pit');
+    if (rockCell >= 0) assert.equal(session.useTool('drill', rockCell), true);
+    if (pitCell >= 0) assert.equal(session.useTool('patch', pitCell), true);
+    const hintAfterTerrain = findHint(session.level, session.rotations);
+    assert(hintAfterTerrain !== null, `L${idx + 1} still finds hint after drill+patch`);
+    assert.equal(evaluate(session.level, hintAfterTerrain.solution).solved, true, `L${idx + 1} hint solves after drill+patch`);
+    assert.equal(evaluate(session.level, hintAfterTerrain.solution).mixed?.size ?? 0, 0, `L${idx + 1} keeps red/blue isolated after drill+patch`);
+
+    // Also test wrench in a fresh attempt (respecting base 2-tool per-level cap)
+    session.load(idx);
+    const lockCell = session.level.tiles.findIndex((t) => t.locked);
+    if (lockCell >= 0) assert.equal(session.useTool('wrench', lockCell), true);
+    const hintAfterWrench = findHint(session.level, session.rotations);
+    assert(hintAfterWrench !== null, `L${idx + 1} still finds hint after wrench`);
+    assert.equal(evaluate(session.level, hintAfterWrench.solution).solved, true, `L${idx + 1} hint solves after wrench`);
+  }
+});

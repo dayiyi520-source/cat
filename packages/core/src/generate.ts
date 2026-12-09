@@ -21,6 +21,9 @@ export interface GenerateOptions {
   region?: number;
   skipPar?: boolean;
   qualityGate?: boolean;
+  maxReference?: number;
+  minReference?: number;
+  maxPathLength?: number;
 }
 
 export interface EndlessStageProfile {
@@ -68,7 +71,7 @@ const generatedParCache = new Map<string, number>();
 const generatedLevelCache = new Map<string, Level>();
 
 function parCacheKey(seed: number, options: GenerateOptions): string {
-  return `${seed}:${options.id ?? ''}:${options.size}:${options.bulbs}:${options.obstacles}:${options.rocks ?? 0}:${options.pits ?? 0}:${options.bridges ?? 0}:${options.locked ?? 0}:${options.links ?? 0}:${options.oneWay ?? 0}:${options.switches ?? 0}:${options.color ? 1 : 0}`;
+  return `${seed}:${options.id ?? ''}:${options.size}:${options.bulbs}:${options.obstacles}:${options.rocks ?? 0}:${options.pits ?? 0}:${options.bridges ?? 0}:${options.locked ?? 0}:${options.links ?? 0}:${options.oneWay ?? 0}:${options.switches ?? 0}:${options.color ? 1 : 0}:${options.maxReference ?? 0}:${options.maxPathLength ?? 0}`;
 }
 
 export function clearGeneratedParCache(): void {
@@ -178,11 +181,12 @@ function walkToNorthBulb(
   canEndAtBulb: (bx: number, by: number) => boolean,
   blocked: Set<number>,
   crossable?: Map<number, 'h' | 'v'>,
+  maxSteps?: number,
 ): { path: Coordinate[]; crossed: number[] } | null {
   const visited = new Set<number>(initialVisited);
   const path: Coordinate[] = [...startPath];
   const crossed: number[] = [];
-  const depth = size * size + 4;
+  const depth = maxSteps ?? (size * size + 4);
 
   const visit = (x: number, y: number, step: number): boolean => {
     if (step >= minSteps && y > 0) {
@@ -395,14 +399,19 @@ function attempt(seed: number, options: GenerateOptions): Level | null {
     const firstKey = startRow * size + 1;
     protectedKeys = new Set([powerKey, firstKey]);
     sourceKeys = [powerKey];
+    const minMainSteps = options.maxPathLength ? 2 : Math.max(2, size - 1);
     const mainWalk = walkToNorthBulb(
       next,
       size,
       [powerKey, firstKey],
       [[0, startRow], [1, startRow]],
-      Math.max(2, size - 1),
-      (bx, by) => bx >= Math.max(2, Math.floor(size / 2)) && (by === 0 || bx === size - 1 || next() < 0.35),
+      minMainSteps,
+      (bx, by) => options.maxPathLength
+        ? (by === 0 || bx >= 2 || next() < 0.6)
+        : (bx >= Math.max(2, Math.floor(size / 2)) && (by === 0 || bx === size - 1 || next() < 0.35)),
       blocked,
+      undefined,
+      options.maxPathLength,
     );
     if (!mainWalk || mainWalk.path.length < 4) return null;
 
@@ -849,6 +858,17 @@ export function generateLevel(seed: number, options: GenerateOptions): Level {
     const switchCount = level.tiles.filter((t) => t.switchId !== undefined).length;
     const hasWantedSwitch = !options.switches || switchCount >= Math.min(options.switches, 2);
     const hasWantedColor = !options.color || ((level.sources?.length ?? 0) >= 2 && (level.goalColors?.includes('red') ?? false) && (level.goalColors?.includes('blue') ?? false));
+    let refScore = Math.min(8, Math.floor(level.reference / 2));
+    if (options.maxReference !== undefined) {
+      if (level.reference > options.maxReference) {
+        refScore = -(level.reference - options.maxReference) * 12;
+      } else if (level.reference < (options.minReference ?? 3)) {
+        refScore = -((options.minReference ?? 3) - level.reference) * 6;
+      } else {
+        refScore = 15 - Math.abs(level.reference - (options.minReference ?? 4));
+      }
+    }
+
     const scoreFit =
       (level.goals.length >= options.bulbs ? 12 : level.goals.length * 2)
       + (hasWantedBridge ? 4 : 0)
@@ -858,7 +878,7 @@ export function generateLevel(seed: number, options: GenerateOptions): Level {
       + (options.oneWay ? Math.min(options.oneWay, oneWayCount) * 5 : 0)
       + (options.switches ? Math.min(options.switches, switchCount) * 6 : 0)
       + (hasWantedColor ? 8 : 0)
-      + Math.min(8, Math.floor(level.reference / 2));
+      + refScore;
 
     candidates.push({ level, fit: scoreFit });
     if (options.skipPar && !options.qualityGate && candidates.length >= 1
@@ -890,12 +910,19 @@ export function generateLevel(seed: number, options: GenerateOptions): Level {
         maxSolutionsCap: 6,
         timeoutMs: 600,
       });
+      const maxRef = options.maxReference;
+      const refViolated = maxRef !== undefined && (quality.optimalMoves > maxRef || candidate.level.reference > maxRef);
+      const effScore = refViolated ? quality.score - 50 : quality.score;
+      const bestEffScore = bestPick && maxRef !== undefined && (bestPick.quality.optimalMoves > maxRef || bestPick.level.reference > maxRef)
+        ? bestPick.quality.score - 50
+        : bestPick?.quality.score ?? -999;
+
       if (!bestPick
         || (quality.accepted && !bestPick.quality.accepted)
-        || (quality.accepted === bestPick.quality.accepted && (quality.score > bestPick.quality.score || (quality.score === bestPick.quality.score && candidate.fit > bestPick.fit)))) {
+        || (quality.accepted === bestPick.quality.accepted && (effScore > bestEffScore || (effScore === bestEffScore && candidate.fit > bestPick.fit)))) {
         bestPick = { level: candidate.level, quality, fit: candidate.fit };
       }
-      if (quality.accepted && quality.solutionCount === 1 && candidate.fit >= candidates[0].fit - 2) {
+      if (quality.accepted && quality.solutionCount <= 2 && candidate.fit >= candidates[0].fit - 2 && !refViolated) {
         break;
       }
     }

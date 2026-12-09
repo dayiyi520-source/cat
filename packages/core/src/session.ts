@@ -97,7 +97,12 @@ export class GameSession {
 
   get level(): Level { return this.working ?? this.staged ?? LEVELS[this.levelIndex]; }
 
-  get threeStarTarget(): number { return threeStarPar(this.level.par, this.level.id, !this.run); }
+  get threeStarTarget(): number {
+    if (this.run?.kind === 'daily' && this.run.stage === 0) {
+      return this.level.par + 1;
+    }
+    return threeStarPar(this.level.par, this.level.id, !this.run);
+  }
 
   get running(): boolean { return this.run !== null; }
 

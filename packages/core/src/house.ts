@@ -438,6 +438,16 @@ export const TOWN_REQUEST_POOL: readonly TownRequest[] = [
   },
 ] as const;
 
+export function nextDayKey(dayKey: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey);
+  if (!m) return '';
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1));
+  const y = dt.getUTCFullYear();
+  const mon = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${mon}-${d}`;
+}
+
 export function getDailyTownRequests(dayKey: string): readonly [TownRequest, TownRequest, TownRequest] {
   let hash = 2166136261;
   for (let i = 0; i < dayKey.length; i++) {

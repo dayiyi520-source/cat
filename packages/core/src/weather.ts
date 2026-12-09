@@ -200,3 +200,15 @@ export function computeWeatherEffects(
     powerBonusPct: 0,
   };
 }
+
+export function tomorrowWeatherForecast(todayKey: string, preset: WeatherPreset): WeatherKey {
+  if (preset !== 'auto') {
+    return resolveWeatherKey(resolveWeather(preset));
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(todayKey);
+  if (!m) {
+    return resolveWeatherKey(resolveWeather('auto', Date.now() + 86_400_000));
+  }
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1, 20, 0, 0);
+  return resolveWeatherKey(resolveWeather('auto', dt.getTime()));
+}

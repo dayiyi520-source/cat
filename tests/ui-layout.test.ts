@@ -404,7 +404,7 @@ test('Home button swap, pickup aura orbs, campaign+endless tools with 2-use cap,
   assert(renderer.includes('drawSupplyChestIcon('), 'daily header renders supply chest icon (closed/open)');
   assert(renderer.includes("core.t('dailyOrderHeader'"), 'daily header renders work order progress');
   assert(renderer.includes("core.t('claimSupplyBox')"), 'daily completion modal and dock show claim supply box');
-  assert(renderer.includes('// Completed state: button removed, directly represented by a clean checkmark'), 'daily supply box completed state renders checkmark without button');
+  assert(renderer.includes("id: 'daily-tomorrow-hook'") && renderer.includes('checkY + 4.5'), 'daily supply box completed state renders tomorrow forecast card with checkmark');
   assert(renderer.includes('drawDailyOrderModal('), 'renders dedicated daily work order task list modal');
   assert(renderer.includes("id: 'overlay-backdrop'"), 'overlay blocks clicks from leaking through to Home buttons underneath');
   assert(renderer.includes("id: `daily-week-day-${day}`"), 'weekly day checkpoints register explicit non-launching hit regions');
@@ -1446,7 +1446,7 @@ test('Home CTA prioritizes Campaign in early game (<5 cleared) and Daily Work Or
   assert.equal(game.session.overlay, 'daily');
   game.closeOverlay();
 
-  // 2. Daily completed (3/3): primary CTA switches to home-campaign ("继续主线"), secondary becomes home-daily-sub ("今日补给" -> "明日再来")
+  // 2. Daily completed (3/3): primary CTA switches to home-campaign ("继续主线"), secondary becomes home-daily-sub ("今日补给" -> tomorrow retention hook)
   game.openHome();
   game.session.markDailyClear(0, '2026-12-05');
   game.session.markDailyClear(1, '2026-12-05');
@@ -1458,13 +1458,13 @@ test('Home CTA prioritizes Campaign in early game (<5 cleared) and Daily Work Or
   assert(drawnText.some((t) => t === '今日补给'));
   assert(regions.get('home-campaign')!.h > regions.get('home-daily-sub')!.h, 'Campaign CTA promotes to primary once daily 3/3 done');
 
-  // Tapping secondary home-daily-sub claims supply box, then label switches to "明日再来"
+  // Tapping secondary home-daily-sub claims supply box, then label switches to tomorrow retention hook
   tap('home-daily-sub');
   assert(game.dailyBoxClaimReward !== null);
   regions.clear();
   drawnText.length = 0;
   uiRenderer.render(ctx, game, res, 1300);
-  assert(drawnText.some((t) => t === '明日再来'));
+  assert(drawnText.some((t) => t === game.getTomorrowRetentionHook().homeLabel));
   assert.equal(game.hasTownOrdersAttention().todayIncomplete, false);
   assert.equal(game.hasTownOrdersAttention().weekIncomplete, true);
   assert.equal(game.hasTownOrdersAttention().any, true, 'Town orders keeps red dot while weekly attendance is incomplete');
@@ -2691,6 +2691,320 @@ test('first 10 campaign levels relax 3-star target to par+2 in HUD and result mo
   assert(
     drawnText.includes(`还差 ${expectedDelta} 步得三星`),
     `Result modal shows 还差 ${expectedDelta} 步得三星`,
+  );
+});
+
+test('high-density 6x6 and 7x7 boards expand touch hit areas by 5px and provide micro-scale pre-selection highlight on press', () => {
+  const store = new Map<string, string>();
+  const adapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k: string, v: string) => { store.set(k, v); return true; },
+    loadData: (k: string) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-08',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+    shareChallenge: async () => false,
+  };
+  const game = new GameCore(adapter as never);
+  game.ready = true;
+
+  const mockRes = {
+    get: () => null,
+    ready: true,
+  } as unknown as ResourceManager;
+
+  const mockCtx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (key === 'measureText') return () => ({ width: 28 });
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+
+  const uiRenderer = new CanvasRenderer();
+
+  game.session.progress.unlocked = 80;
+  // 1. Verify 4x4 has expand=0
+  game.loadLevel(0); // L1 is 4x4
+  assert.equal(game.session.level.size, 4);
+  uiRenderer.render(mockCtx, game, mockRes, 100);
+  const region4x4 = game['regions'].find((r) => r.id === 'tile-0');
+  assert(region4x4, 'tile-0 region exists for 4x4');
+
+  // 2. Load 6x6 level 40 and test 5px expansion
+  game.loadLevel(40);
+  assert.equal(game.session.level.size, 6);
+
+  uiRenderer.render(mockCtx, game, mockRes, 100);
+  const region6x6_0 = game['regions'].find((r) => r.id === 'tile-0');
+  assert(region6x6_0, 'tile-0 region exists for 6x6');
+  const region6x6_1 = game['regions'].find((r) => r.id === 'tile-1');
+  assert(region6x6_1, 'tile-1 region exists for 6x6');
+
+  // Verify hit box expansion is present
+  const stride6 = (region6x6_1.x + region6x6_1.w / 2) - (region6x6_0.x + region6x6_0.w / 2);
+  const expectedCellSize6 = stride6 - Math.max(3, Math.min(6, 320 * 0.015)); // gap
+  assert(region6x6_0.w > expectedCellSize6, '6x6 tile hit area is expanded');
+
+  // 3. Test tap on outer margin (outside base tile but within 5px expansion)
+  const center0 = { x: region6x6_0.x + region6x6_0.w / 2, y: region6x6_0.y + region6x6_0.h / 2 };
+  const topEdgeTap = { x: center0.x, y: region6x6_0.y + 2 };
+  game.handleTouchStart(topEdgeTap);
+  assert.equal(game.pressedTileIndex, 0, 'touch in expanded padding hits tile 0');
+
+  // 4. Test dragging to rotatable tile smoothly updates pressedTileIndex
+  const rotIdx = game.session.level.tiles.findIndex((t) => isRotatable(t.kind) && !t.locked);
+  assert(rotIdx >= 0, 'found rotatable tile in level 40');
+  const rotRegion = game['regions'].find((r) => r.id === `tile-${rotIdx}`);
+  assert(rotRegion, 'rotatable tile region exists');
+  const rotCenter = { x: rotRegion.x + rotRegion.w / 2, y: rotRegion.y + rotRegion.h / 2 };
+  game.handleTouchMove(rotCenter);
+  assert.equal(game.pressedTileIndex, rotIdx, 'dragging smoothly updates pressedTileIndex to rotatable tile');
+
+  // 5. Test lifting finger executes tap on rotatable tile and resets pressedTileIndex
+  const initialRot = game.session.rotations[rotIdx];
+  game.handleTouchEnd(rotCenter);
+  assert.equal(game.pressedTileIndex, null, 'pressedTileIndex is cleared on touch end');
+  assert.equal(game.session.rotations[rotIdx], (initialRot + 1) % 4, 'rotatable tile rotated on touch end');
+});
+
+test('first-appearance mechanic weak-glow guides, conduction micro-juice/haptics, and L5 starter power loop work end-to-end', () => {
+  const store = new Map<string, string>();
+  let vibrateCount = 0;
+  const adapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k: string, v: string) => { store.set(k, v); return true; },
+    loadData: (k: string) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-08',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    vibrateLight: () => { vibrateCount++; },
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+    shareChallenge: async () => false,
+  };
+  const game = new GameCore(adapter as never);
+  game.ready = true;
+  game.session.progress.unlocked = 80;
+
+  // Skip earlier tutorials so L26/L31/L41/L61 test their exact mechanic guide
+  game.session.progress.tutorialFlags = 1 | 2 | 4 | 8; // rotate | rock | pit | lock
+
+  const drawnText: string[] = [];
+  const mockCtx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (key === 'measureText') return () => ({ width: 28 });
+      if (key === 'fillText' || key === 'strokeText') return (txt: string) => { drawnText.push(txt); };
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const mockRes = { get: () => null, ready: true } as unknown as ResourceManager;
+
+  const getGuide = () => game.mechanicGuide;
+
+  // 1. Switch guide on L26 (index 25)
+  game.loadLevel(25);
+  const g1 = getGuide();
+  assert(g1 !== null && g1.kind === 'switch', 'L26 activates switch weak-glow guide');
+  assert(g1.pairs.length >= 1, 'switch guide maps trigger -> gate pair');
+  uiRenderer.render(mockCtx, game, mockRes, 120);
+
+  // 2. Link guide on L31 (index 30)
+  game.loadLevel(30);
+  const g2 = getGuide();
+  assert(g2 !== null && g2.kind === 'link', 'L31 activates link weak-glow guide');
+  assert(g2.pairs.length >= 1, 'link guide maps coupled cells');
+  uiRenderer.render(mockCtx, game, mockRes, 120);
+
+  // 3. One-way guide on L41 (index 40)
+  game.loadLevel(40);
+  const g3 = getGuide();
+  assert(g3 !== null && g3.kind === 'oneWay', 'L41 activates oneWay weak-glow guide');
+  assert(g3.cells.length >= 1, 'oneWay guide tracks directional gate cells');
+  uiRenderer.render(mockCtx, game, mockRes, 120);
+
+  // 4. Dual-color guide on L61 (index 60)
+  game.loadLevel(60);
+  const g4 = getGuide();
+  assert(g4 !== null && g4.kind === 'color', 'L61 activates dual-color weak-glow guide');
+  assert(g4.pairs.some((p) => p.color === 'red') && g4.pairs.some((p) => p.color === 'blue'), 'color guide maps red and blue pairs');
+  uiRenderer.render(mockCtx, game, mockRes, 120);
+
+  // Dismisses automatically after 3 moves
+  const rotIdx = game.session.level.tiles.findIndex((t) => isRotatable(t.kind) && !t.locked);
+  assert(rotIdx >= 0);
+  game.session.rotate(rotIdx);
+  game.session.rotate(rotIdx);
+  assert(getGuide() !== null, 'guide stays visible during first 2 moves');
+  game.session.rotate(rotIdx);
+  assert.equal(getGuide(), null, 'guide dismisses cleanly at move 3');
+
+  // 5. Verify L1-L5 clears grant starter power, trigger tech glow, vibrate on bulb lit, and surface L5 unlock message
+  const fresh = new GameCore(adapter as never);
+  fresh.ready = true;
+  vibrateCount = 0;
+  for (let lv = 0; lv < 5; lv++) {
+    fresh.loadLevel(lv);
+    fresh.session.level.tiles.forEach((tile, idx) => {
+      if (!tile.required) return;
+      let guard = 0;
+      while (fresh.session.rotations[idx] !== tile.solution && guard++ < 4) {
+        fresh.session.rotate(idx);
+      }
+    });
+    assert.equal(fresh.session.phase, 'won', `level ${lv + 1} solved cleanly`);
+  }
+  assert(vibrateCount >= 5, 'vibrateLight triggers when bulbs light up');
+  assert(fresh.pendingStarterPowerBubble, 'L5 completion triggers starter power unlock banner');
+  assert(fresh.techButtonGlowTtl > 0, 'L5 completion glows workshop tech button');
+  assert(fresh.session.progress.coins >= 60, `player has >= 60 coins at L5 to unlock feeder immediately (coins=${fresh.session.progress.coins})`);
+
+  fresh.update(1.0);
+  assert.equal(fresh.session.overlay, 'result');
+  drawnText.length = 0;
+  uiRenderer.render(mockCtx, fresh, mockRes, 200);
+  assert(
+    drawnText.some((t) => t.includes('已解锁小镇来电与猫屋科技！启动资金 +30 电量')),
+    'L5 result modal highlights workshop/daily unlock and +30 starter coins',
+  );
+});
+
+test('cross-day retention hooks render tomorrow weather, resident forecast, and weekly milestone across Home, Daily modal, and Daily Stage 3 Result modal', () => {
+  const store = new Map<string, string>();
+  const adapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k: string, v: string) => { store.set(k, v); return true; },
+    loadData: (k: string) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-08',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+    shareChallenge: async () => false,
+  };
+  const game = new GameCore(adapter as never);
+  game.ready = true;
+  game.session.progress.unlocked = 80;
+  for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
+
+  // Deterministic tomorrow hook payload for 2026-12-08 -> 2026-12-09
+  const hook1 = game.getTomorrowRetentionHook();
+  assert.equal(hook1.tomorrowDayKey, '2026-12-09');
+  assert(hook1.forecastLine.includes(hook1.resident));
+  assert(hook1.forecastLine.includes(hook1.weatherLabel));
+
+  // Complete all 3 daily orders & claim box -> weeklyStreak=1 (needs 2 more days for day-3 milestone)
+  game.session.markDailyClear(0, '2026-12-08');
+  game.session.markDailyClear(1, '2026-12-08');
+  game.session.markDailyClear(2, '2026-12-08');
+  game.claimDailySupplyBox();
+  assert.equal(game.session.canOpenDailyBox, false);
+
+  const hookAfterDay1 = game.getTomorrowRetentionHook();
+  assert(hookAfterDay1.milestoneText.includes('2'), 'shows remaining days to day-3 milestone');
+
+  const drawnText: string[] = [];
+  const capturedRegions = new Map<string, { x: number; y: number; w: number; h: number }>();
+  const origAdd = game.addRegion.bind(game);
+  game.addRegion = (region) => {
+    capturedRegions.set(region.id, { x: region.x, y: region.y, w: region.w, h: region.h });
+    origAdd(region);
+  };
+  const mockCtx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (key === 'measureText') return () => ({ width: 28 });
+      if (key === 'fillText' || key === 'strokeText') return (txt: string) => { drawnText.push(txt); };
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const mockRes = { get: () => null, ready: true } as unknown as ResourceManager;
+
+  // 1. Home screen secondary CTA shows tomorrow retention hook & opens Daily modal
+  game.openHome();
+  drawnText.length = 0;
+  capturedRegions.clear();
+  uiRenderer.render(mockCtx, game, mockRes, 100);
+  assert(drawnText.includes(hookAfterDay1.homeLabel));
+  const homeSub = capturedRegions.get('home-daily-sub');
+  assert(homeSub);
+  game.handleTouchStart({ x: homeSub.x + homeSub.w / 2, y: homeSub.y + homeSub.h / 2 });
+  game.handleTouchEnd({ x: homeSub.x + homeSub.w / 2, y: homeSub.y + homeSub.h / 2 });
+  assert.equal(game.session.overlay, 'daily');
+
+  // 2. Daily Orders modal renders tomorrow forecast card + daily-tomorrow-hook switches to 'week' tab
+  drawnText.length = 0;
+  capturedRegions.clear();
+  uiRenderer.render(mockCtx, game, mockRes, 200);
+  assert(drawnText.includes(game.t('tomorrowForecastTitle')));
+  assert(drawnText.includes(hookAfterDay1.forecastLine));
+  assert(drawnText.includes(hookAfterDay1.milestoneText));
+  const hookRegion = capturedRegions.get('daily-tomorrow-hook');
+  assert(hookRegion, 'Daily modal registers clickable daily-tomorrow-hook');
+  game.handleTouchStart({ x: hookRegion.x + hookRegion.w / 2, y: hookRegion.y + hookRegion.h / 2 });
+  game.handleTouchEnd({ x: hookRegion.x + hookRegion.w / 2, y: hookRegion.y + hookRegion.h / 2 });
+  assert.equal(game.dailySection, 'week');
+
+  // 3. Daily Stage 3 Result modal renders compact tomorrow hook when supply box already claimed
+  game.session.startRun('daily', game.session.level, { steps: 10, time: null }, 3, 2);
+  game.session.phase = 'won';
+  game.dailyBoxClaimReward = null;
+  game.session.setOverlay('result');
+  drawnText.length = 0;
+  uiRenderer.render(mockCtx, game, mockRes, 300);
+  assert(
+    drawnText.some((t) => t.includes(game.t('boxClaimed')) && t.includes(hookAfterDay1.compactLabel)),
+    'Daily stage 3 result modal appends compact tomorrow hook after box claimed',
   );
 });
 

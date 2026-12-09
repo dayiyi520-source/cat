@@ -83,6 +83,17 @@ export function applyRunUpgrade(state: RunUpgradeState, id: RunUpgradeId): RunUp
   return next;
 }
 
+export function maxedRunUpgrades(state: RunUpgradeState): RunUpgradeId[] {
+  const maxed: RunUpgradeId[] = [];
+  if (state.bulbStep) maxed.push('bulbStep');
+  if (state.noHintPower) maxed.push('noHintPower');
+  if (state.stepBonus >= RUN_UPGRADE_LIMITS.stepBonus) maxed.push('steps');
+  if (state.timeBonus >= RUN_UPGRADE_LIMITS.timeBonus) maxed.push('time');
+  if (state.powerPct >= RUN_UPGRADE_LIMITS.powerPct) maxed.push('power');
+  if (state.shields >= RUN_UPGRADE_LIMITS.shields) maxed.push('shield');
+  return maxed;
+}
+
 export function upgradeDefinition(id: RunUpgradeId): RunUpgradeDef {
   const found = RUN_UPGRADES.find((upgrade) => upgrade.id === id);
   if (!found) throw new Error(`Unknown run upgrade: ${id}`);

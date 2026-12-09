@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  RUN_UPGRADES, RUN_UPGRADE_LIMITS, applyRunUpgrade, createRunUpgradeState, rollRunUpgrades,
+  RUN_UPGRADES, RUN_UPGRADE_LIMITS, applyRunUpgrade, createRunUpgradeState, maxedRunUpgrades, rollRunUpgrades,
 } from '../packages/core/src/upgrades';
 import { ECONOMY_COSTS, calculateEndlessStageReward } from '../packages/core/src/economy';
 import { buildLevel } from '../packages/core/src/levels';
@@ -242,4 +242,61 @@ test('levels and speedrun races have zero tool drops and upgrade pool excludes t
   assert.equal(game.runToolEarned, null, 'no tool awarded on campaign win');
   assert.deepEqual(game.session.progress.tools, initialTools, 'campaign win leaves tool count unchanged');
 });
+
+test('maxedRunUpgrades filters capped upgrades, hint grants +12 coins, and Endless larger grids receive time grace', () => {
+  let state = createRunUpgradeState();
+  for (let i = 0; i < 4; i++) state = applyRunUpgrade(state, 'steps'); // stepBonus = 12 (max)
+  for (let i = 0; i < 5; i++) state = applyRunUpgrade(state, 'time'); // timeBonus = 30 (max)
+  for (let i = 0; i < 4; i++) state = applyRunUpgrade(state, 'power'); // powerPct = 60 (max)
+  for (let i = 0; i < 2; i++) state = applyRunUpgrade(state, 'shield'); // shields = 2 (max)
+  state = applyRunUpgrade(state, 'bulbStep');
+  state = applyRunUpgrade(state, 'noHintPower');
+
+  const maxed = maxedRunUpgrades(state);
+  assert.deepEqual(new Set(maxed), new Set(['steps', 'time', 'power', 'shield', 'bulbStep', 'noHintPower']));
+
+  const game = new GameCore(makeAdapter(() => false));
+  game.ready = true;
+  game.startRun('endless');
+  game.runUpgradeState = { ...state };
+  game.session.run!.stage = 2;
+  game.advanceRunStage();
+  assert.equal(game.session.overlay, 'upgrade');
+  let partial = createRunUpgradeState();
+  for (let i = 0; i < 4; i++) partial = applyRunUpgrade(partial, 'steps');
+  for (let i = 0; i < 5; i++) partial = applyRunUpgrade(partial, 'time');
+  for (let i = 0; i < 4; i++) partial = applyRunUpgrade(partial, 'power');
+  // Remaining unmaxed: shield, hint, bulbStep, noHintPower (4 options >= 3)
+  game.runUpgradeState = partial;
+  game.runUpgradeRerollUsed = false;
+  (game as any).openRunUpgrade();
+  assert.equal(game.upgradeChoices.length, 3);
+  for (const id of game.upgradeChoices) {
+    assert.equal(['steps', 'time', 'power'].includes(id), false, `openRunUpgrade avoids capped ${id}`);
+  }
+
+  // Choosing hint grants +1 daily hint AND +12 coins
+  const hintsBefore = game.session.progress.dailyHints;
+  const coinsBefore = game.session.progress.coins;
+  game.upgradeChoices = ['hint', 'shield', 'bulbStep'];
+  game.chooseRunUpgrade('hint');
+  assert.equal(game.session.progress.dailyHints, hintsBefore + 1);
+  assert.equal(game.session.progress.coins, coinsBefore + 12);
+
+  // Choosing a capped stat upgrade defends via +15 fallback coins
+  game.runUpgradeState = { ...state };
+  game.upgradeChoices = ['steps', 'time', 'power'];
+  const coinsPreCap = game.session.progress.coins;
+  game.chooseRunUpgrade('steps');
+  assert.equal(game.session.progress.coins, coinsPreCap + 15);
+  assert.equal(game.toastText, game.t('upgradeFallbackCoins', { count: 15 }));
+
+  // Larger Endless grids (stage 8, stage 12) receive sizeGrace time
+  game.session.progress.weatherPreset = 'day';
+  const plan8 = (game as any).stagePlan('endless', 8);
+  const plan12 = (game as any).stagePlan('endless', 12);
+  assert(plan8.time !== null && plan8.time >= 38, `stage 8 timed/tactical plan preserves generous clock (${plan8.time}s)`);
+  assert(plan12.time !== null && plan12.time >= 36, `stage 12 preserves generous clock on larger board (${plan12.time}s)`);
+});
+
 

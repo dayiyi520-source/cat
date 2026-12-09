@@ -48,7 +48,7 @@ export class CanvasRenderer {
     ctx.save();
     ctx.textBaseline = 'middle';
     if (core.shakeTtl > 0 && !core.session.progress.reducedMotion) {
-      const power = (core.shakeTtl / 0.18) * 2.6;
+      const power = Math.min(2.6, (core.shakeTtl / 0.18) * 2.4);
       ctx.translate(Math.sin(core.clockMs / 24) * power, Math.cos(core.clockMs / 21) * power * 0.7);
     }
 
@@ -2827,11 +2827,14 @@ export class CanvasRenderer {
       ctx.textAlign = 'center';
       ctx.font = `800 12px ${FONT_FAMILY}`;
       ctx.fillStyle = hasSupply ? '#fef08a' : '#a7f3d0';
+      const subText = hasSupply
+        ? core.t('homeDailySupplySub')
+        : core.getTomorrowRetentionHook().homeLabel;
       ctx.fillText(
-        core.t(hasSupply ? 'homeDailySupplySub' : 'homeDailyTomorrowSub'),
+        subText,
         this.vw / 2 + 7,
         subCtaY + subCtaH / 2 + 0.5,
-        subW - 44,
+        subW - 36,
       );
       core.addRegion({
         id: 'home-daily-sub',
@@ -3395,7 +3398,9 @@ export class CanvasRenderer {
     const weather = core.getWeatherState();
     const backdrop = core.getWeatherBackdrop(weather);
     const chipLabel = core.session.mode === 'daily'
-      ? `${core.weatherLabel(weather)} · ${core.weatherBackdropDesc(weather)}`
+      ? (core.session.run?.stage === 0
+          ? `${core.weatherLabel(weather)} · 暖心首单`
+          : core.weatherBackdropDesc(weather))
       : core.session.running
         ? `${core.weatherLabel(weather)} · ${core.weatherTerrainTag(weather)}`
         : core.weatherLabel(weather);
@@ -3660,7 +3665,9 @@ export class CanvasRenderer {
       const rotPop = !core.session.progress.reducedMotion && popAge >= 0 && popAge < 220
         ? 1 + 0.13 * Math.exp(-popAge / 65) * Math.sin(popAge / 24)
         : 1;
-      const pop = bulbPop * rotPop;
+      const isPressed = core.pressedTileIndex === idx;
+      const pressScale = isPressed ? (size >= 6 ? 1.08 : 1.06) : 1;
+      const pop = bulbPop * rotPop * pressScale;
       ctx.save();
       ctx.translate(at.x, at.y);
       if (pop !== 1) ctx.scale(pop, pop);
@@ -3740,12 +3747,13 @@ export class CanvasRenderer {
       if (tile.kind === 'rock') this.drawRockTile(ctx, at.x, at.y, cellSize, boardWeather === 'snow');
       if (tile.kind === 'pit') this.drawPitTile(ctx, at.x, at.y, cellSize, boardWeather === 'rain', timeMs);
 
+      const expand = size >= 6 ? 5 : 0;
       core.addRegion({
         id: `tile-${idx}`,
-        x: at.x - cellSize / 2,
-        y: at.y - cellSize / 2,
-        w: cellSize,
-        h: cellSize,
+        x: at.x - cellSize / 2 - expand,
+        y: at.y - cellSize / 2 - expand,
+        w: cellSize + expand * 2,
+        h: cellSize + expand * 2,
         onTap: () => core.tapTile(idx),
       });
     });
@@ -3919,6 +3927,62 @@ export class CanvasRenderer {
       }
     });
 
+    // 5.4 Active pressed tile pre-selection highlight (micro-enlarged glow & corner brackets)
+    const pressedTile = core.pressedTileIndex;
+    if (pressedTile !== null && positions[pressedTile]) {
+      const at = positions[pressedTile];
+      const pressScale = size >= 6 ? 1.08 : 1.06;
+      const boxSize = cellSize * pressScale;
+      const r = Math.max(6, Math.min(10, boxSize * 0.18));
+      ctx.save();
+      ctx.translate(at.x, at.y);
+
+      // Subtle inner tint wash
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+      this.roundRectPath(ctx, -boxSize / 2, -boxSize / 2, boxSize, boxSize, r);
+      ctx.fill();
+
+      // Outer glowing halo
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 10;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+
+      // Inner crisp white-cyan highlight
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#f0f9ff';
+      ctx.lineWidth = 1.4;
+      this.roundRectPath(ctx, -boxSize / 2 + 1.2, -boxSize / 2 + 1.2, boxSize - 2.4, boxSize - 2.4, Math.max(4, r - 1.2));
+      ctx.stroke();
+
+      // Precision tech reticle corner brackets for craftsman aesthetic
+      const bracketLen = Math.max(6, Math.min(12, boxSize * 0.22));
+      const offset = boxSize / 2 + 2.5;
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      // Top-Left
+      ctx.moveTo(-offset + bracketLen, -offset);
+      ctx.lineTo(-offset, -offset);
+      ctx.lineTo(-offset, -offset + bracketLen);
+      // Top-Right
+      ctx.moveTo(offset - bracketLen, -offset);
+      ctx.lineTo(offset, -offset);
+      ctx.lineTo(offset, -offset + bracketLen);
+      // Bottom-Left
+      ctx.moveTo(-offset + bracketLen, offset);
+      ctx.lineTo(-offset, offset);
+      ctx.lineTo(-offset, offset - bracketLen);
+      // Bottom-Right
+      ctx.moveTo(offset - bracketLen, offset);
+      ctx.lineTo(offset, offset);
+      ctx.lineTo(offset, offset - bracketLen);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // 5.5 First-run coach mark: pulsing ring + pointing finger above the tile
     if (core.coachCell !== null && core.coachTtl > 0) {
       const at = positions[core.coachCell];
@@ -3946,6 +4010,105 @@ export class CanvasRenderer {
         drawUiIcon(ctx, 'hand', at.x, at.y - cellSize * 0.78 + bob, 28);
         ctx.restore();
       }
+    }
+
+    // 5.6 First-appearance mechanic weak-glow visual guide (link, oneWay, switch, color)
+    if (core.mechanicGuide && core.mechanicGuide.ttl > 0) {
+      const guide = core.mechanicGuide;
+      const fade = Math.min(1, guide.ttl / 1.2);
+      const pulse = 0.5 + 0.5 * Math.sin(timeMs / 260);
+      ctx.save();
+      ctx.globalAlpha = fade;
+
+      for (const pair of guide.pairs) {
+        const pa = positions[pair.from];
+        const pb = positions[pair.to];
+        if (!pa || !pb) continue;
+        const lineColor = pair.color === 'red'
+          ? 'rgba(251, 113, 133, 0.72)'
+          : pair.color === 'blue'
+            ? 'rgba(56, 189, 248, 0.75)'
+            : pair.color === 'link'
+              ? 'rgba(192, 132, 252, 0.75)'
+              : 'rgba(253, 224, 71, 0.80)';
+        const haloColor = pair.color === 'red'
+          ? 'rgba(251, 113, 133, 0.20)'
+          : pair.color === 'blue'
+            ? 'rgba(56, 189, 248, 0.22)'
+            : pair.color === 'link'
+              ? 'rgba(192, 132, 252, 0.20)'
+              : 'rgba(253, 224, 71, 0.24)';
+
+        const mx0 = (pa.x + pb.x) / 2;
+        const my0 = (pa.y + pb.y) / 2;
+        const dx0 = pb.x - pa.x;
+        const dy0 = pb.y - pa.y;
+        const len = Math.max(1, Math.hypot(dx0, dy0));
+        const arcLift = Math.min(28, len * 0.22);
+        const cx0 = mx0 + (-dy0 / len) * arcLift;
+        const cy0 = my0 + (dx0 / len) * arcLift;
+
+        // Soft outer halo path
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = haloColor;
+        ctx.lineWidth = Math.max(6, cellSize * 0.14);
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.quadraticCurveTo(cx0, cy0, pb.x, pb.y);
+        ctx.stroke();
+
+        // Flowing weak-glow dashed line
+        ctx.strokeStyle = lineColor;
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([6, 5]);
+        ctx.lineDashOffset = -(timeMs / 32);
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.quadraticCurveTo(cx0, cy0, pb.x, pb.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Animated flowing bead from `from` -> `to`
+        const bt = ((timeMs / 1000) * 0.85) % 1;
+        const inv = 1 - bt;
+        const bxDot = inv * inv * pa.x + 2 * inv * bt * cx0 + bt * bt * pb.x;
+        const byDot = inv * inv * pa.y + 2 * inv * bt * cy0 + bt * bt * pb.y;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(bxDot, byDot, Math.max(2.8, cellSize * 0.065), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (const cellIdx of guide.cells) {
+        const at = positions[cellIdx];
+        const tile = level.tiles[cellIdx];
+        if (!at || !tile) continue;
+        let ringColor = '#38e8d8';
+        if (guide.kind === 'switch') {
+          ringColor = tile.switchId !== undefined ? '#fde047' : '#38bdf8';
+        } else if (guide.kind === 'link') {
+          ringColor = '#c084fc';
+        } else if (guide.kind === 'color') {
+          const src = level.sources?.find((s) => s.cell === cellIdx);
+          const goalPos = level.goals.indexOf(cellIdx);
+          const c = src?.color ?? (goalPos >= 0 ? level.goalColors?.[goalPos] : undefined);
+          ringColor = c === 'red' ? '#fb7185' : '#38bdf8';
+        }
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 2.4 + pulse * 0.9;
+        ctx.globalAlpha = fade * (0.52 + pulse * 0.38);
+        this.roundRectPath(
+          ctx,
+          at.x - cellSize * 0.54,
+          at.y - cellSize * 0.54,
+          cellSize * 1.08,
+          cellSize * 1.08,
+          8,
+        );
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     // 6. Flash pulses, Recommended Current Path (Hint) & Armed-tool targets
@@ -6646,19 +6809,19 @@ export class CanvasRenderer {
       ctx.fillText(`+${stReward}${i === 2 ? ' +1' : ''}`, mx + mw - 26, ry + rowH * 0.68);
     }
 
-    // Daily supply box + Start/Claim CTA row
+    // Daily supply box + Start/Claim CTA row (or Tomorrow Forecast + Streak Hook when all 3 cleared & claimed)
     const boxRowY = s1Y + 12 + 3 * (rowH + rowGap) + 2;
-    this.fillRoundRect(ctx, mx + 16, boxRowY, mw - 32, 68, 12, '#fff7ed', '#f59e0b', 1.4);
-    this.drawSupplyChestIcon(ctx, mx + 42, boxRowY + 34, canOpenBox, timeMs);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#78350f';
-    ctx.font = `900 12.5px ${FONT_FAMILY}`;
-    ctx.fillText(core.t('dailySupplyBoxTitle'), mx + 68, boxRowY + 24, mw - 196);
-    ctx.fillStyle = '#92400e';
-    ctx.font = `700 10px ${FONT_FAMILY}`;
-    ctx.fillText(core.t('dailySupplyBoxDesc'), mx + 68, boxRowY + 45, mw - 196);
-
     if (!dailyAllDone || canOpenBox) {
+      this.fillRoundRect(ctx, mx + 16, boxRowY, mw - 32, 68, 12, '#fff7ed', '#f59e0b', 1.4);
+      this.drawSupplyChestIcon(ctx, mx + 42, boxRowY + 34, canOpenBox, timeMs);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#78350f';
+      ctx.font = `900 12.5px ${FONT_FAMILY}`;
+      ctx.fillText(core.t('dailySupplyBoxTitle'), mx + 68, boxRowY + 24, mw - 196);
+      ctx.fillStyle = '#92400e';
+      ctx.font = `700 10px ${FONT_FAMILY}`;
+      ctx.fillText(core.t('dailySupplyBoxDesc'), mx + 68, boxRowY + 45, mw - 196);
+
       const ctaX = mx + mw - 134;
       const ctaY = boxRowY + 14;
       const ctaW = 108;
@@ -6682,26 +6845,49 @@ export class CanvasRenderer {
         onTap: canOpenBox ? () => core.requestDailyBoxReward() : () => core.startDailyPatrol(),
       });
     } else {
-      // Completed state: button removed, directly represented by a clean checkmark
-      const checkX = mx + mw - 56;
+      // Completed state: Tomorrow Weather & Resident Forecast + Weekly Milestone Countdown
+      const hook = core.getTomorrowRetentionHook();
+      this.fillRoundRect(ctx, mx + 16, boxRowY, mw - 32, 68, 12, '#f0fdf4', '#34d399', 1.4);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#047857';
+      ctx.font = `900 10px ${FONT_FAMILY}`;
+      ctx.fillText(core.t('tomorrowForecastTitle'), mx + 28, boxRowY + 15, mw - 96);
+      ctx.fillStyle = '#1e3a5f';
+      ctx.font = `900 11.5px ${FONT_FAMILY}`;
+      ctx.fillText(hook.forecastLine, mx + 28, boxRowY + 34, mw - 96);
+      ctx.fillStyle = '#b45309';
+      ctx.font = `800 10px ${FONT_FAMILY}`;
+      ctx.fillText(hook.milestoneText, mx + 28, boxRowY + 53, mw - 96);
+
+      const checkX = mx + mw - 46;
       const checkY = boxRowY + 34;
       ctx.fillStyle = '#ecfdf5';
       ctx.strokeStyle = '#34d399';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.arc(checkX, checkY, 16, 0, Math.PI * 2);
+      ctx.arc(checkX, checkY, 15, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
       ctx.strokeStyle = '#059669';
-      ctx.lineWidth = 2.8;
+      ctx.lineWidth = 2.6;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(checkX - 6.5, checkY - 0.5);
-      ctx.lineTo(checkX - 1.5, checkY + 4.8);
-      ctx.lineTo(checkX + 6.5, checkY - 5);
+      ctx.moveTo(checkX - 6, checkY - 0.5);
+      ctx.lineTo(checkX - 1.5, checkY + 4.5);
+      ctx.lineTo(checkX + 6, checkY - 4.8);
       ctx.stroke();
+
+      core.addRegion({
+        id: 'daily-tomorrow-hook',
+        x: mx + 16,
+        y: boxRowY,
+        w: mw - 32,
+        h: 68,
+        cursor: 'pointer',
+        onTap: () => core.setDailySection('week'),
+      });
     }
 
     this.drawDailyModalFooter(ctx, core, mx, mw, footerY);
@@ -8964,7 +9150,7 @@ export class CanvasRenderer {
         : `${core.t(core.session.lostReason === 'time' ? 'lostTime' : 'lostSteps')} · ${core.t('streak')} ${core.session.run?.streak ?? 0}`
       : core.session.running && core.session.run
         ? core.session.run.kind === 'daily'
-          ? `${core.weatherIcon(modalWeather)} ${core.weatherLabel(modalWeather)} · ${core.weatherBackdropDesc(modalWeather)}`
+          ? `${core.weatherIcon(modalWeather)} ${core.session.run.stage === 0 ? `${core.weatherLabel(modalWeather)} · 暖心首单` : core.weatherBackdropDesc(modalWeather)}`
           : `${core.t(core.session.run.kind)} · ${core.t('streak')} ${core.session.run.streak}`
         : `${core.regionName(core.session.level.region)} · ${core.t('levelNumber', { level: String(core.session.level.id).padStart(2, '0') })}`;
     ctx.fillText(sub, mx + mw / 2, my + 204, mw - 32);
@@ -9025,8 +9211,8 @@ export class CanvasRenderer {
           ctx.fillText(`${core.t('dailyBoxReadyNotice')}`, mx + mw / 2, my + 326, mw - 36);
         } else {
           ctx.fillStyle = '#047857';
-          ctx.font = `800 11.5px ${FONT_FAMILY}`;
-          ctx.fillText(`${core.t('boxClaimed')}`, mx + mw / 2, my + 326, mw - 36);
+          ctx.font = `800 11px ${FONT_FAMILY}`;
+          ctx.fillText(`${core.t('boxClaimed')} · ${core.getTomorrowRetentionHook().compactLabel}`, mx + mw / 2, my + 326, mw - 30);
         }
       } else {
         ctx.fillText(core.weatherSettlementDesc(modalWeather), mx + mw / 2, my + 306, mw - 36);
@@ -9077,12 +9263,26 @@ export class CanvasRenderer {
       }
       const earned = core.session.earned || core.getAttemptStars();
       const stepsDelta = Math.max(0, core.session.moves - core.session.threeStarTarget);
-      if (earned < 3 && stepsDelta > 0) {
+      const showGap = earned < 3 && stepsDelta > 0;
+      const gapText = core.session.usedHint
+        ? `${core.t('stepsToThreeStars', { count: stepsDelta })} · ${core.t('hintUsed')}`
+        : core.t('stepsToThreeStars', { count: stepsDelta });
+      if (core.pendingStarterPowerBubble) {
+        if (showGap) {
+          ctx.fillStyle = '#b45309';
+          ctx.font = `800 10.5px ${FONT_FAMILY}`;
+          ctx.fillText(gapText, mx + mw / 2, my + 317, mw - 36);
+          ctx.fillStyle = '#047857';
+          ctx.font = `900 10.5px ${FONT_FAMILY}`;
+          ctx.fillText('✨ 已解锁小镇来电与猫屋科技！启动资金 +30 电量', mx + mw / 2, my + 333, mw - 30);
+        } else {
+          ctx.fillStyle = '#047857';
+          ctx.font = `900 11px ${FONT_FAMILY}`;
+          ctx.fillText('✨ 已解锁小镇来电与猫屋科技！启动资金 +30 电量', mx + mw / 2, my + 324, mw - 30);
+        }
+      } else if (showGap) {
         ctx.fillStyle = '#b45309';
         ctx.font = `800 11px ${FONT_FAMILY}`;
-        const gapText = core.session.usedHint
-          ? `${core.t('stepsToThreeStars', { count: stepsDelta })} · ${core.t('hintUsed')}`
-          : core.t('stepsToThreeStars', { count: stepsDelta });
         ctx.fillText(gapText, mx + mw / 2, my + 324, mw - 36);
       } else if (core.session.usedHint) {
         ctx.fillStyle = '#7691a6';
