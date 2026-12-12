@@ -1,7 +1,7 @@
 import { LEVELS } from './campaign';
 import { ECONOMY_COSTS, ECONOMY_WEIGHTS, PRESTIGE } from './economy';
 import { TECH_NODE_IDS } from './house';
-import { ACHIEVEMENTS, FIRST_WEEK_QUESTS } from './goals';
+import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, WEEKLY_LOOP_GOALS } from './goals';
 import type { ToolKind } from './rules';
 import { isWeatherPreset } from './weather';
 import type { WeatherPreset } from './weather';
@@ -100,6 +100,13 @@ export interface ArenaRecordEntry {
   official: boolean;
 }
 
+export interface WeeklyLoopStats {
+  dailyStages: number;
+  endlessStages: number;
+  arenaRuns: number;
+  totalClears: number;
+}
+
 export interface Progress {
   version: 1;
   unlocked: number;
@@ -178,6 +185,9 @@ export interface Progress {
   arenaBestPar: number | null;
   arenaTopRecords: ArenaRecordEntry[];
   arenaRecordRewardCount: number;
+  weeklyLoopWeekKey: string;
+  weeklyLoopStats: WeeklyLoopStats;
+  weeklyLoopClaimed: string[];
 }
 
 export const DAILY_HINTS = 3;
@@ -253,6 +263,12 @@ export function refreshDailyChallenge(progress: Progress, day: string): boolean 
     progress.weeklyStampDay = '';
     changed = true;
   }
+  if (week && progress.weeklyLoopWeekKey !== week) {
+    progress.weeklyLoopWeekKey = week;
+    progress.weeklyLoopStats = { dailyStages: 0, endlessStages: 0, arenaRuns: 0, totalClears: 0 };
+    progress.weeklyLoopClaimed = [];
+    changed = true;
+  }
   if (progress.dailyLastCompletedDay) {
     const gap = calendarDayDiff(progress.dailyLastCompletedDay, day);
     if (gap > 1 && progress.dailyStreak > 0) {
@@ -316,6 +332,9 @@ export function defaultProgress(): Progress {
     arenaBestPar: null,
     arenaTopRecords: [],
     arenaRecordRewardCount: 0,
+    weeklyLoopWeekKey: '',
+    weeklyLoopStats: { dailyStages: 0, endlessStages: 0, arenaRuns: 0, totalClears: 0 },
+    weeklyLoopClaimed: [],
   };
 }
 
@@ -469,6 +488,20 @@ export function parseProgress(raw: string | null): Progress {
     if (Array.isArray(data.achievementClaimed)) {
       const valid = new Set(ACHIEVEMENTS.map((def) => def.id));
       base.achievementClaimed = Array.from(new Set((data.achievementClaimed as unknown[]).filter((id): id is string => typeof id === 'string' && valid.has(id))));
+    }
+    if (typeof data.weeklyLoopWeekKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.weeklyLoopWeekKey)) {
+      base.weeklyLoopWeekKey = data.weeklyLoopWeekKey;
+    }
+    if (data.weeklyLoopStats && typeof data.weeklyLoopStats === 'object') {
+      const stats = data.weeklyLoopStats as Record<string, unknown>;
+      if (integer(stats.dailyStages, 0, 9999)) base.weeklyLoopStats.dailyStages = stats.dailyStages;
+      if (integer(stats.endlessStages, 0, 9999)) base.weeklyLoopStats.endlessStages = stats.endlessStages;
+      if (integer(stats.arenaRuns, 0, 9999)) base.weeklyLoopStats.arenaRuns = stats.arenaRuns;
+      if (integer(stats.totalClears, 0, 9999)) base.weeklyLoopStats.totalClears = stats.totalClears;
+    }
+    if (Array.isArray(data.weeklyLoopClaimed)) {
+      const valid = new Set(WEEKLY_LOOP_GOALS.map((def) => def.id));
+      base.weeklyLoopClaimed = Array.from(new Set((data.weeklyLoopClaimed as unknown[]).filter((id): id is string => typeof id === 'string' && valid.has(id))));
     }
     if (data.tools && typeof data.tools === 'object') {
       if (integer(data.tools.drill, 0, 999)) base.tools.drill = data.tools.drill;

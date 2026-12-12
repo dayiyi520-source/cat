@@ -53,7 +53,7 @@ test('GameCore, ResourceManager, CatVectorRenderer and CanvasRenderer are strict
 });
 
 test('CanvasRenderer renders all core screens, portrait controls, layered vector cat hero and tactical tools', () => {
-  for (const regionId of ['home-help', 'home-campaign', 'home-daily-cta', 'home-daily-sub', 'home-levels', 'home-endless', 'home-daily', 'home-workshop', 'home-orders', 'home-weather', 'home-skylight', 'home-settings', 'res-share', 'res-home', 'house-expansion', 'house-prestige', 'home-progress', 'intro-next', 'top-home', 'act-hint', 'tool-wrench', 'tool-drill', 'tool-patch']) {
+  for (const regionId of ['home-help', 'home-campaign', 'home-daily-cta', 'home-daily-sub', 'home-levels', 'home-endless', 'home-daily', 'home-workshop', 'home-weather', 'home-skylight', 'home-settings', 'res-share', 'res-home', 'house-expansion', 'house-prestige', 'home-progress', 'intro-next', 'top-home', 'act-restart', 'act-hint', 'tool-wrench', 'tool-drill', 'tool-patch']) {
     assert(renderer.includes(regionId), `Canvas hit-region ${regionId} is rendered`);
   }
   assert(!renderer.includes("id: 'hdr-home'"));
@@ -1781,7 +1781,12 @@ test('Daily order district loop, HUD active buffs (max 2), tech connection toast
   uiRenderer.render(ctx, game, res, 1200);
   const hudRenderedBuffs = drawnText.filter((t) => activeBuffs.includes(t));
   assert.equal(hudRenderedBuffs.length, 2, 'Level HUD displays at most 2 active Cat House buffs');
-  assert(drawnText.includes('使用道具不消耗步数'), 'Gameplay toolbar displays free-move tool note');
+  assert(drawnText.includes('点击导线顺时针旋转 · 点亮全部灯泡'), 'Obstacle-free level displays clean board tap hint');
+
+  game.loadLevel(10);
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 1250);
+  assert(drawnText.includes('使用道具不消耗步数'), 'Obstacle level gameplay toolbar displays free-move tool note');
 
   // Help modal also displays free-move tool note
   game.session.setOverlay('help');
@@ -2169,7 +2174,7 @@ test('full-screen overlays vs lightweight modals fit 375x667 and 414x896 without
       fillRectCalls.length = 0;
       assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 200, viewport));
       assert(
-        fillRectCalls.some((c) => c.w === vp.w && c.h === vp.h && (c.fillStyle === '#f4f9ff' || c.fillStyle === '#f8fafc')),
+        fillRectCalls.some((c) => c.w === vp.w && c.h === vp.h && c.fillStyle === '#fefae0'),
         `${overlay} draws full-screen opaque canvas on ${vp.w}x${vp.h}`,
       );
       const closeBtn = regions.find((r) => r.id.includes('close') || r.id.endsWith('-ok'));
@@ -2185,7 +2190,7 @@ test('full-screen overlays vs lightweight modals fit 375x667 and 414x896 without
       fillRectCalls.length = 0;
       assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 300, viewport));
       assert(
-        fillRectCalls.some((c) => c.w === vp.w && c.h === vp.h && c.fillStyle === 'rgba(14, 32, 52, 0.65)'),
+        fillRectCalls.some((c) => c.w === vp.w && c.h === vp.h && c.fillStyle === 'rgba(91, 66, 31, 0.65)'),
         `${overlay} keeps dimmed backdrop for lightweight centered modal on ${vp.w}x${vp.h}`,
       );
       const closeBtn = regions.find((r) => r.id.includes('close') || r.id.endsWith('-ok'));
@@ -2934,6 +2939,7 @@ test('cross-day retention hooks render tomorrow weather, resident forecast, and 
   game.ready = true;
   game.session.progress.unlocked = 80;
   for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
+  game.session.refreshDailyChallenge('2026-12-08');
 
   // Deterministic tomorrow hook payload for 2026-12-08 -> 2026-12-09
   const hook1 = game.getTomorrowRetentionHook();
@@ -2982,18 +2988,33 @@ test('cross-day retention hooks render tomorrow weather, resident forecast, and 
   game.handleTouchEnd({ x: homeSub.x + homeSub.w / 2, y: homeSub.y + homeSub.h / 2 });
   assert.equal(game.session.overlay, 'daily');
 
-  // 2. Daily Orders modal renders tomorrow forecast card + daily-tomorrow-hook switches to 'week' tab
-  drawnText.length = 0;
-  capturedRegions.clear();
-  uiRenderer.render(mockCtx, game, mockRes, 200);
-  assert(drawnText.includes(game.t('tomorrowForecastTitle')));
-  assert(drawnText.includes(hookAfterDay1.forecastLine));
-  assert(drawnText.includes(hookAfterDay1.milestoneText));
-  const hookRegion = capturedRegions.get('daily-tomorrow-hook');
-  assert(hookRegion, 'Daily modal registers clickable daily-tomorrow-hook');
-  game.handleTouchStart({ x: hookRegion.x + hookRegion.w / 2, y: hookRegion.y + hookRegion.h / 2 });
-  game.handleTouchEnd({ x: hookRegion.x + hookRegion.w / 2, y: hookRegion.y + hookRegion.h / 2 });
-  assert.equal(game.dailySection, 'week');
+  // 2. Daily Orders modal renders merged Today telegrams + Tomorrow Forecast + Weekly Attendance without overlapping header/footer
+  for (const vp of [
+    { width: 375, height: 667, safeTop: 34 },
+    { width: 375, height: 775, safeTop: 82 },
+    { width: 414, height: 896, safeTop: 44 },
+  ]) {
+    game.syncViewport(vp.width, vp.height, vp.safeTop);
+    drawnText.length = 0;
+    capturedRegions.clear();
+    uiRenderer.render(mockCtx, game, mockRes, 200, vp);
+    assert(drawnText.includes(game.t('tomorrowForecastTitle')), `renders tomorrow forecast title on ${vp.width}x${vp.height}`);
+    assert(drawnText.includes(hookAfterDay1.forecastLine), `renders forecast line on ${vp.width}x${vp.height}`);
+    assert(drawnText.includes(hookAfterDay1.milestoneText), `renders milestone text on ${vp.width}x${vp.height}`);
+    assert(drawnText.includes(game.t('weeklyTitle')), `renders weekly title below today orders on ${vp.width}x${vp.height}`);
+    assert(capturedRegions.has('daily-tab-today') && capturedRegions.has('daily-tab-log') && capturedRegions.has('daily-tab-arena'));
+    assert(!capturedRegions.has('daily-tab-week'), 'weekly tab is merged into today tab');
+    const tab = capturedRegions.get('daily-tab-today')!;
+    const okBtn = capturedRegions.get('daily-ok')!;
+    const tomorrowHook = capturedRegions.get('daily-tomorrow-hook')!;
+    const weekDay1 = capturedRegions.get('daily-week-day-1')!;
+    assert(tomorrowHook.y >= tab.y + tab.h, `tomorrow hook below tab bar on ${vp.width}x${vp.height}`);
+    assert(weekDay1.y >= tomorrowHook.y + tomorrowHook.h, `weekly section sits strictly below today section on ${vp.width}x${vp.height}`);
+    assert(weekDay1.y + weekDay1.h <= okBtn.y - 10, `weekly section clears modal footer on ${vp.width}x${vp.height}`);
+    assert.equal(game.dailyTodayMaxScrollY, 0, `merged view fits cleanly without overflow scroll on ${vp.width}x${vp.height}`);
+  }
+  game.setDailySection('week');
+  assert.equal(game.dailySection, 'today', 'legacy week section normalizes to merged today tab');
 
   // 3. Daily Stage 3 Result modal renders compact tomorrow hook when supply box already claimed
   game.session.startRun('daily', game.session.level, { steps: 10, time: null }, 3, 2);
@@ -3007,6 +3028,380 @@ test('cross-day retention hooks render tomorrow weather, resident forecast, and 
     'Daily stage 3 result modal appends compact tomorrow hook after box claimed',
   );
 });
+
+test('Batch 1 optimizations: in-game restart, dynamic tool bar, switch-gate link preview, and victory surge climax delay', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-10',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+    shareChallenge: async () => false,
+  };
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.progress.onboarded = true;
+  game.session.progress.unlocked = 80;
+  game.session.progress.tutorialFlags = 1 | 2 | 4 | 8 | 16 | 32 | 64;
+  game.session.setOverlay(null);
+
+  const drawnText: string[] = [];
+  const capturedRegions = new Map<string, { id: string; x: number; y: number; w: number; h: number }>();
+  const origAdd = game.addRegion.bind(game);
+  game.addRegion = (region) => {
+    capturedRegions.set(region.id, { id: region.id, x: region.x, y: region.y, w: region.w, h: region.h });
+    origAdd(region);
+  };
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (key === 'measureText') return () => ({ width: 28 });
+      if (key === 'fillText' || key === 'strokeText') return (txt: string) => { drawnText.push(txt); };
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = { get: () => null, ready: true } as unknown as ResourceManager;
+
+  // 1. Obstacle-free Level 1 shows only [act-restart, act-hint] and hides unused tools
+  game.loadLevel(0);
+  capturedRegions.clear();
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 100, { width: 375, height: 667, safeTop: 16 });
+  assert(capturedRegions.has('act-restart'), 'Obstacle-free level renders act-restart button');
+  assert(capturedRegions.has('act-hint'), 'Obstacle-free level renders act-hint button');
+  assert(!capturedRegions.has('tool-wrench') && !capturedRegions.has('tool-drill') && !capturedRegions.has('tool-patch'), 'Obstacle-free level hides unused tactical tools');
+  assert(!drawnText.some((t) => t.includes('道具额度')), 'Obstacle-free level hides tool quota chip');
+
+  // Tapping act-restart resets moves and board rotations cleanly
+  const rotIdx = game.session.level.tiles.findIndex((t) => isRotatable(t.kind) && !t.locked);
+  assert(rotIdx >= 0);
+  const initialRot = game.session.rotations[rotIdx];
+  game.tapTile(rotIdx);
+  assert.equal(game.session.moves, 1);
+  const restartBtn = capturedRegions.get('act-restart')!;
+  game.handleTouchStart({ x: restartBtn.x + restartBtn.w / 2, y: restartBtn.y + restartBtn.h / 2 });
+  game.handleTouchEnd({ x: restartBtn.x + restartBtn.w / 2, y: restartBtn.y + restartBtn.h / 2 });
+  assert.equal(game.session.moves, 0, 'Tapping act-restart resets moves to 0');
+  assert.equal(game.session.rotations[rotIdx], initialRot, 'Tapping act-restart restores initial tile rotation');
+
+  // 2. Rock obstacle level (L11, index 10) renders matching drill tool + restart + hint within 375px bounds without overlap
+  game.loadLevel(10);
+  capturedRegions.clear();
+  uiRenderer.render(ctx, game, res, 200, { width: 375, height: 667, safeTop: 16 });
+  assert(capturedRegions.has('act-restart') && capturedRegions.has('act-hint') && capturedRegions.has('tool-drill'), 'Rock level renders restart, hint, and drill');
+  assert(!capturedRegions.has('tool-patch'), 'Rock-only level does not render unused patch tool');
+  const barIds = ['act-restart', 'act-hint', 'tool-drill', 'tool-wrench', 'tool-patch'].filter((id) => capturedRegions.has(id));
+  for (let i = 0; i < barIds.length; i++) {
+    const cur = capturedRegions.get(barIds[i])!;
+    assert(cur.x >= 0 && cur.x + cur.w <= 375, `${barIds[i]} stays inside 375px width`);
+    if (i > 0) {
+      const prev = capturedRegions.get(barIds[i - 1])!;
+      assert(prev.x + prev.w < cur.x, `${barIds[i - 1]} and ${barIds[i]} do not overlap`);
+    }
+  }
+
+  // 3. Switch S <-> Gate G link preview activates on tap and draws pair badge cleanly
+  game.loadLevel(25);
+  const swIdx = game.session.level.tiles.findIndex((t) => t.switchId !== undefined);
+  assert(swIdx >= 0, 'Level 26 has a switch tile');
+  const pairId = game.session.level.tiles[swIdx].switchId!;
+  game.tapTile(swIdx);
+  assert(game.focusedSwitchPair && game.focusedSwitchPair.id === pairId, 'Tapping switch focuses matching S/G pair');
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 300, { width: 375, height: 667, safeTop: 16 });
+  assert(
+    drawnText.some((t) => t.includes(`S${pairId}`) && t.includes(`G${pairId}`)),
+    'Board renders live Switch->Gate link badge',
+  );
+  const plainIdx = game.session.level.tiles.findIndex((t) => t.switchId === undefined && t.gateId === undefined && isRotatable(t.kind));
+  if (plainIdx >= 0) {
+    game.tapTile(plainIdx);
+    assert.equal(game.focusedSwitchPair, null, 'Tapping non-switch/gate tile clears link focus');
+  }
+
+  // 4. Victory surge climax (~0.38s) delays result modal opening while lighting full-circuit surge
+  game.loadLevel(0);
+  game.session.level.tiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+      game.session.rotate(idx);
+    }
+  });
+  assert.equal(game.session.phase, 'won');
+  assert.equal(game.session.overlay, null, 'Result modal waits during victory current surge climax');
+  assert(game.winSurgeTtl > 0.3, 'Victory surge animation starts immediately on win');
+  game.update(0.2);
+  assert.equal(game.session.overlay, null, 'Result modal stays deferred at 0.2s during surge climax');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 400, { width: 375, height: 667, safeTop: 16 }));
+  game.update(0.25);
+  assert.equal(game.session.overlay, 'result', 'Result modal opens cleanly once ~0.38s victory surge completes');
+});
+
+test('Batch 2 optimizations: streamlined 3-button Home dock, link-group tap/press preview, and pentatonic bulb sound check', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-11',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+    shareChallenge: async () => false,
+  };
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.progress.onboarded = true;
+  game.session.progress.unlocked = 80;
+  game.session.progress.tutorialFlags = 1 | 2 | 4 | 8 | 16 | 32 | 64;
+  game.session.setOverlay(null);
+
+  const drawnText: string[] = [];
+  const capturedRegions = new Map<string, { id: string; x: number; y: number; w: number; h: number }>();
+  const origAdd = game.addRegion.bind(game);
+  game.addRegion = (region) => {
+    capturedRegions.set(region.id, { id: region.id, x: region.x, y: region.y, w: region.w, h: region.h });
+    origAdd(region);
+  };
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (key === 'measureText') return () => ({ width: 28 });
+      if (key === 'fillText' || key === 'strokeText') return (txt: string) => { drawnText.push(txt); };
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = { get: () => null, ready: true } as unknown as ResourceManager;
+
+  // 1. Streamlined Home dock removes redundant home-orders button and spaces 3 wide destinations cleanly
+  game.openHome();
+  for (const vp of [
+    { width: 375, height: 667, safeTop: 34 },
+    { width: 414, height: 896, safeTop: 44 },
+  ]) {
+    capturedRegions.clear();
+    uiRenderer.render(ctx, game, res, 100, vp);
+    assert(!capturedRegions.has('home-orders'), 'Redundant home-orders dock entry removed in favor of unified home-daily');
+    assert(capturedRegions.has('home-daily'), 'Unified home-daily entry remains accessible');
+    const levelsBtn = capturedRegions.get('home-levels')!;
+    const endlessBtn = capturedRegions.get('home-endless')!;
+    const workshopBtn = capturedRegions.get('home-workshop')!;
+    assert(levelsBtn && endlessBtn && workshopBtn, '3 streamlined dock items render cleanly');
+    assert(levelsBtn.x >= 0 && workshopBtn.x + workshopBtn.w <= vp.width, `Dock fits inside ${vp.width}px`);
+    assert(levelsBtn.x + levelsBtn.w < endlessBtn.x && endlessBtn.x + endlessBtn.w < workshopBtn.x, '3 dock buttons never overlap');
+  }
+
+  // 2. Link-Group interactive preview activates on tap and on finger press/hold (before touch end)
+  game.loadLevel(30); // L31 introduces linkGroup
+  const linkIdx = game.session.level.tiles.findIndex((t) => (t.linkGroup ?? 0) > 0);
+  assert(linkIdx >= 0, 'L31 contains linked group tiles');
+  const linkGroup = game.session.level.tiles[linkIdx].linkGroup!;
+  const groupCount = game.session.level.tiles.filter((t) => t.linkGroup === linkGroup).length;
+
+  // Press/hold on linked tile previews group before release
+  capturedRegions.clear();
+  uiRenderer.render(ctx, game, res, 200, { width: 375, height: 667, safeTop: 16 });
+  const tileReg = capturedRegions.get(`tile-${linkIdx}`)!;
+  assert(tileReg);
+  game.handleTouchStart({ x: tileReg.x + tileReg.w / 2, y: tileReg.y + tileReg.h / 2 });
+  assert.equal(game.pressedTileIndex, linkIdx);
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 220, { width: 375, height: 667, safeTop: 16 });
+  assert(
+    drawnText.some((t) => t.includes(`联动`) && t.includes(`×${groupCount}`)),
+    'Pressing a linked tile immediately renders group preview badge',
+  );
+
+  // Release rotates & keeps focusedLinkGroup alive cleanly for 2.8s
+  game.handleTouchEnd({ x: tileReg.x + tileReg.w / 2, y: tileReg.y + tileReg.h / 2 });
+  assert(game.focusedLinkGroup && game.focusedLinkGroup.group === linkGroup, 'Tapping linked tile persists link-group focus');
+  game.update(3.0);
+  assert.equal(game.focusedLinkGroup, null, 'Link-group focus fades out cleanly after TTL');
+});
+
+test('Batch 3 optimizations: Resident Postcard Album, Weekly Loop Goals tab, and Arena Speed Tier / Custom Reports', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-11',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+    shareChallenge: async () => false,
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  game.session.progress.unlocked = 80;
+  for (let i = 0; i < 6; i++) game.session.progress.stars[i] = 3;
+  game.session.progress.onboarded = true;
+
+  const drawnText: string[] = [];
+  const capturedRegions = new Map<string, { id: string; x: number; y: number; w: number; h: number }>();
+  const origAdd = game.addRegion.bind(game);
+  game.addRegion = (region) => {
+    capturedRegions.set(region.id, { id: region.id, x: region.x, y: region.y, w: region.w, h: region.h });
+    origAdd(region);
+  };
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (key === 'measureText') return (t: string) => ({ width: Math.min(180, (t?.length ?? 1) * 9) });
+      if (key === 'fillText' || key === 'strokeText') return (txt: string) => { drawnText.push(txt); };
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const uiRenderer = new CanvasRenderer();
+  const res = { get: () => null, ready: true } as unknown as ResourceManager;
+
+  // 1. Progress Modal includes Weekly Recurring Loop tab + renders & claims weekly rewards inside mobile bounds
+  game.session.refreshDailyChallenge('2026-12-11');
+  for (let i = 0; i < 3; i++) game.session.recordWeeklyWin('arena', '2026-12-11');
+  game.openProgress('weekly');
+  for (const vp of [
+    { width: 375, height: 667, safeTop: 34 },
+    { width: 414, height: 896, safeTop: 44 },
+  ]) {
+    capturedRegions.clear();
+    drawnText.length = 0;
+    uiRenderer.render(ctx, game, res, 100, vp);
+    assert(capturedRegions.has('progress-tab-weekly'));
+    assert(capturedRegions.has('progress-tab-quests'));
+    assert(capturedRegions.has('progress-tab-achievements'));
+    assert(capturedRegions.has('progress-tab-collection'));
+    assert(capturedRegions.has('goal-weekly-wl_arena'));
+    assert(drawnText.some((t) => t.includes('每周一 00:00 重置赏金')));
+    const weeklyTab = capturedRegions.get('progress-tab-weekly')!;
+    const collTab = capturedRegions.get('progress-tab-collection')!;
+    assert(weeklyTab.x >= 0 && collTab.x + collTab.w <= vp.width);
+  }
+  assert.equal(game.claimGoal('weekly', 'wl_arena'), true);
+
+  // 2. Daily Order Log toggles between 'history' and 'album' (Resident Postcard Album) cleanly
+  game.session.recordTownOrderLog({
+    day: '2026-12-11',
+    stage: 0,
+    requestId: 'cafe-neon',
+    power: 40,
+    shards: 0,
+    weather: 'night',
+  });
+  game.openDailyFeature();
+  game.setDailyOrderTab('log');
+  assert.equal(game.dailyLogSubTab, 'history');
+
+  capturedRegions.clear();
+  uiRenderer.render(ctx, game, res, 200, { width: 375, height: 667, safeTop: 34 });
+  assert(capturedRegions.has('daily-log-sub-history'));
+  assert(capturedRegions.has('daily-log-sub-album'));
+  assert(capturedRegions.has('daily-resident-stamp-cafe-neon'));
+
+  game.selectResidentPostcard('cafe-neon');
+  assert.equal(game.dailyLogSubTab, 'album');
+  capturedRegions.clear();
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 250, { width: 375, height: 667, safeTop: 34 });
+  assert(capturedRegions.has('resident-album-card-cafe-neon'));
+  assert(drawnText.some((t) => t.includes('全镇明信片收集 1/9')));
+  assert(drawnText.some((t) => t.includes('已援助 1 次')));
+  assert(drawnText.some((t) => t.includes('待来电解锁')));
+  assert(game.dailyLogMaxScrollY > 0, 'Resident Postcard Album enables scrolling for 9 residents');
+
+  // 3. Arena Speed Tier & Friend Step Comparison in both Arena Result Modal & Arena Share Card
+  game.startFriendChallenge(arenaSeedForDay('2026-12-11'), 21.0, 10);
+  game.session.tick(10.5);
+  game.session.level.tiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+      game.session.rotate(idx);
+    }
+  });
+  assert.equal(game.session.phase, 'won');
+  game.session.setOverlay('result');
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 350, { width: 375, height: 667, safeTop: 34 });
+  assert(drawnText.some((t) => t.includes('闪电 S+')), 'Arena result renders Speed Tier pill');
+
+  drawnText.length = 0;
+  drawArenaShareCard(ctx, {
+    brand: '猫咪小电工',
+    headline: '好友同图对战胜出！',
+    seconds: 10.5,
+    moves: 8,
+    par: 8,
+    seed: 12345,
+    copyLine: '我在 10.5 秒点亮了全城！',
+    seedLabel: '同局种子 #12345',
+    speedTierLabel: '闪电 S+',
+    isFriendChallenge: true,
+    friendDeltaLine: '你比好友快 10.5 秒 · 少用 2 步',
+    accessory: 'none',
+    outfit: 'none',
+    pose: 'celebrate',
+  });
+  assert(drawnText.includes('闪电 S+'));
+  assert(drawnText.includes('你比好友快 10.5 秒 · 少用 2 步'));
+});
+
+
+
 
 
 

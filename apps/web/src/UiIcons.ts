@@ -7,7 +7,7 @@ export type UiIconName =
   | 'book' | 'home' | 'calendar' | 'medal' | 'lantern' | 'tv' | 'cat'
   | 'sun' | 'moon' | 'rain' | 'snow'
   | 'bed' | 'lamp' | 'bowl' | 'pinwheel' | 'fish' | 'yarn' | 'chair'
-  | 'shirt' | 'hat' | 'sparkle' | 'hand' | 'alert' | 'battery' | 'bridge' | 'arrow' | 'play';
+  | 'shirt' | 'hat' | 'sparkle' | 'hand' | 'alert' | 'battery' | 'bridge' | 'arrow' | 'play' | 'restart';
 
 export interface UiIconColors {
   fill?: string;
@@ -60,6 +60,7 @@ const DEFAULT_COLORS: Record<UiIconName, Required<UiIconColors>> = {
   bridge: { fill: '#93c5fd', stroke: '#1e3a8a', accent: '#dbeafe' },
   arrow: { fill: '#38bdf8', stroke: '#075985', accent: '#e0f2fe' },
   play: { fill: '#34d399', stroke: '#047857', accent: '#ecfdf5' },
+  restart: { fill: '#93c5fd', stroke: '#1d4ed8', accent: '#eff6ff' },
 };
 
 export function drawUiIcon(
@@ -751,6 +752,19 @@ export function drawUiIcon(
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      break;
+    case 'restart':
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0.5, 7.6, -Math.PI * 0.25, Math.PI * 1.48);
+      ctx.stroke();
+      ctx.fillStyle = c.stroke;
+      ctx.beginPath();
+      ctx.moveTo(6.5, -9.5);
+      ctx.lineTo(8.5, -2.5);
+      ctx.lineTo(1.5, -4);
+      ctx.closePath();
+      ctx.fill();
       break;
   }
 

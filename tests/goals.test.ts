@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { generateLevel } from '../packages/core/src/generate';
 import { GameSession } from '../packages/core/src/session';
 import { defaultProgress, parseProgress } from '../packages/core/src/save';
-import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, goalState, metricValue } from '../packages/core/src/goals';
+import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, WEEKLY_LOOP_GOALS, goalState, metricValue, weeklyGoalState } from '../packages/core/src/goals';
 
 test('goal metrics derive from campaign, daily, endless and collection progress', () => {
   const progress = defaultProgress();
@@ -92,4 +92,44 @@ test('claimed goal ids survive save round-trips and unknown ids are dropped', ()
   assert.deepEqual(restored.questClaimed, ['q_first']);
   assert.deepEqual(restored.achievementClaimed, ['a_clear10']);
   assert.deepEqual(ACHIEVEMENTS.map((def) => def.id).length, 8);
+});
+
+test('weekly recurring loop goals track across modes, claim once, and reset cleanly every ISO Monday', () => {
+  const session = new GameSession(defaultProgress(), () => {});
+  // 2026-12-10 is Thursday -> Monday week key is 2026-12-07
+  session.refreshDailyChallenge('2026-12-10');
+  assert.equal(session.progress.weeklyLoopWeekKey, '2026-12-07');
+
+  for (let i = 0; i < 6; i++) session.recordWeeklyWin('daily', '2026-12-10');
+  for (let i = 0; i < 3; i++) session.recordWeeklyWin('arena', '2026-12-11');
+  for (let i = 0; i < 3; i++) session.recordWeeklyWin('endless', '2026-12-12');
+
+  assert.equal(session.progress.weeklyLoopStats.dailyStages, 6);
+  assert.equal(session.progress.weeklyLoopStats.arenaRuns, 3);
+  assert.equal(session.progress.weeklyLoopStats.endlessStages, 3);
+  assert.equal(session.progress.weeklyLoopStats.totalClears, 12);
+
+  const wlDaily = WEEKLY_LOOP_GOALS.find((g) => g.id === 'wl_daily')!;
+  assert.equal(weeklyGoalState(session.progress, wlDaily).complete, true);
+
+  const coinsBefore = session.progress.coins;
+  const r1 = session.claimWeeklyGoal('wl_daily', '2026-12-10');
+  assert(r1 && r1.power > 0);
+  assert.equal(session.progress.coins, coinsBefore + r1.power);
+  assert.equal(session.claimWeeklyGoal('wl_daily', '2026-12-10'), null, 'double claim blocked within same week');
+  assert(session.claimWeeklyGoal('wl_arena', '2026-12-11'));
+  assert(session.claimWeeklyGoal('wl_total', '2026-12-12'));
+
+  // Save/parse preserves weekly stats and drops invalid claimed ids
+  session.progress.weeklyLoopClaimed.push('invalid_goal');
+  const restored = parseProgress(JSON.stringify(session.progress));
+  assert.equal(restored.weeklyLoopWeekKey, '2026-12-07');
+  assert.equal(restored.weeklyLoopStats.dailyStages, 6);
+  assert.deepEqual(restored.weeklyLoopClaimed, ['wl_daily', 'wl_arena', 'wl_total']);
+
+  // Crossing to next Monday (2026-12-14) resets stats and claimed list
+  session.refreshDailyChallenge('2026-12-14');
+  assert.equal(session.progress.weeklyLoopWeekKey, '2026-12-14');
+  assert.equal(session.progress.weeklyLoopStats.totalClears, 0);
+  assert.deepEqual(session.progress.weeklyLoopClaimed, []);
 });

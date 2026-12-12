@@ -6,11 +6,11 @@ import {
 } from '@circuit/core/i18n';
 import type { TextKey } from '@circuit/core/i18n';
 import { REGIONS } from '@circuit/core/levels';
-import { canRotateTile, evaluate, score } from '@circuit/core/rules';
+import { canRotateTile, evaluate, isRotatable, score } from '@circuit/core/rules';
 import type { Level, ToolKind } from '@circuit/core/rules';
 import {
   CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, DAILY_HINTS, calendarDayDiff, isItemUnlocked, isSkinUnlocked, loadProgress, SAVE_KEY,
-  saveProgress, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, TUTORIAL_FLAGS, totalStars,
+  saveProgress, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, TUTORIAL_FLAGS, totalStars, weekStartKey,
 } from '@circuit/core/save';
 import type { ArenaRecordEntry, CatPoseId, Progress, ProgressStore, SmelterRecipe, TownOrderLogEntry } from '@circuit/core/save';
 import { GameSession } from '@circuit/core/session';
@@ -37,17 +37,42 @@ import {
   applyRunUpgrade, createRunUpgradeState, maxedRunUpgrades, rollRunUpgrades, upgradeDefinition,
 } from '@circuit/core/upgrades';
 import type { RunUpgradeId, RunUpgradeState } from '@circuit/core/upgrades';
-import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, claimableGoals, goalState } from '@circuit/core/goals';
+import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, WEEKLY_LOOP_GOALS, claimableGoals, goalState, weeklyGoalState } from '@circuit/core/goals';
 import type { GoalReward } from '@circuit/core/goals';
-import { drawArenaShareCard, drawShareCard } from './ShareCard';
+import { drawArenaShareCard, drawCustomShareCard, drawShareCard } from './ShareCard';
 import {
   calculateArenaStageReward, calculateCampaignStageReward, calculateDailyStageReward, calculateEndlessStageReward, ECONOMY_WEIGHTS,
   HOUSE_EXPANSION, PRESTIGE, WEEKLY_ATTENDANCE_TARGET, WEEKLY_MID_MILESTONE_DAY,
 } from '@circuit/core/economy';
 import { findHint } from '@circuit/core/solver';
+import {
+  buildCustomDraftSlot, canCarryRelayMechanic, compileCustomDraft, createDefaultCustomVault,
+  createEmptyCustomDraft, createRandomCustomDraft, CUSTOM_DRAFT_SLOT_COUNT, decodeCustomLevel,
+  evaluateCustomDraftPreview, resizeCustomDraft, sanitizeCustomCellDraft, sanitizeCustomDraft,
+  sanitizeCustomVault,
+} from '@circuit/core/custom';
+import type {
+  CompileCustomFailure, CustomDraftPreview, CustomDraftVault, CustomGridSize, CustomLevelDraft,
+  CustomPaletteKind,
+} from '@circuit/core/custom';
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH, SAFE_TOP } from './PlatformAdapter';
 import type { LaunchChallengeQuery, PlatformAdapter, SoundName, TouchPoint } from './PlatformAdapter';
 import type { CatToolActionState, CatToolId, CatWeatherMood } from './CatVectorRenderer';
+
+export type EditorTool =
+  | CustomPaletteKind
+  | 'rotate'
+  | 'lock'
+  | 'link'
+  | 'switch'
+  | 'gate'
+  | 'link1'
+  | 'link2'
+  | 'switch1'
+  | 'gate1'
+  | 'switch2'
+  | 'gate2'
+  | 'clearMod';
 
 export interface ToolSequenceState {
   tool: ToolKind;
@@ -56,6 +81,9 @@ export interface ToolSequenceState {
   duration: number;
   applied: boolean;
 }
+
+/** C major pentatonic ratios (C5 -> D5 -> E5 -> G5 -> A5 -> C6) relative to G5 (783.99 Hz). */
+export const LIGHT_PENTATONIC_RATIOS = [0.6674, 0.7492, 0.8409, 1.0, 1.1225, 1.3348] as const;
 
 function mapToolToCatTool(tool: ToolKind): CatToolId {
   if (tool === 'drill') return 'drill';
@@ -348,6 +376,11 @@ export class GameCore {
   clockMs = 0;
   litAt: Record<number, number> = {};
   flowStartedAt = -10000;
+  winSurgeTtl = 0;
+  readonly winSurgeDuration = 0.45;
+  focusedSwitchPair: { id: number; originCell: number; ttl: number; maxTtl: number } | null = null;
+  focusedLinkGroup: { group: number; originCell: number; ttl: number; maxTtl: number } | null = null;
+  lastLightPitchScale = 1;
   comboCount = 0;
   comboTtl = 0;
   shakeTtl = 0;
@@ -424,11 +457,15 @@ export class GameCore {
   workshopMaxScrollY = 0;
   techScrollY = 0;
   techMaxScrollY = 0;
-  progressTab: 'quests' | 'achievements' | 'collection' = 'quests';
+  progressTab: 'weekly' | 'quests' | 'achievements' | 'collection' = 'quests';
   progressScrollY = 0;
   progressMaxScrollY = 0;
   dailySection: 'today' | 'log' | 'week' | 'arena' = 'today';
   dailyOrderTab: 'today' | 'log' = 'today';
+  dailyLogSubTab: 'history' | 'album' = 'history';
+  selectedResidentId: string | null = null;
+  dailyTodayScrollY = 0;
+  dailyTodayMaxScrollY = 0;
   dailyLogScrollY = 0;
   dailyLogMaxScrollY = 0;
   dashboardVisible = false;
@@ -457,6 +494,27 @@ export class GameCore {
   arenaRewardKind: 'first' | 'record' | 'cap' | 'none' = 'none';
   arenaRecordDeltaSeconds = 0;
   private handledChallengeKey = '';
+  private readonly customDraftStorageKey = 'circuit-custom-draft-v1';
+  private readonly customVaultStorageKey = 'circuit-custom-vault-v2';
+  editorDraft: CustomLevelDraft = createEmptyCustomDraft(4);
+  editorVault: CustomDraftVault = createDefaultCustomVault(this.editorDraft);
+  editorPaletteTab: 'base' | 'adv' = 'base';
+  editorTool: EditorTool = 'elbow';
+  editorPreview: CustomDraftPreview = evaluateCustomDraftPreview(this.editorDraft);
+  editorShareCode: string | null = null;
+  editorSharePar: number | null = null;
+  editorShareBestMoves: number | null = null;
+  editorCodeModalOpen = false;
+  editorVaultModalOpen = false;
+  editorCodeModalTab: 'share' | 'import' = 'import';
+  editorCodeInput = '';
+  editorCodeError: string | null = null;
+  customPlayCode: string | null = null;
+  customPlayIsAuthor = false;
+  customFriendBestMoves: number | null = null;
+  customPlayTimeLimit: number | null = null;
+  private customActiveLevel: Level | null = null;
+  private handledCustomKey = '';
   private firstClearBeforeWin = true;
   private pendingOverlay: 'result' | 'fail' | null = null;
   private pendingOverlayTtl = 0;
@@ -521,6 +579,7 @@ export class GameCore {
     this.motionSwitchPos = this.session.progress.reducedMotion ? 1 : 0;
     this.syncTitle();
     this.syncAnglesFromSession(true);
+    this.loadSavedCustomDraft();
     this.checkStarterPowerGrant();
 
     this.track('app_open', {
@@ -528,6 +587,7 @@ export class GameCore {
     });
     this.session.subscribe((change) => this.onSessionChange(change));
     this.applyLaunchChallenge();
+    this.applyLaunchCustomCode();
   }
 
   advanceIntro(): void {
@@ -945,6 +1005,9 @@ export class GameCore {
       this.tilePopAt = {};
       this.litAt = {};
       this.mechanicGuide = null;
+      this.focusedSwitchPair = null;
+      this.focusedLinkGroup = null;
+      this.winSurgeTtl = 0;
       this.pulseToolHint = null;
       this.pulseToolHintTtl = 0;
       this.toolSequence = null;
@@ -1009,26 +1072,26 @@ export class GameCore {
         this.flashes.push({ cell: c, color: '#7dd3fc', ttl: 0.28, maxTtl: 0.28 });
         this.spawnRotationSparks(c);
       }
-      if (change.newlyPowered?.length) {
+      if (change.newlyPowered?.length || change.newlyEdges?.length) {
         this.flowStartedAt = this.clockMs;
         if (!change.newlyLit?.length) {
-          this.play('spark');
-          if (!this.session.progress.reducedMotion) {
+          this.play('connect');
+          if (change.newlyPowered?.length && !this.session.progress.reducedMotion) {
             this.shakeTtl = Math.max(this.shakeTtl, 0.055);
           }
-          if (change.cell !== undefined) {
+          if (change.newlyPowered?.length && change.cell !== undefined) {
             this.spawnRing(change.cell, '#38bdf8', 0.24);
           }
         }
         if (change.newlyEdges?.length) {
-          const poweredSet = new Set(change.newlyPowered);
+          const poweredSet = new Set(change.newlyPowered ?? []);
           for (const [a, b] of change.newlyEdges) {
-            if (poweredSet.has(a) || poweredSet.has(b)) {
+            if (poweredSet.has(a) || poweredSet.has(b) || poweredSet.size === 0) {
               this.spawnSeamSparks(a, b, 6);
             }
           }
         }
-        for (const c of change.newlyPowered) {
+        for (const c of change.newlyPowered ?? []) {
           this.flashes.push({ cell: c, color: '#fde047', ttl: 0.34, maxTtl: 0.34 });
         }
       }
@@ -1051,16 +1114,22 @@ export class GameCore {
         this.spawnCellBurst(change.cell, 10, ['#38bdf8', '#fde047', '#e0f2fe'], 'spark', 2.2);
         this.spawnRing(change.cell, '#38bdf8', 0.42);
       }
-      if (change.newlyPowered?.length) {
+      if (change.newlyPowered?.length || change.newlyEdges?.length) {
         this.flowStartedAt = this.clockMs;
+        if (!change.newlyLit?.length) {
+          this.play('connect');
+        }
         for (const [a, b] of change.newlyEdges ?? []) {
           this.spawnSeamSparks(a, b, 6);
         }
       }
     }
 
-    if (change.newlyLit?.length) {
-      this.play('light');
+    if (change.newlyLit?.length && change.type !== 'win') {
+      const litStep = Math.max(0, Math.min(LIGHT_PENTATONIC_RATIOS.length - 1, this.session.circuit.lit.size - 1));
+      const pitchScale = LIGHT_PENTATONIC_RATIOS[litStep];
+      this.lastLightPitchScale = pitchScale;
+      this.play('light', pitchScale);
       this.adapter.vibrateLight?.();
       for (const c of change.newlyLit) {
         this.flashes.push({ cell: c, color: '#fde047', ttl: 0.45, maxTtl: 0.45 });
@@ -1091,7 +1160,7 @@ export class GameCore {
           if (added > 0) this.showToast(this.t('upgradeBulbStepToast', { count: added }));
         }
       }
-      if (this.session.screen === 'game' && change.type !== 'win') {
+      if (this.session.screen === 'game') {
         const line = this.session.mode === 'daily'
           ? this.weatherSpeechText(this.getWeatherState())
           : this.pickSceneLine(this.session.level.region);
@@ -1100,6 +1169,16 @@ export class GameCore {
     }
 
     if (change.type === 'win') {
+      this.focusedSwitchPair = null;
+      this.focusedLinkGroup = null;
+      if (!this.session.progress.reducedMotion) {
+        this.winSurgeTtl = this.winSurgeDuration;
+        this.flowStartedAt = this.clockMs;
+        for (const goalCell of this.session.level.goals) {
+          this.spawnRing(goalCell, '#fde047', 0.42);
+          this.spawnCellBurst(goalCell, 8, ['#fde047', '#ffffff', '#fb923c'], 'star', 2.0);
+        }
+      }
       if (this.session.level.goals.length >= 2) {
         this.comboCount = this.session.level.goals.length;
         this.comboTtl = 1.35;
@@ -1221,6 +1300,23 @@ export class GameCore {
           if (completionBonus > 0) {
             this.track('daily_clear', { stages: 3, streak: this.session.progress.dailyStreak });
           }
+        } else if (this.session.run.kind === 'custom') {
+          this.runCoinsEarned = 0;
+          this.runShardsEarned = 0;
+          if (this.customPlayIsAuthor) {
+            const prevBest = this.editorDraft.creatorBestMoves ?? null;
+            const best = prevBest === null ? this.session.moves : Math.min(prevBest, this.session.moves);
+            this.editorDraft = { ...this.editorDraft, creatorBestMoves: best };
+            const recompiled = compileCustomDraft(this.editorDraft);
+            if (recompiled.ok) {
+              this.editorShareCode = recompiled.code;
+              this.editorSharePar = recompiled.par;
+              this.editorShareBestMoves = recompiled.creatorBestMoves;
+              this.customPlayCode = recompiled.code;
+            }
+            this.saveCustomDraft();
+            this.showToast(this.t('customWinAuthorBestToast', { moves: best }));
+          }
         }
         if (this.runCoinsEarned > 0) {
           this.session.addCoins(this.runCoinsEarned);
@@ -1244,6 +1340,9 @@ export class GameCore {
         }
         this.checkStarterPowerGrant();
       }
+      if (this.session.mode !== 'custom') {
+        this.session.recordWeeklyWin(this.session.mode, this.adapter.getDayKey());
+      }
       this.track('level_win', {
         mode: this.session.mode,
         stage: this.session.running && this.session.run ? this.session.run.stage + 1 : this.session.levelIndex + 1,
@@ -1256,10 +1355,12 @@ export class GameCore {
         this.track('coin_gain', { amount: this.runCoinsEarned, source: 'clear' });
       }
       this.pendingOverlay = 'result';
-      this.pendingOverlayTtl = this.session.progress.reducedMotion ? 0.08 : 0.55;
+      this.pendingOverlayTtl = this.session.progress.reducedMotion ? 0.08 : 0.38;
     }
 
     if (change.type === 'lose') {
+      this.focusedSwitchPair = null;
+      this.focusedLinkGroup = null;
       this.play('locked');
       this.armedTool = null;
       this.catPose = this.session.progress.catFailPose;
@@ -1374,6 +1475,8 @@ export class GameCore {
     this.session.refreshDailyBox(today);
     this.dailySection = 'today';
     this.dailyOrderTab = 'today';
+    this.dailyLogSubTab = 'history';
+    this.dailyTodayScrollY = 0;
     this.dailyLogScrollY = 0;
     this.session.setOverlay('daily');
     if (this.weeklyPendingGrowthFrom !== null) {
@@ -1389,16 +1492,31 @@ export class GameCore {
 
   setDailySection(section: 'today' | 'log' | 'week' | 'arena'): void {
     this.play('select');
-    this.dailySection = section;
-    this.dailyOrderTab = section === 'log' ? 'log' : 'today';
+    const normalized = section === 'week' ? 'today' : section;
+    this.dailySection = normalized;
+    this.dailyOrderTab = normalized === 'log' ? 'log' : 'today';
+    this.dailyTodayScrollY = 0;
     this.dailyLogScrollY = 0;
-    if (section === 'log' && this.pendingOrderEnergyTransfer) {
+    if (normalized === 'log' && this.pendingOrderEnergyTransfer) {
       this.triggerOrderToTechTransfer('modal');
     }
   }
 
   setDailyOrderTab(tab: 'today' | 'log'): void {
     this.setDailySection(tab);
+  }
+
+  setDailyLogSubTab(sub: 'history' | 'album'): void {
+    this.play('select');
+    this.dailyLogSubTab = sub;
+    this.dailyLogScrollY = 0;
+  }
+
+  selectResidentPostcard(requestId: string): void {
+    this.play('select');
+    this.selectedResidentId = requestId;
+    this.dailyLogSubTab = 'album';
+    this.dailyLogScrollY = 0;
   }
 
   getTownOrderLogView(): {
@@ -2523,6 +2641,7 @@ export class GameCore {
   getActiveLevelTechBuffLabels(): string[] {
     const b = this.session.techBuffs;
     const mode = this.session.mode;
+    if (mode === 'custom' || mode === 'arena') return [];
     const w = this.getWeatherState();
     const isAdverseOrNight = w.weather === 'rain' || w.weather === 'snow' || w.timeOfDay === 'night';
     const labels: string[] = [];
@@ -2656,8 +2775,8 @@ export class GameCore {
     };
   }
 
-  play(sound: SoundName): void {
-    this.adapter.playSound(sound);
+  play(sound: SoundName, pitchScale?: number): void {
+    this.adapter.playSound(sound, pitchScale);
   }
 
   showToast(message: string): void {
@@ -2822,6 +2941,17 @@ export class GameCore {
     if (this.mechanicGuide) {
       this.mechanicGuide.ttl = Math.max(0, this.mechanicGuide.ttl - dt);
       if (this.mechanicGuide.ttl === 0) this.mechanicGuide = null;
+    }
+    if (this.focusedSwitchPair) {
+      this.focusedSwitchPair.ttl = Math.max(0, this.focusedSwitchPair.ttl - dt);
+      if (this.focusedSwitchPair.ttl === 0) this.focusedSwitchPair = null;
+    }
+    if (this.focusedLinkGroup) {
+      this.focusedLinkGroup.ttl = Math.max(0, this.focusedLinkGroup.ttl - dt);
+      if (this.focusedLinkGroup.ttl === 0) this.focusedLinkGroup = null;
+    }
+    if (this.winSurgeTtl > 0) {
+      this.winSurgeTtl = Math.max(0, this.winSurgeTtl - dt);
     }
     if (this.shakeTtl > 0) this.shakeTtl = Math.max(0, this.shakeTtl - dt);
     if (this.boxFlashTtl > 0) this.boxFlashTtl = Math.max(0, this.boxFlashTtl - dt);
@@ -3198,7 +3328,9 @@ export class GameCore {
     if (!this.touchDownPt || !this.touchLastPt) return;
     const totalDy = Math.abs(pt.y - this.touchDownPt.y);
     const stepDy = pt.y - this.touchLastPt.y;
-    if (totalDy > 8 && (this.session.screen === 'levels' || this.session.overlay === 'skins' || this.session.overlay === 'progress' || this.session.overlay === 'tech' || (this.session.overlay === 'daily' && this.dailyOrderTab === 'log'))) {
+    const dailyScrollable = this.session.overlay === 'daily'
+      && (this.dailyOrderTab === 'log' || (this.dailySection === 'today' && this.dailyTodayMaxScrollY > 0));
+    if (totalDy > 8 && (this.session.screen === 'levels' || this.session.overlay === 'skins' || this.session.overlay === 'progress' || this.session.overlay === 'tech' || dailyScrollable)) {
       this.draggingScroll = true;
       this.pressedRegionId = null;
       this.applyScroll(-stepDy);
@@ -3237,7 +3369,9 @@ export class GameCore {
 
   handleScroll(deltaY: number): void {
     if (!this.ready) return;
-    if (this.session.screen === 'levels' || this.session.overlay === 'skins' || this.session.overlay === 'progress' || this.session.overlay === 'tech' || (this.session.overlay === 'daily' && this.dailyOrderTab === 'log')) {
+    const dailyScrollable = this.session.overlay === 'daily'
+      && (this.dailyOrderTab === 'log' || (this.dailySection === 'today' && this.dailyTodayMaxScrollY > 0));
+    if (this.session.screen === 'levels' || this.session.overlay === 'skins' || this.session.overlay === 'progress' || this.session.overlay === 'tech' || dailyScrollable) {
       this.applyScroll(deltaY * 0.45);
     }
   }
@@ -3251,6 +3385,8 @@ export class GameCore {
       this.techScrollY = Math.max(0, Math.min(this.techMaxScrollY, this.techScrollY + delta));
     } else if (this.session.overlay === 'daily' && this.dailyOrderTab === 'log') {
       this.dailyLogScrollY = Math.max(0, Math.min(this.dailyLogMaxScrollY, this.dailyLogScrollY + delta));
+    } else if (this.session.overlay === 'daily' && this.dailySection === 'today') {
+      this.dailyTodayScrollY = Math.max(0, Math.min(this.dailyTodayMaxScrollY, this.dailyTodayScrollY + delta));
     } else if (this.session.screen === 'levels') {
       this.levelScrollY = Math.max(0, Math.min(this.levelMaxScrollY, this.levelScrollY + delta));
     }
@@ -3258,13 +3394,34 @@ export class GameCore {
 
   handleKeyDown(key: string): void {
     if (!this.ready) return;
+    if (this.session.overlay === 'editor' && this.editorCodeModalOpen) {
+      if (key === 'Escape') {
+        this.closeEditorCodeModal();
+      } else if (key === 'Backspace') {
+        this.backspaceEditorCode();
+      } else if (key === 'Enter') {
+        this.submitEditorCode();
+      } else if (key.length === 1) {
+        const up = key.toUpperCase();
+        if (/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]$/.test(up)) {
+          this.appendEditorCodeChar(up);
+        }
+      }
+      return;
+    }
     if (key === 'Escape') {
       if (this.armedTool) {
         this.armedTool = null;
         return;
       }
+      if (this.session.overlay === 'editor') {
+        this.closeEditor();
+        return;
+      }
       if (this.session.overlay === 'result' || this.session.overlay === 'fail') {
-        if (this.session.running) {
+        if (this.session.mode === 'custom' && this.customPlayIsAuthor) {
+          this.returnToEditorFromCustom();
+        } else if (this.session.running) {
           this.dailyStageWeather = null;
           this.session.endRun(true);
         } else {
@@ -3275,7 +3432,9 @@ export class GameCore {
       } else if (this.session.screen === 'levels') {
         this.session.goBack();
       } else if (this.session.screen === 'game') {
-        if (this.session.running) {
+        if (this.session.mode === 'custom' && this.customPlayIsAuthor) {
+          this.returnToEditorFromCustom();
+        } else if (this.session.running) {
           this.dailyStageWeather = null;
           this.session.endRun(true);
         } else {
@@ -3303,6 +3462,10 @@ export class GameCore {
     this.dailyBoxClaimReward = null;
     this.arenaFriendTarget = null;
     this.arenaChallengeSeed = null;
+    this.customPlayCode = null;
+    this.customPlayIsAuthor = false;
+    this.customFriendBestMoves = null;
+    this.customActiveLevel = null;
     if (this.session.running) this.session.endRun(true);
     else this.session.openHome();
     this.checkStarterPowerGrant();
@@ -3335,17 +3498,39 @@ export class GameCore {
     this.session.goBack();
   }
 
-  openProgress(tab: 'quests' | 'achievements' | 'collection' = 'quests'): void {
+  openProgress(tab: 'weekly' | 'quests' | 'achievements' | 'collection' = 'weekly'): void {
     this.play('select');
+    this.session.refreshDailyChallenge(this.adapter.getDayKey());
     this.progressTab = tab;
     this.progressScrollY = 0;
     this.session.setOverlay('progress');
   }
 
-  setProgressTab(tab: 'quests' | 'achievements' | 'collection'): void {
+  setProgressTab(tab: 'weekly' | 'quests' | 'achievements' | 'collection'): void {
     this.play('select');
     this.progressTab = tab;
     this.progressScrollY = 0;
+  }
+
+  getWeeklyLoopWeekKey(): string {
+    return this.session.progress.weeklyLoopWeekKey || weekStartKey(this.adapter.getDayKey()) || this.adapter.getDayKey();
+  }
+
+  hasClaimableGoalTab(tab: 'weekly' | 'quests' | 'achievements'): boolean {
+    if (tab === 'weekly') {
+      return WEEKLY_LOOP_GOALS.some((def) => {
+        const s = weeklyGoalState(this.session.progress, def);
+        return s.complete && !s.claimed;
+      });
+    }
+    const defs = tab === 'quests' ? FIRST_WEEK_QUESTS : ACHIEVEMENTS;
+    const claimedIds = tab === 'quests' ? this.session.progress.questClaimed : this.session.progress.achievementClaimed;
+    const weekDay = this.getWeekDay();
+    return defs.some((def) => {
+      if (tab === 'quests' && (def.unlockDay ?? 1) > weekDay) return false;
+      const s = goalState(this.session.progress, def, claimedIds);
+      return s.complete && !s.claimed;
+    });
   }
 
   getWeekDay(): number {
@@ -3372,7 +3557,7 @@ export class GameCore {
     return parts.join(' · ');
   }
 
-  getGoalRows(kind: 'quests' | 'achievements'): {
+  getGoalRows(kind: 'weekly' | 'quests' | 'achievements'): {
     id: string;
     title: string;
     desc: string;
@@ -3385,6 +3570,25 @@ export class GameCore {
     reward: string;
     rewardSpec: GoalReward;
   }[] {
+    if (kind === 'weekly') {
+      this.session.refreshDailyChallenge(this.adapter.getDayKey());
+      return WEEKLY_LOOP_GOALS.map((def) => {
+        const state = weeklyGoalState(this.session.progress, def);
+        return {
+          id: def.id,
+          title: this.t(def.titleKey),
+          desc: this.t(def.descKey),
+          value: state.value,
+          target: def.target,
+          complete: state.complete,
+          claimed: state.claimed,
+          locked: false,
+          unlockDay: 1,
+          reward: this.goalRewardLabel(def.reward),
+          rewardSpec: def.reward,
+        };
+      });
+    }
     const defs = kind === 'quests' ? FIRST_WEEK_QUESTS : ACHIEVEMENTS;
     const claimedIds = kind === 'quests' ? this.session.progress.questClaimed : this.session.progress.achievementClaimed;
     return defs.map((def) => {
@@ -3406,7 +3610,7 @@ export class GameCore {
     });
   }
 
-  tapGoalCard(kind: 'quests' | 'achievements', id: string): void {
+  tapGoalCard(kind: 'weekly' | 'quests' | 'achievements', id: string): void {
     const row = this.getGoalRows(kind).find((entry) => entry.id === id);
     if (!row) return;
     if (row.locked) {
@@ -3421,7 +3625,7 @@ export class GameCore {
     this.play('select');
   }
 
-  claimGoal(kind: 'quests' | 'achievements', id: string): boolean {
+  claimGoal(kind: 'weekly' | 'quests' | 'achievements', id: string): boolean {
     if (kind === 'quests') {
       const def = FIRST_WEEK_QUESTS.find((entry) => entry.id === id);
       if (def && (def.unlockDay ?? 1) > this.getWeekDay()) {
@@ -3430,9 +3634,11 @@ export class GameCore {
         return false;
       }
     }
-    const reward = kind === 'quests'
-      ? this.session.claimQuest(id, this.getWeekDay())
-      : this.session.claimAchievement(id);
+    const reward = kind === 'weekly'
+      ? this.session.claimWeeklyGoal(id, this.adapter.getDayKey())
+      : kind === 'quests'
+        ? this.session.claimQuest(id, this.getWeekDay())
+        : this.session.claimAchievement(id);
     if (!reward) {
       this.play('locked');
       return false;
@@ -3543,6 +3749,7 @@ export class GameCore {
       today,
     );
     this.applyLaunchChallenge();
+    this.applyLaunchCustomCode();
   }
 
   private applyLaunchChallenge(): void {
@@ -3556,6 +3763,20 @@ export class GameCore {
       this.session.persistNow();
     }
     this.startFriendChallenge(query.seed, query.seconds, query.moves);
+  }
+
+  private applyLaunchCustomCode(): void {
+    const code = this.adapter.getLaunchCustomCode?.();
+    if (!code) return;
+    if (this.handledCustomKey === code && this.session.mode === 'custom') return;
+    const decoded = decodeCustomLevel(code);
+    if (!decoded.ok) return;
+    this.handledCustomKey = decoded.code;
+    if (!this.session.progress.onboarded) {
+      this.session.progress.onboarded = true;
+      this.session.persistNow();
+    }
+    this.launchCustomLevel(decoded.level, decoded.code, false, decoded.creatorBestMoves);
   }
 
   getArenaDailyInfo(): {
@@ -3626,16 +3847,32 @@ export class GameCore {
     return this.session.mode === 'arena' && this.arenaFriendTarget !== null;
   }
 
-  getFriendComparison(): { deltaSeconds: number; text: string } | null {
+  getArenaSpeedTier(seconds: number): string {
+    if (seconds <= 12) return this.t('arenaTierSPlus');
+    if (seconds <= 22) return this.t('arenaTierS');
+    if (seconds <= 40) return this.t('arenaTierA');
+    return this.t('arenaTierB');
+  }
+
+  getFriendComparison(): { deltaSeconds: number; text: string; moveDeltaText?: string } | null {
     if (!this.arenaFriendTarget || this.arenaFriendTarget.seconds === null) return null;
     const rawDelta = Math.round((this.arenaElapsedSeconds - this.arenaFriendTarget.seconds) * 10) / 10;
+    let moveDeltaText: string | undefined;
+    if (this.arenaFriendTarget.moves != null) {
+      const moveDiff = this.session.moves - this.arenaFriendTarget.moves;
+      moveDeltaText = moveDiff < 0
+        ? this.t('arenaMovesDeltaBetter', { n: Math.abs(moveDiff) })
+        : moveDiff > 0
+          ? this.t('arenaMovesDeltaWorse', { n: moveDiff })
+          : this.t('arenaMovesDeltaSame');
+    }
     if (Math.abs(rawDelta) < 0.05) {
-      return { deltaSeconds: 0, text: this.t('friendTie') };
+      return { deltaSeconds: 0, text: this.t('friendTie'), moveDeltaText };
     }
     if (rawDelta < 0) {
-      return { deltaSeconds: rawDelta, text: this.t('friendFaster', { sec: Math.abs(rawDelta).toFixed(1) }) };
+      return { deltaSeconds: rawDelta, text: this.t('friendFaster', { sec: Math.abs(rawDelta).toFixed(1) }), moveDeltaText };
     }
-    return { deltaSeconds: rawDelta, text: this.t('friendSlower', { sec: rawDelta.toFixed(1) }) };
+    return { deltaSeconds: rawDelta, text: this.t('friendSlower', { sec: rawDelta.toFixed(1) }), moveDeltaText };
   }
 
   private shareStats() {
@@ -3650,6 +3887,55 @@ export class GameCore {
   }
 
   async shareResult(): Promise<boolean> {
+    if (this.session.mode === 'custom') {
+      const code = this.customPlayCode ?? this.editorShareCode ?? this.compileEditorShareCode();
+      if (!code) return false;
+      const isAuthor = this.customPlayIsAuthor;
+      const moves = this.session.moves;
+      const par = this.session.level.par;
+      const compText = this.getCustomFriendComparisonText();
+      const authorBest = isAuthor
+        ? (this.editorDraft.creatorBestMoves ?? moves)
+        : (this.customFriendBestMoves ?? par);
+      const recordLine = isAuthor
+        ? `我的成绩 ${moves} 步（最优 ≤${par} 步）`
+        : `我的步数 ${moves} 步 · 出题者 ${authorBest} 步`;
+      const compareLine = compText
+        ?? (isAuthor ? this.t('customShareAuthorBadge', { par }) : this.t('customShareChallengerBadge'));
+      const data = {
+        brand: this.t('gameTitle'),
+        title: this.t('customShareCardTitle', { size: this.session.level.size }),
+        headline: this.t(isAuthor ? 'customAuthorWinTitle' : 'customWinTitle'),
+        moves,
+        par,
+        size: this.session.level.size,
+        tiles: this.session.level.tiles,
+        rotations: this.session.rotations,
+        code,
+        isAuthor,
+        recordLine,
+        compareLine,
+        copyHint: this.t('customShareCopyHint', { code: code.slice(0, 12) }),
+        accessory: this.session.progress.catAccessory,
+        outfit: this.session.progress.catOutfit,
+        pose: this.session.progress.catVictoryPose,
+      };
+      this.track('share', {
+        mode: 'custom',
+        size: this.session.level.size,
+        moves,
+        par,
+      });
+      const ok = await this.adapter.shareScoreCard(
+        data.title,
+        (ctx, width, height) => drawCustomShareCard(ctx, data, width, height),
+      );
+      if (!ok) {
+        return this.shareCustomLevel();
+      }
+      return true;
+    }
+
     if (this.session.mode === 'arena') {
       const sec = this.arenaElapsedSeconds > 0
         ? this.arenaElapsedSeconds
@@ -3658,6 +3944,13 @@ export class GameCore {
       const seed = this.arenaChallengeSeed ?? arenaSeedForDay(this.adapter.getDayKey());
       const title = this.t('arenaShareTitle', { sec: secStr });
       const comp = this.getFriendComparison();
+      const arenaInfo = this.getArenaDailyInfo();
+      const friendDeltaLine = comp
+        ? `${comp.text}${comp.moveDeltaText ? ` · ${comp.moveDeltaText}` : ''}`
+        : undefined;
+      const compareLine = !comp && arenaInfo.fastestSeconds !== null
+        ? `今日最快 ${arenaInfo.fastestSeconds.toFixed(1)}秒 · 目标 ${this.session.level.par} 步`
+        : undefined;
       const data = {
         brand: this.t('gameTitle'),
         headline: this.isFriendChallenge() ? this.t('friendWinTitle') : this.t('arenaWinTitle'),
@@ -3667,8 +3960,10 @@ export class GameCore {
         seed,
         copyLine: this.t('arenaShareBanner', { sec: secStr }),
         seedLabel: this.t('arenaShareSeed', { seed }),
+        speedTierLabel: this.getArenaSpeedTier(sec),
+        compareLine,
         isFriendChallenge: this.isFriendChallenge(),
-        friendDeltaLine: comp?.text,
+        friendDeltaLine,
         accessory: this.session.progress.catAccessory,
         outfit: this.session.progress.catOutfit,
         pose: this.session.progress.catVictoryPose,
@@ -3893,6 +4188,718 @@ export class GameCore {
       return;
     }
     this.startDailyArena();
+  }
+
+  private loadSavedCustomDraft(): void {
+    try {
+      const vaultRaw = this.adapter.loadData(this.customVaultStorageKey);
+      if (vaultRaw) {
+        const parsedVault = sanitizeCustomVault(JSON.parse(vaultRaw));
+        this.editorVault = parsedVault;
+        const active = parsedVault.slots[parsedVault.activeSlot] ?? parsedVault.slots[0];
+        this.editorDraft = active.draft;
+        this.editorShareCode = active.code;
+        this.editorSharePar = active.par;
+        this.editorShareBestMoves = active.code ? (active.draft.creatorBestMoves ?? null) : null;
+        this.refreshEditorPreview();
+        return;
+      }
+
+      const legacyRaw = this.adapter.loadData(this.customDraftStorageKey);
+      if (!legacyRaw) return;
+      const legacyDraft = sanitizeCustomDraft(JSON.parse(legacyRaw));
+      if (!legacyDraft) return;
+      this.editorDraft = legacyDraft;
+      this.editorVault = createDefaultCustomVault(legacyDraft, this.adapter.now());
+      const slot0 = this.editorVault.slots[0];
+      this.editorShareCode = slot0.code;
+      this.editorSharePar = slot0.par;
+      this.editorShareBestMoves = slot0.code ? (slot0.draft.creatorBestMoves ?? null) : null;
+      this.refreshEditorPreview();
+    } catch { /* ignore malformed custom draft */ }
+  }
+
+  private saveCustomDraft(): void {
+    try {
+      const idx = Math.max(0, Math.min(CUSTOM_DRAFT_SLOT_COUNT - 1, this.editorVault.activeSlot));
+      const slots = this.editorVault.slots.map((slot, i) => (
+        i === idx
+          ? buildCustomDraftSlot(idx, this.editorDraft, this.adapter.now(), this.editorShareCode, this.editorSharePar)
+          : slot
+      ));
+      this.editorVault = { activeSlot: idx, slots };
+      this.adapter.saveData(this.customVaultStorageKey, JSON.stringify(this.editorVault));
+      this.adapter.saveData(this.customDraftStorageKey, JSON.stringify(this.editorDraft));
+    } catch { /* ignore storage limit */ }
+  }
+
+  private refreshEditorPreview(): void {
+    this.editorPreview = evaluateCustomDraftPreview(this.editorDraft);
+  }
+
+  private invalidateEditorShareState(): void {
+    this.editorDraft = { ...this.editorDraft, creatorBestMoves: null };
+    this.editorShareCode = null;
+    this.editorSharePar = null;
+    this.editorShareBestMoves = null;
+    this.saveCustomDraft();
+  }
+
+  private customCompileErrorText(reason: CompileCustomFailure['reason']): string {
+    switch (reason) {
+      case 'needPower': return this.t('editorErrNeedPower');
+      case 'needBulb': return this.t('editorErrNeedBulb');
+      case 'needWire': return this.t('editorErrNeedWire');
+      case 'unsolvable': return this.t('editorErrUnsolvable');
+    }
+  }
+
+  private customDecodeErrorText(reason: 'empty' | 'format' | 'checksum' | 'invalidBoard'): string {
+    switch (reason) {
+      case 'empty': return this.t('editorCodeErrEmpty');
+      case 'format': return this.t('editorCodeErrFormat');
+      case 'checksum': return this.t('editorCodeErrChecksum');
+      case 'invalidBoard': return this.t('editorCodeErrBoard');
+    }
+  }
+
+  openEditor(): void {
+    this.play('select');
+    this.editorCodeModalOpen = false;
+    this.editorVaultModalOpen = false;
+    this.editorCodeError = null;
+    this.refreshEditorPreview();
+    this.session.setOverlay('editor');
+  }
+
+  closeEditor(): void {
+    this.play('select');
+    this.editorCodeModalOpen = false;
+    this.editorVaultModalOpen = false;
+    this.editorCodeError = null;
+    this.session.setOverlay(null);
+  }
+
+  openEditorVaultModal(): void {
+    this.play('select');
+    this.editorCodeModalOpen = false;
+    this.editorCodeError = null;
+    const compiled = compileCustomDraft(this.editorDraft);
+    if (compiled.ok) {
+      this.editorShareCode = compiled.code;
+      this.editorSharePar = compiled.par;
+      this.editorShareBestMoves = compiled.creatorBestMoves;
+    }
+    this.saveCustomDraft();
+    this.editorVaultModalOpen = true;
+  }
+
+  closeEditorVaultModal(): void {
+    this.play('select');
+    this.editorVaultModalOpen = false;
+  }
+
+  selectEditorVaultSlot(slotIndex: number): void {
+    if (slotIndex < 0 || slotIndex >= CUSTOM_DRAFT_SLOT_COUNT) return;
+    this.saveCustomDraft();
+    const target = this.editorVault.slots[slotIndex];
+    if (!target) return;
+    this.play('select');
+    this.editorVault = { ...this.editorVault, activeSlot: slotIndex };
+    this.editorDraft = {
+      size: target.draft.size,
+      cells: target.draft.cells.map((c) => sanitizeCustomCellDraft(c)),
+      creatorBestMoves: target.draft.creatorBestMoves ?? null,
+    };
+    const compiled = compileCustomDraft(this.editorDraft);
+    if (compiled.ok) {
+      this.editorShareCode = compiled.code;
+      this.editorSharePar = compiled.par;
+      this.editorShareBestMoves = compiled.creatorBestMoves;
+    } else {
+      this.editorShareCode = null;
+      this.editorSharePar = null;
+      this.editorShareBestMoves = null;
+    }
+    this.refreshEditorPreview();
+    this.saveCustomDraft();
+    this.editorVaultModalOpen = false;
+    this.showToast(this.t('editorVaultSwitchedToast', { slot: slotIndex + 1 }));
+  }
+
+  resetEditorVaultSlot(slotIndex: number): void {
+    if (slotIndex < 0 || slotIndex >= CUSTOM_DRAFT_SLOT_COUNT) return;
+    this.play('select');
+    const cur = this.editorVault.slots[slotIndex];
+    const empty = createEmptyCustomDraft(cur?.draft.size ?? 4);
+    const updatedSlot = buildCustomDraftSlot(slotIndex, empty, this.adapter.now(), null, null);
+    const slots = this.editorVault.slots.map((s, i) => (i === slotIndex ? updatedSlot : s));
+    this.editorVault = { ...this.editorVault, slots };
+    if (slotIndex === this.editorVault.activeSlot) {
+      this.editorDraft = updatedSlot.draft;
+      this.editorShareCode = null;
+      this.editorSharePar = null;
+      this.editorShareBestMoves = null;
+      this.refreshEditorPreview();
+    }
+    this.saveCustomDraft();
+    this.showToast(this.t('editorVaultResetToast', { slot: slotIndex + 1 }));
+  }
+
+  seedEditorVaultSlot(slotIndex: number, advanced = false): void {
+    if (slotIndex < 0 || slotIndex >= CUSTOM_DRAFT_SLOT_COUNT) return;
+    this.play('spark');
+    const cur = this.editorVault.slots[slotIndex];
+    const size = cur?.draft.size ?? (slotIndex === 2 ? 5 : slotIndex === 3 ? 6 : 4);
+    const seed = Math.max(1, (Math.trunc(this.adapter.now()) ^ Math.trunc(this.clockMs + 131 * (slotIndex + 1))) >>> 0);
+    const useAdv = advanced || slotIndex >= 2;
+    const draft = createRandomCustomDraft(size, seed, { advanced: useAdv });
+    const updatedSlot = buildCustomDraftSlot(slotIndex, draft, this.adapter.now());
+    const slots = this.editorVault.slots.map((s, i) => (i === slotIndex ? updatedSlot : s));
+    this.editorVault = { ...this.editorVault, slots };
+    if (slotIndex === this.editorVault.activeSlot) {
+      this.editorDraft = updatedSlot.draft;
+      this.editorShareCode = updatedSlot.code;
+      this.editorSharePar = updatedSlot.par;
+      this.editorShareBestMoves = null;
+      this.refreshEditorPreview();
+    }
+    this.saveCustomDraft();
+    this.showToast(this.t('editorVaultSeededToast', { slot: slotIndex + 1 }));
+  }
+
+  async copyEditorVaultSlotCode(slotIndex: number): Promise<boolean> {
+    const slot = this.editorVault.slots[slotIndex];
+    if (!slot) return false;
+    let code = slot.code;
+    if (!code) {
+      const compiled = compileCustomDraft(slot.draft);
+      if (!compiled.ok) {
+        this.play('locked');
+        this.showToast(this.customCompileErrorText(compiled.reason));
+        return false;
+      }
+      code = compiled.code;
+      const slots = this.editorVault.slots.map((s, i) => (
+        i === slotIndex ? buildCustomDraftSlot(slotIndex, slot.draft, this.adapter.now(), compiled.code, compiled.par) : s
+      ));
+      this.editorVault = { ...this.editorVault, slots };
+      this.saveCustomDraft();
+    }
+    const ok = await this.adapter.copyText?.(code);
+    if (ok) {
+      this.play('complete');
+      this.showToast(this.t('editorCopiedToast'));
+      return true;
+    }
+    this.showToast(code);
+    return false;
+  }
+
+  setEditorSize(size: CustomGridSize): void {
+    if (this.editorDraft.size === size) return;
+    this.play('select');
+    this.editorDraft = resizeCustomDraft(this.editorDraft, size);
+    this.invalidateEditorShareState();
+    this.refreshEditorPreview();
+  }
+
+  setEditorPaletteTab(tab: 'base' | 'adv'): void {
+    if (this.editorPaletteTab === tab) return;
+    this.play('select');
+    this.editorPaletteTab = tab;
+    const isAdvTool =
+      this.editorTool === 'lock'
+      || this.editorTool === 'link'
+      || this.editorTool === 'switch'
+      || this.editorTool === 'gate'
+      || this.editorTool === 'link1'
+      || this.editorTool === 'link2'
+      || this.editorTool === 'switch1'
+      || this.editorTool === 'gate1'
+      || this.editorTool === 'switch2'
+      || this.editorTool === 'gate2'
+      || this.editorTool === 'clearMod';
+    if (tab === 'adv' && !isAdvTool && this.editorTool !== 'rotate') {
+      this.editorTool = 'lock';
+    } else if (tab === 'base' && isAdvTool) {
+      this.editorTool = 'elbow';
+    }
+  }
+
+  setEditorTool(tool: EditorTool): void {
+    this.play('select');
+    this.editorTool = tool;
+  }
+
+  tapEditorCell(index: number): void {
+    if (index < 0 || index >= this.editorDraft.cells.length) return;
+    const prevPowered = this.editorPreview.circuit.powered.size;
+    const prevLit = this.editorPreview.circuit.lit.size;
+    const prevEdges = this.editorPreview.circuit.edges.length;
+    const cells = this.editorDraft.cells.map((c) => ({ ...c }));
+    const cur = cells[index];
+    const tool = this.editorTool;
+
+    if (tool === 'rotate') {
+      if (cur.kind === 'empty' || cur.kind === 'rock' || cur.kind === 'power' || cur.kind === 'bulb' || cur.kind === 'cross') {
+        this.play('locked');
+        return;
+      }
+      cells[index] = sanitizeCustomCellDraft({ ...cur, rotation: (cur.rotation + 1) % 4 });
+      this.play('rotate');
+    } else if (tool === 'lock') {
+      if (!isRotatable(cur.kind)) {
+        this.play('locked');
+        this.showToast(this.t('editorModNeedWireToast'));
+        return;
+      }
+      const nextLocked = !cur.locked;
+      cells[index] = sanitizeCustomCellDraft({
+        ...cur,
+        locked: nextLocked ? true : undefined,
+        linkGroup: nextLocked ? undefined : cur.linkGroup,
+      });
+      this.play('select');
+    } else if (tool === 'link') {
+      if (!isRotatable(cur.kind)) {
+        this.play('locked');
+        this.showToast(this.t('editorModNeedWireToast'));
+        return;
+      }
+      const nextGroup = cur.linkGroup === undefined ? 1 : cur.linkGroup === 1 ? 2 : undefined;
+      cells[index] = sanitizeCustomCellDraft({
+        ...cur,
+        locked: nextGroup ? undefined : cur.locked,
+        linkGroup: nextGroup,
+      });
+      this.play('select');
+    } else if (tool === 'switch') {
+      if (!canCarryRelayMechanic(cur.kind)) {
+        this.play('locked');
+        this.showToast(this.t('editorModNeedRelayToast'));
+        return;
+      }
+      const hasS1 = cells.some((c, i) => i !== index && c.switchId === 1);
+      const hasS2 = cells.some((c, i) => i !== index && c.switchId === 2);
+      let nextSwitchId: 1 | 2 | undefined;
+      if (cur.switchId === undefined) {
+        nextSwitchId = !hasS1 ? 1 : !hasS2 ? 2 : 1;
+      } else if (cur.switchId === 1) {
+        nextSwitchId = !hasS2 ? 2 : undefined;
+      } else {
+        nextSwitchId = undefined;
+      }
+      if (nextSwitchId !== undefined) {
+        for (let i = 0; i < cells.length; i++) {
+          if (i !== index && cells[i].switchId === nextSwitchId) {
+            cells[i] = sanitizeCustomCellDraft({ ...cells[i], switchId: undefined });
+          }
+        }
+      }
+      cells[index] = sanitizeCustomCellDraft({
+        ...cur,
+        switchId: nextSwitchId,
+        gateId: nextSwitchId !== undefined ? undefined : cur.gateId,
+      });
+      this.play('select');
+    } else if (tool === 'gate') {
+      if (!canCarryRelayMechanic(cur.kind)) {
+        this.play('locked');
+        this.showToast(this.t('editorModNeedRelayToast'));
+        return;
+      }
+      const hasS2 = cells.some((c) => c.switchId === 2);
+      const hasG1 = cells.some((c, i) => i !== index && c.gateId === 1);
+      const hasG2 = cells.some((c, i) => i !== index && c.gateId === 2);
+      let nextGateId: 1 | 2 | undefined;
+      if (cur.gateId === undefined) {
+        nextGateId = hasS2 && hasG1 && !hasG2 ? 2 : 1;
+      } else if (cur.gateId === 1) {
+        nextGateId = 2;
+      } else {
+        nextGateId = undefined;
+      }
+      cells[index] = sanitizeCustomCellDraft({
+        ...cur,
+        gateId: nextGateId,
+        switchId: nextGateId !== undefined ? undefined : cur.switchId,
+      });
+      this.play('select');
+    } else if (tool === 'link1' || tool === 'link2') {
+      if (!isRotatable(cur.kind)) {
+        this.play('locked');
+        this.showToast(this.t('editorModNeedWireToast'));
+        return;
+      }
+      const targetGroup = tool === 'link1' ? 1 : 2;
+      const nextGroup = cur.linkGroup === targetGroup ? undefined : targetGroup;
+      cells[index] = sanitizeCustomCellDraft({
+        ...cur,
+        locked: nextGroup ? undefined : cur.locked,
+        linkGroup: nextGroup,
+      });
+      this.play('select');
+    } else if (tool === 'switch1' || tool === 'switch2') {
+      if (!canCarryRelayMechanic(cur.kind)) {
+        this.play('locked');
+        this.showToast(this.t('editorModNeedRelayToast'));
+        return;
+      }
+      const targetId = tool === 'switch1' ? 1 : 2;
+      const turningOn = cur.switchId !== targetId;
+      if (turningOn) {
+        for (let i = 0; i < cells.length; i++) {
+          if (i !== index && cells[i].switchId === targetId) {
+            cells[i] = sanitizeCustomCellDraft({ ...cells[i], switchId: undefined });
+          }
+        }
+      }
+      cells[index] = sanitizeCustomCellDraft({
+        ...cur,
+        switchId: turningOn ? targetId : undefined,
+        gateId: turningOn ? undefined : cur.gateId,
+      });
+      this.play('select');
+    } else if (tool === 'gate1' || tool === 'gate2') {
+      if (!canCarryRelayMechanic(cur.kind)) {
+        this.play('locked');
+        this.showToast(this.t('editorModNeedRelayToast'));
+        return;
+      }
+      const targetId = tool === 'gate1' ? 1 : 2;
+      const turningOn = cur.gateId !== targetId;
+      cells[index] = sanitizeCustomCellDraft({
+        ...cur,
+        gateId: turningOn ? targetId : undefined,
+        switchId: turningOn ? undefined : cur.switchId,
+      });
+      this.play('select');
+    } else if (tool === 'clearMod') {
+      if (!cur.locked && !cur.linkGroup && cur.switchId === undefined && cur.gateId === undefined) {
+        this.play('select');
+        return;
+      }
+      cells[index] = { kind: cur.kind, rotation: cur.rotation };
+      this.play('select');
+    } else {
+      if (cur.kind === tool) {
+        if (tool === 'straight' || tool === 'elbow' || tool === 'tee' || tool === 'bridge' || tool === 'oneWay') {
+          cells[index] = sanitizeCustomCellDraft({ ...cur, rotation: (cur.rotation + 1) % 4 });
+          this.play('rotate');
+        } else {
+          this.play('select');
+          return;
+        }
+      } else {
+        if (tool === 'power') {
+          for (let i = 0; i < cells.length; i++) {
+            if (cells[i].kind === 'power') cells[i] = { kind: 'empty', rotation: 0 };
+          }
+        }
+        cells[index] = tool === 'empty' || tool === 'rock' || tool === 'power'
+          ? { kind: tool, rotation: 0 }
+          : sanitizeCustomCellDraft({ ...cur, kind: tool, rotation: 0 });
+        this.play('select');
+      }
+    }
+    this.editorDraft = { ...this.editorDraft, cells };
+    this.invalidateEditorShareState();
+    this.refreshEditorPreview();
+    const nextCircuit = this.editorPreview.circuit;
+    if (nextCircuit.lit.size > prevLit) {
+      const litStep = Math.max(0, Math.min(LIGHT_PENTATONIC_RATIOS.length - 1, nextCircuit.lit.size - 1));
+      const pitchScale = LIGHT_PENTATONIC_RATIOS[litStep];
+      this.lastLightPitchScale = pitchScale;
+      this.play('light', pitchScale);
+    } else if (nextCircuit.powered.size > prevPowered || nextCircuit.edges.length > prevEdges) {
+      this.play('connect');
+    }
+  }
+
+  clearEditor(): void {
+    this.play('select');
+    this.editorDraft = createEmptyCustomDraft(this.editorDraft.size);
+    this.invalidateEditorShareState();
+    this.refreshEditorPreview();
+    this.showToast(this.t('editorClearedToast'));
+  }
+
+  randomizeEditor(advanced = false): void {
+    this.play('spark');
+    const seed = Math.max(1, (Math.trunc(this.adapter.now()) ^ Math.trunc(this.clockMs + 97)) >>> 0);
+    this.editorDraft = createRandomCustomDraft(this.editorDraft.size, seed, { advanced });
+    this.invalidateEditorShareState();
+    this.refreshEditorPreview();
+    this.showToast(this.t(advanced ? 'editorRandomAdvToast' : 'editorRandomToast'));
+  }
+
+  compileEditorShareCode(): string | null {
+    const compiled = compileCustomDraft(this.editorDraft);
+    if (!compiled.ok) {
+      this.play('locked');
+      this.showToast(this.customCompileErrorText(compiled.reason));
+      return null;
+    }
+    this.editorShareCode = compiled.code;
+    this.editorSharePar = compiled.par;
+    this.editorShareBestMoves = compiled.creatorBestMoves;
+    this.saveCustomDraft();
+    this.play('complete');
+    this.showToast(this.t('editorGeneratedToast', { par: compiled.par }));
+    return compiled.code;
+  }
+
+  testPlayCustomLevel(): void {
+    const compiled = compileCustomDraft(this.editorDraft);
+    if (!compiled.ok) {
+      this.play('locked');
+      this.showToast(this.customCompileErrorText(compiled.reason));
+      return;
+    }
+    this.editorShareCode = compiled.code;
+    this.editorSharePar = compiled.par;
+    this.editorShareBestMoves = compiled.creatorBestMoves;
+    const level: Level = {
+      ...compiled.level,
+      name: this.t('customAuthorLevelTitle'),
+    };
+    this.launchCustomLevel(level, compiled.code, true, compiled.creatorBestMoves);
+  }
+
+  testPlayCustomBlitzLevel(): void {
+    const compiled = compileCustomDraft(this.editorDraft);
+    if (!compiled.ok) {
+      this.play('locked');
+      this.showToast(this.customCompileErrorText(compiled.reason));
+      return;
+    }
+    this.editorShareCode = compiled.code;
+    this.editorSharePar = compiled.par;
+    this.editorShareBestMoves = compiled.creatorBestMoves;
+    const level: Level = {
+      ...compiled.level,
+      name: `60s闪电 · ${this.t('customAuthorLevelTitle')}`,
+    };
+    this.launchCustomLevel(level, compiled.code, true, compiled.creatorBestMoves, 60);
+  }
+
+  private launchCustomLevel(
+    level: Level,
+    code: string,
+    isAuthor: boolean,
+    friendBestMoves: number | null,
+    timeLimit: number | null = null,
+  ): void {
+    this.play('select');
+    this.armedTool = null;
+    this.toolSequence = null;
+    this.dailyStageWeather = null;
+    this.dailyBoxClaimReward = null;
+    this.arenaFriendTarget = null;
+    this.arenaChallengeSeed = null;
+    this.runFreeReviveUsed = false;
+    this.runUpgradeRerollUsed = false;
+    this.bulbStepRefundedThisStage = 0;
+    this.runUpgradeState = createRunUpgradeState();
+    this.upgradeChoices = [];
+    this.runModifier = 'none';
+    this.customPlayCode = code;
+    this.customPlayIsAuthor = isAuthor;
+    this.customFriendBestMoves = friendBestMoves;
+    this.customPlayTimeLimit = timeLimit;
+    this.customActiveLevel = { ...level, tiles: level.tiles.map((t) => ({ ...t })) };
+    this.editorCodeModalOpen = false;
+    this.editorVaultModalOpen = false;
+    this.editorCodeError = null;
+    this.session.startRun('custom', this.customActiveLevel, { steps: null, time: timeLimit }, 1, 0);
+    this.trackLevelStart();
+  }
+
+  retryCustomLevel(): void {
+    if (this.customActiveLevel && this.customPlayCode) {
+      this.launchCustomLevel(
+        this.customActiveLevel,
+        this.customPlayCode,
+        this.customPlayIsAuthor,
+        this.customFriendBestMoves,
+        this.customPlayTimeLimit,
+      );
+      return;
+    }
+    this.session.restart();
+  }
+
+  returnToEditorFromCustom(): void {
+    this.play('select');
+    this.session.endRun(true);
+    this.openEditor();
+  }
+
+  openEditorCodeModal(tab: 'share' | 'import' = 'import'): void {
+    this.play('select');
+    this.editorCodeModalOpen = true;
+    this.editorCodeModalTab = tab;
+    this.editorCodeError = null;
+    if (tab === 'share' && !this.editorShareCode) {
+      const compiled = compileCustomDraft(this.editorDraft);
+      if (compiled.ok) {
+        this.editorShareCode = compiled.code;
+        this.editorSharePar = compiled.par;
+        this.editorShareBestMoves = compiled.creatorBestMoves;
+      }
+    }
+  }
+
+  openEditorCodeHub(): void {
+    const compiled = compileCustomDraft(this.editorDraft);
+    if (compiled.ok) {
+      this.editorShareCode = compiled.code;
+      this.editorSharePar = compiled.par;
+      this.editorShareBestMoves = compiled.creatorBestMoves;
+      this.openEditorCodeModal('share');
+      return;
+    }
+    this.openEditorCodeModal('import');
+  }
+
+  setEditorCodeModalTab(tab: 'share' | 'import'): void {
+    if (this.editorCodeModalTab === tab) return;
+    this.play('select');
+    this.editorCodeModalTab = tab;
+    this.editorCodeError = null;
+    if (tab === 'share' && !this.editorShareCode) {
+      const compiled = compileCustomDraft(this.editorDraft);
+      if (compiled.ok) {
+        this.editorShareCode = compiled.code;
+        this.editorSharePar = compiled.par;
+        this.editorShareBestMoves = compiled.creatorBestMoves;
+      }
+    }
+  }
+
+  getEditorCompileIssue(): string | null {
+    const compiled = compileCustomDraft(this.editorDraft);
+    return compiled.ok ? null : this.customCompileErrorText(compiled.reason);
+  }
+
+  closeEditorCodeModal(): void {
+    this.play('select');
+    this.editorCodeModalOpen = false;
+    this.editorCodeError = null;
+  }
+
+  appendEditorCodeChar(ch: string): void {
+    const clean = ch.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!clean) return;
+    if (this.editorCodeInput.length >= 160) {
+      this.play('locked');
+      return;
+    }
+    this.play('select');
+    this.editorCodeInput += clean;
+    this.editorCodeError = null;
+  }
+
+  backspaceEditorCode(): void {
+    if (!this.editorCodeInput.length) return;
+    this.play('select');
+    this.editorCodeInput = this.editorCodeInput.slice(0, -1);
+    this.editorCodeError = null;
+  }
+
+  clearEditorCodeInput(): void {
+    this.play('select');
+    this.editorCodeInput = '';
+    this.editorCodeError = null;
+  }
+
+  async pasteEditorCode(): Promise<boolean> {
+    try {
+      const clip = await this.adapter.readText?.();
+      if (!clip || !clip.trim()) {
+        this.play('locked');
+        this.editorCodeError = this.t('editorCodePasteEmpty');
+        return false;
+      }
+      const cleaned = clip.trim();
+      const extracted = decodeCustomLevel(cleaned);
+      if (extracted.ok) {
+        this.editorCodeInput = extracted.code;
+        this.editorCodeError = null;
+        this.play('complete');
+        return true;
+      }
+      const fallbackClean = cleaned.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 160);
+      if (!fallbackClean) {
+        this.play('locked');
+        this.editorCodeError = this.t('editorCodePasteEmpty');
+        return false;
+      }
+      this.editorCodeInput = fallbackClean;
+      this.editorCodeError = null;
+      this.play('select');
+      return true;
+    } catch {
+      this.play('locked');
+      this.editorCodeError = this.t('editorCodePasteEmpty');
+      return false;
+    }
+  }
+
+  submitEditorCode(): boolean {
+    const decoded = decodeCustomLevel(this.editorCodeInput);
+    if (!decoded.ok) {
+      this.play('locked');
+      this.editorCodeError = this.customDecodeErrorText(decoded.reason);
+      return false;
+    }
+    this.launchCustomLevel(decoded.level, decoded.code, false, decoded.creatorBestMoves);
+    return true;
+  }
+
+  async copyEditorShareCode(): Promise<boolean> {
+    const code = this.editorShareCode ?? this.customPlayCode ?? this.compileEditorShareCode();
+    if (!code) return false;
+    const ok = await this.adapter.copyText?.(code);
+    if (ok) {
+      this.play('complete');
+      this.showToast(this.t('editorCopiedToast'));
+      return true;
+    }
+    this.showToast(code);
+    return false;
+  }
+
+  async shareCustomLevel(): Promise<boolean> {
+    const code = this.session.mode === 'custom'
+      ? (this.customPlayCode ?? this.editorShareCode)
+      : (this.editorShareCode ?? this.compileEditorShareCode());
+    if (!code) return false;
+    const decoded = decodeCustomLevel(code);
+    const size = decoded.ok ? decoded.level.size : this.editorDraft.size;
+    const par = decoded.ok ? decoded.par : (this.editorSharePar ?? 1);
+    const moves = this.session.mode === 'custom' && this.session.phase === 'won'
+      ? this.session.moves
+      : (this.editorShareBestMoves ?? this.editorDraft.creatorBestMoves ?? null);
+    this.track('share_challenge', { mode: 'custom', size, par, moves: moves ?? 0 });
+    const ok = await this.adapter.shareCustomLevel?.({ code, size, par, moves });
+    if (ok) {
+      this.play('complete');
+      this.showToast(this.t('editorShareToast'));
+      return true;
+    }
+    return this.copyEditorShareCode();
+  }
+
+  getCustomFriendComparisonText(): string | null {
+    if (this.session.mode !== 'custom' || this.customPlayIsAuthor || this.customFriendBestMoves === null) {
+      return null;
+    }
+    const diff = this.session.moves - this.customFriendBestMoves;
+    if (diff < 0) return this.t('customWinBeatFriend', { diff: Math.abs(diff) });
+    if (diff === 0) return this.t('customWinTieFriend', { moves: this.session.moves });
+    return this.t('customWinLostFriend', { diff });
   }
 
   private trackLevelStart(): void {
@@ -4194,12 +5201,41 @@ export class GameCore {
     return { level, steps, time, modifier };
   }
 
+  getAvailableToolsForLevel(): ToolKind[] {
+    const tools: ToolKind[] = [];
+    const tiles = this.session.level.tiles;
+    if (tiles.some((_t, idx) => this.session.canUseTool('wrench', idx))) tools.push('wrench');
+    if (tiles.some((_t, idx) => this.session.canUseTool('drill', idx))) tools.push('drill');
+    if (tiles.some((_t, idx) => this.session.canUseTool('patch', idx))) tools.push('patch');
+    return tools;
+  }
+
+  restartAttempt(): void {
+    if (!this.session.active) return;
+    this.play('select');
+    this.session.restart();
+    this.levelStartedAt = this.adapter.now();
+  }
+
   tapTile(index: number): void {
     if (!this.session.active) return;
     if (this.toolSequence && !this.toolSequence.applied) return;
     this.selectedCell = index;
     const tile = this.session.level.tiles[index];
     if (!tile) return;
+
+    const pairId = tile.switchId ?? tile.gateId;
+    if (pairId !== undefined) {
+      this.focusedSwitchPair = { id: pairId, originCell: index, ttl: 2.8, maxTtl: 2.8 };
+    } else if (!this.armedTool) {
+      this.focusedSwitchPair = null;
+    }
+
+    if ((tile.linkGroup ?? 0) > 0) {
+      this.focusedLinkGroup = { group: tile.linkGroup!, originCell: index, ttl: 2.8, maxTtl: 2.8 };
+    } else if (!this.armedTool) {
+      this.focusedLinkGroup = null;
+    }
 
     if (this.armedTool) {
       if (!this.session.canUseTool(this.armedTool, index)) {
@@ -4231,9 +5267,9 @@ export class GameCore {
     }
 
     if (!this.session.rotate(index) && tile.kind !== 'empty') {
-      this.play('locked');
       const canUseToolsHere = this.session.toolsRemainingThisLevel > 0;
       if (tile.locked) {
+        this.play('locked');
         const isSnow = this.getWeatherState().weather === 'snow';
         const hasWrench = canUseToolsHere && this.session.progress.tools.wrench > 0;
         const msgKey: TextKey = isSnow
@@ -4245,23 +5281,30 @@ export class GameCore {
           this.pulseToolHintTtl = 1.8;
         }
       } else if ((tile.linkGroup ?? 0) > 0) {
+        this.play('locked');
         this.showCatSpeech(this.t('toolWrenchTip'), 'salute', 2.8);
         if (canUseToolsHere && this.session.progress.tools.wrench > 0) {
           this.pulseToolHint = 'wrench';
           this.pulseToolHintTtl = 1.8;
         }
       } else if (tile.kind === 'rock') {
+        this.play('locked');
         this.showCatSpeech(this.t('toolDrillTip'), 'salute', 2.8);
         if (canUseToolsHere) {
           this.pulseToolHint = 'drill';
           this.pulseToolHintTtl = 1.8;
         }
       } else if (tile.kind === 'pit') {
+        this.play('locked');
         this.showCatSpeech(this.t('toolPatchTip'), 'salute', 2.8);
         if (canUseToolsHere) {
           this.pulseToolHint = 'patch';
           this.pulseToolHintTtl = 1.8;
         }
+      } else if (pairId !== undefined) {
+        this.play('select');
+      } else {
+        this.play('locked');
       }
     }
   }
@@ -4572,6 +5615,11 @@ export class GameCore {
       }
       if (this.session.run.kind === 'daily') {
         return '';
+      }
+      if (this.session.run.kind === 'custom') {
+        return this.customFriendBestMoves !== null && !this.customPlayIsAuthor
+          ? `${this.t('customHudFriend', { moves: this.customFriendBestMoves })} · ${this.t('customHudRef', { par: level.par })}`
+          : this.t('customHudRef', { par: level.par });
       }
       const modKey: TextKey | null = this.runModifier === 'tight'
         ? 'modTight'

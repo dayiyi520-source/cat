@@ -3,7 +3,7 @@ import { canRotateTile, evaluate, linkedCells, score, threeStarPar, tilePorts } 
 import type { Circuit, Level, ToolKind } from './rules';
 import {
   calendarDayDiff, CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, isItemUnlocked, isSkinUnlocked, refreshDaily,
-  refreshDailyChallenge, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, totalStars,
+  refreshDailyChallenge, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, totalStars, weekStartKey,
 } from './save';
 import type { ArenaRecordEntry, CatPoseId, Progress, SmelterRecipe, TownOrderLogEntry } from './save';
 import type { Hint } from './hint';
@@ -13,7 +13,7 @@ import {
   housePowerBonus, houseProductionRates, summarizeTownOrderLog,
 } from './house';
 import type { CatHouseTechTreeBuffs, StageAttributeModifiers, TechTreeNodeState, TechTreeProgress, TownOrderSummary } from './house';
-import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, goalState } from './goals';
+import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, WEEKLY_LOOP_GOALS, goalState, weeklyGoalState } from './goals';
 import type { GoalReward } from './goals';
 import {
   calculateDailyBoxPower, calculateDailyCompletionBonus, ECONOMY_WEIGHTS, HOUSE_EXPANSION, MAX_TOOLS_PER_LEVEL, PRESTIGE, prestigeCost,
@@ -22,8 +22,8 @@ import {
 import { isWeatherPreset } from './weather';
 import type { WeatherPreset } from './weather';
 
-export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | 'tech' | 'daily' | 'hintAsk' | 'atticCollect' | 'dailyReward' | 'upgrade' | 'progress' | 'intro' | 'leaderboard' | null;
-export type RunKind = 'daily' | 'endless' | 'arena';
+export type Overlay = 'result' | 'fail' | 'settings' | 'skins' | 'modes' | 'help' | 'house' | 'tech' | 'daily' | 'hintAsk' | 'atticCollect' | 'dailyReward' | 'upgrade' | 'progress' | 'intro' | 'leaderboard' | 'editor' | null;
+export type RunKind = 'daily' | 'endless' | 'arena' | 'custom';
 
 export interface RunLimits {
   steps: number | null;
@@ -757,6 +757,41 @@ export class GameSession {
     const state = goalState(this.progress, def, this.progress.achievementClaimed);
     if (!state.complete || state.claimed) return null;
     this.progress.achievementClaimed.push(def.id);
+    this.applyGoalReward(def.reward);
+    this.store();
+    this.emit({ type: 'settings' });
+    return def.reward;
+  }
+
+  private ensureWeeklyLoopWeek(dayKey: string): void {
+    const week = weekStartKey(dayKey);
+    if (week && this.progress.weeklyLoopWeekKey !== week) {
+      this.progress.weeklyLoopWeekKey = week;
+      this.progress.weeklyLoopStats = { dailyStages: 0, endlessStages: 0, arenaRuns: 0, totalClears: 0 };
+      this.progress.weeklyLoopClaimed = [];
+    }
+  }
+
+  recordWeeklyWin(kind: 'campaign' | 'daily' | 'endless' | 'arena', dayKey: string): void {
+    if (dayKey) this.ensureWeeklyLoopWeek(dayKey);
+    this.progress.weeklyLoopStats.totalClears = Math.min(9999, this.progress.weeklyLoopStats.totalClears + 1);
+    if (kind === 'daily') {
+      this.progress.weeklyLoopStats.dailyStages = Math.min(9999, this.progress.weeklyLoopStats.dailyStages + 1);
+    } else if (kind === 'endless') {
+      this.progress.weeklyLoopStats.endlessStages = Math.min(9999, this.progress.weeklyLoopStats.endlessStages + 1);
+    } else if (kind === 'arena') {
+      this.progress.weeklyLoopStats.arenaRuns = Math.min(9999, this.progress.weeklyLoopStats.arenaRuns + 1);
+    }
+    this.store();
+  }
+
+  claimWeeklyGoal(id: string, dayKey?: string): GoalReward | null {
+    if (dayKey) this.ensureWeeklyLoopWeek(dayKey);
+    const def = WEEKLY_LOOP_GOALS.find((entry) => entry.id === id);
+    if (!def) return null;
+    const state = weeklyGoalState(this.progress, def);
+    if (!state.complete || state.claimed) return null;
+    this.progress.weeklyLoopClaimed.push(def.id);
     this.applyGoalReward(def.reward);
     this.store();
     this.emit({ type: 'settings' });

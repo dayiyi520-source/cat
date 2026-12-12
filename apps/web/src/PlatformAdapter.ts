@@ -1,5 +1,8 @@
+import { extractCustomLevelCode } from '@circuit/core';
+
 export type SoundName =
   | 'rotate'
+  | 'connect'
   | 'light'
   | 'select'
   | 'complete'
@@ -42,6 +45,13 @@ export interface ChallengeSharePayload {
 export interface LaunchChallengeQuery {
   seed: number;
   seconds: number | null;
+  moves: number | null;
+}
+
+export interface CustomLevelSharePayload {
+  code: string;
+  size: number;
+  par: number;
   moves: number | null;
 }
 
@@ -91,6 +101,26 @@ export function parseChallengeQuery(
   return { seed, seconds, moves };
 }
 
+export function parseCustomLaunchQuery(
+  raw: Record<string, unknown> | URLSearchParams | string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  let rawCode: unknown = null;
+  if (typeof raw === 'string') {
+    const clean = raw.startsWith('?') ? raw.slice(1) : raw;
+    if (!clean) return null;
+    const params = new URLSearchParams(clean);
+    rawCode = params.get('custom') ?? params.get('customCode');
+  } else if (typeof URLSearchParams !== 'undefined' && raw instanceof URLSearchParams) {
+    rawCode = raw.get('custom') ?? raw.get('customCode');
+  } else if (typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    rawCode = obj.custom ?? obj.customCode;
+  }
+  if (typeof rawCode !== 'string' || !rawCode.trim()) return null;
+  return extractCustomLevelCode(rawCode);
+}
+
 export interface PlatformAdapter {
   getCanvas(): CanvasMetrics;
   onTouchStart(handler: (pt: TouchPoint) => void): () => void;
@@ -100,7 +130,7 @@ export interface PlatformAdapter {
   onKeyDown(handler: (key: string) => void): () => void;
   saveData(key: string, value: string): boolean;
   loadData(key: string): string | null;
-  playSound(name: SoundName): void;
+  playSound(name: SoundName, pitchScale?: number): void;
   vibrateLight?(): void;
   setMuted(muted: boolean): void;
   requestFrame(callback: (timeMs: number) => void): number;
@@ -127,6 +157,14 @@ export interface PlatformAdapter {
   shareChallenge?(payload: ChallengeSharePayload): Promise<boolean>;
   /** Optional launch/resume query containing a friend's shared seed/score. */
   getLaunchChallenge?(): LaunchChallengeQuery | null;
+  /** Optional launch/resume query containing a friend's custom level share code. */
+  getLaunchCustomCode?(): string | null;
+  /** Copy plain text (e.g. custom share code) to the platform clipboard. */
+  copyText?(text: string): Promise<boolean>;
+  /** Read plain text from the platform clipboard if allowed. */
+  readText?(): Promise<string | null>;
+  /** Share a custom level share code / challenge link with friends. */
+  shareCustomLevel?(payload: CustomLevelSharePayload): Promise<boolean>;
 }
 
 export const LOGICAL_WIDTH = 375;
@@ -140,6 +178,8 @@ export class WebPlatformAdapter implements PlatformAdapter {
   private audioCtx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private bgmGain: GainNode | null = null;
+  private bgmFilter: BiquadFilterNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
   private nextBgmLoopTime = 0;
   private bgmActive = false;
@@ -154,6 +194,14 @@ export class WebPlatformAdapter implements PlatformAdapter {
     const onUserInteract = () => { this.unlockAudio(); };
     window.addEventListener('pointerdown', onUserInteract, { passive: true });
     window.addEventListener('keydown', onUserInteract, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.bgmActive = false;
+      } else if (!this.muted && this.audioCtx) {
+        this.unlockAudio();
+        this.startBgm();
+      }
+    });
   }
 
   private syncSize(): void {
@@ -264,8 +312,17 @@ export class WebPlatformAdapter implements PlatformAdapter {
         this.masterGain.gain.value = this.muted ? 0 : 0.52;
         this.masterGain.connect(this.audioCtx.destination);
         this.bgmGain = this.audioCtx.createGain();
-        this.bgmGain.gain.value = 0.45;
-        this.bgmGain.connect(this.masterGain);
+        this.bgmGain.gain.value = 0.42;
+        if (typeof this.audioCtx.createBiquadFilter === 'function') {
+          this.bgmFilter = this.audioCtx.createBiquadFilter();
+          this.bgmFilter.type = 'lowpass';
+          this.bgmFilter.frequency.value = 1900;
+          this.bgmFilter.Q.value = 0.65;
+          this.bgmGain.connect(this.bgmFilter);
+          this.bgmFilter.connect(this.masterGain);
+        } else {
+          this.bgmGain.connect(this.masterGain);
+        }
       }
       if (this.audioCtx.state === 'suspended') {
         void this.audioCtx.resume().catch(() => {});
@@ -286,6 +343,7 @@ export class WebPlatformAdapter implements PlatformAdapter {
       this.startBgm();
     } else {
       this.bgmActive = false;
+      this.nextBgmLoopTime = 0;
     }
   }
 
@@ -298,7 +356,7 @@ export class WebPlatformAdapter implements PlatformAdapter {
       this.bgmActive = true;
       const now = this.audioCtx.currentTime;
       if (this.nextBgmLoopTime <= now) {
-        this.nextBgmLoopTime = now + 0.06;
+        this.nextBgmLoopTime = now + 0.08;
       }
       this.scheduleBgm();
     } catch { /* bgm optional */ }
@@ -308,161 +366,152 @@ export class WebPlatformAdapter implements PlatformAdapter {
     if (!this.audioCtx || this.muted || this.audioCtx.state !== 'running' || !this.bgmActive) return;
     const now = this.audioCtx.currentTime;
     if (this.nextBgmLoopTime < now) {
-      this.nextBgmLoopTime = now + 0.05;
+      this.nextBgmLoopTime = now + 0.06;
     }
-    while (this.nextBgmLoopTime < now + 0.6) {
+    const loopDuration = 16 * (60 / 72); // 16 beats @ 72 BPM (~13.33s healing loop)
+    while (this.nextBgmLoopTime < now + 0.65) {
       this.renderBgmLoop(this.nextBgmLoopTime);
-      this.nextBgmLoopTime += 16 * (60 / 118); // 16 beats loop: ~8.1356 seconds
+      this.nextBgmLoopTime += loopDuration;
     }
   }
 
   private renderBgmLoop(startTime: number): void {
     if (!this.audioCtx || !this.bgmGain || this.muted) return;
-    const beat = 60 / 118;
+    const beat = 60 / 72; // Calm 72 BPM tempo (~0.8333s per beat)
 
-    const playLead = (f: number, b: number, d = 0.22, v = 0.22) => {
+    // Warm sustained ambient pad (sine + soft octave overtone, slow breathing envelope)
+    const playPad = (fRoot: number, fFifth: number, b: number, beats = 2.0, v = 0.095) => {
       if (!this.audioCtx || !this.bgmGain) return;
       const t = startTime + b * beat;
-      const osc = this.audioCtx.createOscillator();
-      const osc2 = this.audioCtx.createOscillator();
-      const env = this.audioCtx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(f, t);
-      osc2.type = 'sine';
-      osc2.frequency.setValueAtTime(f * 2, t);
-      env.gain.setValueAtTime(0, t);
-      env.gain.linearRampToValueAtTime(v, t + 0.008);
-      env.gain.exponentialRampToValueAtTime(0.001, t + d * beat * 1.5);
-      osc.connect(env);
-      osc2.connect(env);
-      env.connect(this.bgmGain);
-      osc.start(t);
-      osc2.start(t);
-      osc.stop(t + d * beat * 1.6);
-      osc2.stop(t + d * beat * 1.6);
-      osc.onended = () => { osc.disconnect(); osc2.disconnect(); env.disconnect(); };
-    };
-
-    const playBass = (f: number, b: number, d = 0.45, v = 0.26) => {
-      if (!this.audioCtx || !this.bgmGain) return;
-      const t = startTime + b * beat;
-      const osc = this.audioCtx.createOscillator();
-      const env = this.audioCtx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(f, t);
-      env.gain.setValueAtTime(0, t);
-      env.gain.linearRampToValueAtTime(v, t + 0.012);
-      env.gain.exponentialRampToValueAtTime(0.001, t + d * beat);
-      osc.connect(env);
-      env.connect(this.bgmGain);
-      osc.start(t);
-      osc.stop(t + d * beat + 0.02);
-      osc.onended = () => { osc.disconnect(); env.disconnect(); };
-    };
-
-    const playChime = (f1: number, f2: number, b: number, v = 0.12) => {
-      if (!this.audioCtx || !this.bgmGain) return;
-      const t = startTime + b * beat;
-      for (const freq of [f1, f2]) {
+      const dur = beats * beat;
+      for (const [freq, amp] of [[fRoot, v], [fFifth, v * 0.52]] as [number, number][]) {
         const osc = this.audioCtx.createOscillator();
         const env = this.audioCtx.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, t);
         env.gain.setValueAtTime(0, t);
-        env.gain.linearRampToValueAtTime(v, t + 0.006);
-        env.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+        env.gain.linearRampToValueAtTime(amp, t + Math.min(0.32, dur * 0.28));
+        env.gain.exponentialRampToValueAtTime(0.001, t + dur * 1.08);
         osc.connect(env);
         env.connect(this.bgmGain);
         osc.start(t);
-        osc.stop(t + 0.3);
+        osc.stop(t + dur * 1.12);
         osc.onended = () => { osc.disconnect(); env.disconnect(); };
       }
     };
 
-    const G2 = 98.00, A2 = 110.00, B2 = 123.47;
+    // Soft felt-piano / warm harp plucked voice (gentle attack avoids clicking)
+    const playFelt = (f: number, b: number, durBeats = 1.4, v = 0.14) => {
+      if (!this.audioCtx || !this.bgmGain) return;
+      const t = startTime + b * beat;
+      const dur = durBeats * beat;
+      const osc = this.audioCtx.createOscillator();
+      const body = this.audioCtx.createOscillator();
+      const env = this.audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      body.type = 'triangle';
+      body.frequency.setValueAtTime(f * 0.5, t);
+      const bodyGain = this.audioCtx.createGain();
+      bodyGain.gain.value = 0.22;
+      env.gain.setValueAtTime(0, t);
+      env.gain.linearRampToValueAtTime(v, t + 0.024);
+      env.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(env);
+      body.connect(bodyGain);
+      bodyGain.connect(env);
+      env.connect(this.bgmGain);
+      osc.start(t);
+      body.start(t);
+      osc.stop(t + dur + 0.04);
+      body.stop(t + dur + 0.04);
+      osc.onended = () => { osc.disconnect(); body.disconnect(); bodyGain.disconnect(); env.disconnect(); };
+    };
+
+    // Delicate music-box twinkle accent
+    const playSparkle = (f: number, b: number, v = 0.055) => {
+      if (!this.audioCtx || !this.bgmGain) return;
+      const t = startTime + b * beat;
+      const osc = this.audioCtx.createOscillator();
+      const env = this.audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      env.gain.setValueAtTime(0, t);
+      env.gain.linearRampToValueAtTime(v, t + 0.012);
+      env.gain.exponentialRampToValueAtTime(0.001, t + 0.72);
+      osc.connect(env);
+      env.connect(this.bgmGain);
+      osc.start(t);
+      osc.stop(t + 0.75);
+      osc.onended = () => { osc.disconnect(); env.disconnect(); };
+    };
+
+    const G2 = 98.00, A2 = 110.00;
     const C3 = 130.81, D3 = 146.83, E3 = 164.81, F3 = 174.61, G3 = 196.00, A3 = 220.00, B3 = 246.94;
     const C4 = 261.63, D4 = 293.66, E4 = 329.63, F4 = 349.23, G4 = 392.00, A4 = 440.00, B4 = 493.88;
-    const C5 = 523.25, D5 = 587.33, E5 = 659.25, F5 = 698.46, G5 = 783.99, A5 = 880.00, B5 = 987.77;
-    const C6 = 1046.50, D6 = 1174.66, E6 = 1318.51;
+    const C5 = 523.25, D5 = 587.33, E5 = 659.25, G5 = 783.99, A5 = 880.00, B5 = 987.77;
+    const C6 = 1046.50, D6 = 1174.66;
 
-    // Bar 1: C Major sunny spark
-    playBass(C3, 0.0);
-    playLead(E5, 0.0);
-    playChime(E4, G4, 0.5);
-    playLead(G5, 0.5);
-    playBass(G3, 1.0);
-    playLead(C6, 1.0, 0.35, 0.26);
-    playChime(E4, G4, 1.5);
-    playLead(G5, 1.5);
+    // Bar 1-2: Fmaj7 — Warm sunlit porch
+    playPad(F3, C4, 0.0, 2.1, 0.11);
+    playFelt(A4, 0.0, 1.8, 0.13);
+    playFelt(C5, 0.5, 1.5, 0.12);
+    playFelt(E5, 1.0, 1.7, 0.14);
+    playFelt(G5, 1.5, 1.3, 0.11);
+    playPad(F3, C4, 2.0, 2.1, 0.09);
+    playFelt(E5, 2.0, 1.8, 0.13);
+    playFelt(C5, 2.75, 1.3, 0.11);
+    playSparkle(A5, 3.25, 0.052);
+    playFelt(A4, 3.5, 1.2, 0.10);
 
-    // Bar 2: F Major bouncy paws
-    playBass(F3, 2.0);
-    playLead(A5, 2.0);
-    playChime(F4, A4, 2.5);
-    playLead(F5, 2.5);
-    playBass(C3, 3.0);
-    playLead(G5, 3.0);
-    playChime(F4, A4, 3.5);
-    playLead(E5, 3.5);
+    // Bar 3-4: G6 — Gentle attic breeze
+    playPad(G3, D4, 4.0, 2.1, 0.105);
+    playFelt(B4, 4.0, 1.8, 0.13);
+    playFelt(D5, 4.5, 1.5, 0.12);
+    playFelt(E5, 5.0, 1.7, 0.135);
+    playFelt(A5, 5.5, 1.4, 0.115);
+    playPad(G3, D4, 6.0, 2.1, 0.09);
+    playFelt(G5, 6.0, 2.0, 0.14);
+    playSparkle(D6, 6.75, 0.045);
+    playFelt(D5, 7.0, 1.3, 0.11);
+    playFelt(E5, 7.5, 1.1, 0.10);
 
-    // Bar 3: Am -> G electric curiosity
-    playBass(A2, 4.0);
-    playLead(E5, 4.0);
-    playChime(C4, E4, 4.5);
-    playLead(A5, 4.5);
-    playBass(E3, 5.0);
-    playLead(B5, 5.0);
-    playChime(D4, G4, 5.5);
-    playLead(C6, 5.5, 0.32, 0.25);
+    // Bar 5-6: Em7 -> Am9 — Cozy golden lamp glow
+    playPad(E3, B3, 8.0, 2.1, 0.10);
+    playFelt(G4, 8.0, 1.7, 0.125);
+    playFelt(B4, 8.5, 1.5, 0.12);
+    playFelt(D5, 9.0, 1.7, 0.135);
+    playFelt(G5, 9.5, 1.3, 0.11);
+    playPad(A2, E3, 10.0, 2.1, 0.105);
+    playFelt(C5, 10.0, 1.8, 0.135);
+    playFelt(E5, 10.5, 1.4, 0.12);
+    playSparkle(B5, 11.0, 0.052);
+    playFelt(B4, 11.25, 1.2, 0.105);
 
-    // Bar 4: G7 -> C resolve & chime
-    playBass(G2, 6.0);
-    playLead(D6, 6.0);
-    playChime(B3, F4, 6.5);
-    playLead(B5, 6.5);
-    playBass(D3, 7.0);
-    playLead(C6, 7.0);
-    playChime(C4, E4, 7.5);
-    playLead(E6, 7.5, 0.4, 0.26);
+    // Bar 7-8: Dm9 -> G13 -> Cmaj9 — Home resolve
+    playPad(D3, A3, 12.0, 2.0, 0.10);
+    playFelt(F4, 12.0, 1.6, 0.125);
+    playFelt(A4, 12.5, 1.4, 0.12);
+    playFelt(C5, 13.0, 1.5, 0.13);
+    playFelt(E5, 13.5, 1.2, 0.115);
+    playPad(G2, D3, 14.0, 1.05, 0.095);
+    playFelt(D5, 14.0, 1.2, 0.12);
+    playPad(C3, G3, 15.0, 1.45, 0.105);
+    playFelt(C5, 14.75, 1.7, 0.145);
+    playSparkle(C6, 15.5, 0.055);
+  }
 
-    // Bar 5: C Major higher octave joy
-    playBass(C3, 8.0);
-    playLead(G5, 8.0);
-    playChime(E4, C5, 8.5);
-    playLead(C6, 8.5);
-    playBass(E3, 9.0);
-    playLead(E6, 9.0, 0.35, 0.26);
-    playChime(E4, C5, 9.5);
-    playLead(D6, 9.5);
-
-    // Bar 6: F Major melodic walk
-    playBass(F3, 10.0);
-    playLead(C6, 10.0);
-    playChime(F4, C5, 10.5);
-    playLead(A5, 10.5);
-    playBass(C3, 11.0);
-    playLead(F5, 11.0);
-    playChime(F4, C5, 11.5);
-    playLead(G5, 11.5);
-
-    // Bar 7: Dm -> G rhythmic steps
-    playBass(D3, 12.0);
-    playLead(A5, 12.0);
-    playChime(F4, A4, 12.5);
-    playLead(G5, 12.5);
-    playBass(G2, 13.0);
-    playLead(F5, 13.0);
-    playChime(D4, G4, 13.5);
-    playLead(D5, 13.5);
-
-    // Bar 8: C Major warm cadence
-    playBass(C3, 14.0);
-    playLead(E5, 14.0);
-    playChime(E4, G4, 14.5);
-    playLead(D5, 14.5);
-    playBass(G3, 15.0);
-    playLead(C5, 15.0, 0.55, 0.28);
-    playChime(C4, E4, 15.5);
+  private ensureNoiseBuffer(): AudioBuffer | null {
+    if (!this.audioCtx || typeof this.audioCtx.createBuffer !== 'function') return null;
+    if (this.noiseBuffer) return this.noiseBuffer;
+    const length = Math.floor(this.audioCtx.sampleRate * 0.18);
+    const buffer = this.audioCtx.createBuffer(1, length, this.audioCtx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buffer;
+    return buffer;
   }
 
   private tone(freq: number, duration: number, delay = 0, type: OscillatorType = 'sine', volume = 0.5): void {
@@ -482,48 +531,136 @@ export class WebPlatformAdapter implements PlatformAdapter {
     osc.onended = () => { osc.disconnect(); env.disconnect(); };
   }
 
-  playSound(name: SoundName): void {
+  private pitchTone(
+    freqStart: number,
+    freqEnd: number,
+    duration: number,
+    delay = 0,
+    type: OscillatorType = 'triangle',
+    volume = 0.25,
+    lowpassHz?: number,
+  ): void {
+    if (!this.audioCtx || !this.masterGain || this.muted || this.audioCtx.state !== 'running') return;
+    const now = this.audioCtx.currentTime + delay;
+    const osc = this.audioCtx.createOscillator();
+    const env = this.audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, freqStart), now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+    env.gain.setValueAtTime(0, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.005);
+    env.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    if (lowpassHz && typeof this.audioCtx.createBiquadFilter === 'function') {
+      const filter = this.audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(lowpassHz, now);
+      osc.connect(filter);
+      filter.connect(env);
+      env.connect(this.masterGain);
+      osc.onended = () => { osc.disconnect(); filter.disconnect(); env.disconnect(); };
+    } else {
+      osc.connect(env);
+      env.connect(this.masterGain);
+      osc.onended = () => { osc.disconnect(); env.disconnect(); };
+    }
+    osc.start(now);
+    osc.stop(now + duration + 0.015);
+  }
+
+  private noiseBurst(
+    duration: number,
+    filterHz: number,
+    filterType: BiquadFilterType = 'bandpass',
+    volume = 0.12,
+    delay = 0,
+  ): void {
+    if (!this.audioCtx || !this.masterGain || this.muted || this.audioCtx.state !== 'running') return;
+    if (typeof this.audioCtx.createBufferSource !== 'function' || typeof this.audioCtx.createBiquadFilter !== 'function') return;
+    const buffer = this.ensureNoiseBuffer();
+    if (!buffer) return;
+    const now = this.audioCtx.currentTime + delay;
+    const src = this.audioCtx.createBufferSource();
+    src.buffer = buffer;
+    const filter = this.audioCtx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(filterHz, now);
+    filter.Q.value = filterType === 'bandpass' ? 2.2 : 0.8;
+    const env = this.audioCtx.createGain();
+    env.gain.setValueAtTime(0, now);
+    env.gain.linearRampToValueAtTime(volume, now + 0.003);
+    env.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    src.connect(filter);
+    filter.connect(env);
+    env.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + duration + 0.01);
+    src.onended = () => { src.disconnect(); filter.disconnect(); env.disconnect(); };
+  }
+
+  playSound(name: SoundName, pitchScale = 1): void {
     this.unlockAudio();
+    const scale = Math.max(0.5, Math.min(2.2, Number.isFinite(pitchScale) ? pitchScale : 1));
     switch (name) {
       case 'rotate':
-        this.tone(330, 0.045, 0, 'triangle', 0.22);
-        this.tone(185, 0.055, 0.018, 'triangle', 0.1);
+        // Tactile mechanical gear detent + crisp micro-switch click
+        this.noiseBurst(0.02, 2300, 'bandpass', 0.14, 0);
+        this.tone(1640, 0.014, 0, 'sine', 0.11);
+        this.pitchTone(320, 128, 0.048, 0.002, 'triangle', 0.24);
+        this.tone(175, 0.04, 0.014, 'sine', 0.12);
+        break;
+      case 'connect':
+        // Relay copper terminal lock + warm electric current surge + micro-arc zing
+        this.tone(540, 0.03, 0, 'triangle', 0.17);
+        this.pitchTone(145, 290, 0.135, 0.01, 'sawtooth', 0.12, 960);
+        this.pitchTone(1320, 1980, 0.095, 0.016, 'sine', 0.14);
+        this.noiseBurst(0.055, 3400, 'highpass', 0.085, 0.014);
+        this.tone(2637, 0.075, 0.036, 'sine', 0.08);
         break;
       case 'light':
-        this.tone(783.99, 0.18);
-        this.tone(1046.5, 0.23, 0.08, 'sine', 0.32);
+        // Warm filament current hum + healing pentatonic glass chime fifth
+        this.pitchTone(220 * scale, 440 * scale, 0.11, 0, 'triangle', 0.14);
+        this.tone(783.99 * scale, 0.24, 0.02, 'sine', 0.25);
+        this.tone(1174.66 * scale, 0.28, 0.06, 'sine', 0.21);
+        this.tone(1567.98 * scale, 0.34, 0.1, 'sine', 0.17);
         break;
       case 'select':
-        this.tone(523.25, 0.08, 0, 'sine', 0.2);
+        this.tone(587.33, 0.065, 0, 'sine', 0.17);
+        this.tone(880, 0.05, 0.018, 'sine', 0.08);
         break;
       case 'complete':
-        [523.25, 659.25, 783.99, 1046.5].forEach((n, i) => this.tone(n, 0.4, i * 0.11, 'triangle', 0.4));
+        // Full circuit conduction bass + healing ascending chimes
+        this.pitchTone(130.81, 261.63, 0.18, 0, 'triangle', 0.2, 900);
+        [523.25, 659.25, 783.99, 987.77, 1046.5].forEach((n, i) => {
+          this.tone(n, i === 4 ? 0.52 : 0.32, i * 0.095, i >= 3 ? 'sine' : 'triangle', 0.3);
+        });
         break;
       case 'hint':
         this.tone(659.25, 0.18);
-        this.tone(880, 0.25, 0.1, 'sine', 0.3);
+        this.tone(880, 0.25, 0.1, 'sine', 0.28);
         break;
       case 'locked':
-        this.tone(150, 0.07, 0, 'square', 0.18);
-        this.tone(110, 0.09, 0.05, 'square', 0.15);
+        this.tone(150, 0.07, 0, 'square', 0.15);
+        this.tone(110, 0.09, 0.05, 'square', 0.12);
         break;
       case 'drill':
-        this.tone(190, 0.07, 0, 'sawtooth', 0.24);
-        this.tone(140, 0.07, 0.05, 'sawtooth', 0.22);
-        this.tone(260, 0.11, 0.11, 'triangle', 0.28);
+        this.noiseBurst(0.08, 1100, 'bandpass', 0.15, 0);
+        this.tone(190, 0.07, 0, 'sawtooth', 0.2);
+        this.tone(140, 0.07, 0.05, 'sawtooth', 0.18);
+        this.tone(260, 0.11, 0.11, 'triangle', 0.24);
         break;
       case 'patch':
-        this.tone(220, 0.08, 0, 'triangle', 0.28);
-        this.tone(392, 0.14, 0.06, 'sine', 0.26);
+        this.tone(220, 0.08, 0, 'triangle', 0.24);
+        this.tone(392, 0.14, 0.06, 'sine', 0.22);
         break;
       case 'wrench':
-        this.tone(580, 0.05, 0, 'square', 0.16);
-        this.tone(740, 0.09, 0.045, 'triangle', 0.24);
+        this.noiseBurst(0.025, 2800, 'bandpass', 0.14, 0);
+        this.tone(580, 0.05, 0, 'triangle', 0.18);
+        this.tone(780, 0.09, 0.045, 'triangle', 0.22);
         break;
       case 'revive':
-        this.tone(440, 0.12, 0, 'sine', 0.25);
-        this.tone(554.37, 0.14, 0.07, 'sine', 0.28);
-        this.tone(659.25, 0.22, 0.14, 'triangle', 0.34);
+        this.tone(440, 0.12, 0, 'sine', 0.24);
+        this.tone(554.37, 0.14, 0.07, 'sine', 0.26);
+        this.tone(659.25, 0.22, 0.14, 'triangle', 0.32);
         break;
       case 'meow': {
         if (!this.audioCtx || !this.masterGain || this.muted || this.audioCtx.state !== 'running') return;
@@ -535,7 +672,7 @@ export class WebPlatformAdapter implements PlatformAdapter {
         osc.frequency.exponentialRampToValueAtTime(840, now + 0.09);
         osc.frequency.exponentialRampToValueAtTime(480, now + 0.24);
         env.gain.setValueAtTime(0, now);
-        env.gain.linearRampToValueAtTime(0.32, now + 0.025);
+        env.gain.linearRampToValueAtTime(0.3, now + 0.025);
         env.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
         osc.connect(env);
         env.connect(this.masterGain);
@@ -545,20 +682,20 @@ export class WebPlatformAdapter implements PlatformAdapter {
         break;
       }
       case 'spark':
-        this.tone(660, 0.06, 0, 'sine', 0.22);
-        this.tone(990, 0.09, 0.03, 'triangle', 0.18);
+        this.noiseBurst(0.036, 3600, 'highpass', 0.09, 0);
+        this.pitchTone(780, 1480, 0.075, 0, 'sine', 0.19);
+        this.tone(1975.53, 0.085, 0.025, 'sine', 0.13);
         break;
       case 'tick':
         this.tone(880, 0.04, 0, 'triangle', 0.14);
         break;
       case 'celebrate':
-        // Bright festive fanfare chord + rising chimes + sparkle shimmer
-        this.tone(261.63, 0.55, 0, 'triangle', 0.24);
-        this.tone(392.0, 0.55, 0.06, 'triangle', 0.22);
+        this.tone(261.63, 0.55, 0, 'triangle', 0.22);
+        this.tone(392.0, 0.55, 0.06, 'triangle', 0.2);
         [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((n, i) => {
-          this.tone(n, i === 4 ? 0.52 : 0.24, i * 0.085, i >= 3 ? 'sine' : 'triangle', 0.34);
+          this.tone(n, i === 4 ? 0.52 : 0.24, i * 0.085, i >= 3 ? 'sine' : 'triangle', 0.3);
         });
-        this.tone(1567.98, 0.36, 0.42, 'sine', 0.24);
+        this.tone(1567.98, 0.36, 0.42, 'sine', 0.22);
         break;
     }
   }
@@ -688,6 +825,71 @@ export class WebPlatformAdapter implements PlatformAdapter {
       }
       if (nav.clipboard && typeof nav.clipboard.writeText === 'function') {
         await nav.clipboard.writeText(shareUrl);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  getLaunchCustomCode(): string | null {
+    try {
+      return parseCustomLaunchQuery(window.location.search);
+    } catch {
+      return null;
+    }
+  }
+
+  async copyText(text: string): Promise<boolean> {
+    try {
+      const nav = navigator as Navigator & {
+        clipboard?: { writeText?: (value: string) => Promise<void> };
+      };
+      if (nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+        await nav.clipboard.writeText(text);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  async readText(): Promise<string | null> {
+    try {
+      const nav = navigator as Navigator & {
+        clipboard?: { readText?: () => Promise<string> };
+      };
+      if (nav.clipboard && typeof nav.clipboard.readText === 'function') {
+        const value = await nav.clipboard.readText();
+        return typeof value === 'string' && value.length > 0 ? value : null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async shareCustomLevel(payload: CustomLevelSharePayload): Promise<boolean> {
+    try {
+      const urlObj = new URL(window.location.href);
+      urlObj.searchParams.set('custom', payload.code);
+      const shareUrl = urlObj.toString();
+      const scoreText = payload.moves !== null
+        ? `我的成绩 ${payload.moves} 步（最优 ${payload.par} 步）`
+        : `参考步数 ${payload.par} 步`;
+      const title = `我在【猫咪小电工】设计了一关 ${payload.size}×${payload.size} 电路谜题，${scoreText}，挑战码：${payload.code}`;
+      const nav = navigator as Navigator & {
+        share?: (data: { title?: string; text?: string; url?: string }) => Promise<void>;
+        clipboard?: { writeText?: (value: string) => Promise<void> };
+      };
+      if (typeof nav.share === 'function') {
+        await nav.share({ title, text: title, url: shareUrl });
+        return true;
+      }
+      if (nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+        await nav.clipboard.writeText(`${title}\n${shareUrl}`);
         return true;
       }
       return false;

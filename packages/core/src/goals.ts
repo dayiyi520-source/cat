@@ -1,4 +1,4 @@
-import type { Progress } from './save';
+import type { Progress, WeeklyLoopStats } from './save';
 import type { TextKey } from './i18n';
 import type { ToolKind } from './rules';
 
@@ -11,6 +11,12 @@ export type GoalMetric =
   | 'houseItems'
   | 'toolsUsed'
   | 'collectionCount';
+
+export type WeeklyLoopMetric =
+  | 'weeklyDailyStages'
+  | 'weeklyEndlessStages'
+  | 'weeklyArenaRuns'
+  | 'weeklyTotalClears';
 
 export interface GoalReward {
   power: number;
@@ -25,6 +31,15 @@ export interface GoalDef {
   readonly metric: GoalMetric;
   readonly target: number;
   readonly unlockDay?: number;
+  readonly reward: GoalReward;
+}
+
+export interface WeeklyGoalDef {
+  readonly id: string;
+  readonly titleKey: TextKey;
+  readonly descKey: TextKey;
+  readonly metric: WeeklyLoopMetric;
+  readonly target: number;
   readonly reward: GoalReward;
 }
 
@@ -56,6 +71,25 @@ export const FIRST_WEEK_QUESTS: readonly GoalDef[] = [
   {
     id: 'q_tools', titleKey: 'goalToolsTitle', descKey: 'goalToolsDesc',
     metric: 'toolsUsed', target: 3, unlockDay: 7, reward: { power: 30, tool: 'wrench' },
+  },
+] as const;
+
+export const WEEKLY_LOOP_GOALS: readonly WeeklyGoalDef[] = [
+  {
+    id: 'wl_daily', titleKey: 'wlDailyTitle', descKey: 'wlDailyDesc',
+    metric: 'weeklyDailyStages', target: 6, reward: { power: 60, shards: 1 },
+  },
+  {
+    id: 'wl_endless', titleKey: 'wlEndlessTitle', descKey: 'wlEndlessDesc',
+    metric: 'weeklyEndlessStages', target: 5, reward: { power: 70, tool: 'wrench' },
+  },
+  {
+    id: 'wl_arena', titleKey: 'wlArenaTitle', descKey: 'wlArenaDesc',
+    metric: 'weeklyArenaRuns', target: 3, reward: { power: 80, shards: 2 },
+  },
+  {
+    id: 'wl_total', titleKey: 'wlTotalTitle', descKey: 'wlTotalDesc',
+    metric: 'weeklyTotalClears', target: 12, reward: { power: 100, shards: 2 },
   },
 ] as const;
 
@@ -108,8 +142,25 @@ export function metricValue(progress: Pick<Progress, 'stars' | 'totalDailyStages
   }
 }
 
+export function weeklyMetricValue(stats: WeeklyLoopStats, metric: WeeklyLoopMetric): number {
+  switch (metric) {
+    case 'weeklyDailyStages': return stats.dailyStages;
+    case 'weeklyEndlessStages': return stats.endlessStages;
+    case 'weeklyArenaRuns': return stats.arenaRuns;
+    case 'weeklyTotalClears': return stats.totalClears;
+    default: return 0;
+  }
+}
+
 export interface GoalState {
   def: GoalDef;
+  value: number;
+  complete: boolean;
+  claimed: boolean;
+}
+
+export interface WeeklyGoalState {
+  def: WeeklyGoalDef;
   value: number;
   complete: boolean;
   claimed: boolean;
@@ -125,8 +176,21 @@ export function goalState(progress: Progress, def: GoalDef, claimedIds: readonly
   };
 }
 
+export function weeklyGoalState(progress: Pick<Progress, 'weeklyLoopStats' | 'weeklyLoopClaimed'>, def: WeeklyGoalDef): WeeklyGoalState {
+  const value = Math.min(def.target, Math.max(0, weeklyMetricValue(progress.weeklyLoopStats, def.metric)));
+  return {
+    def,
+    value,
+    complete: value >= def.target,
+    claimed: progress.weeklyLoopClaimed.includes(def.id),
+  };
+}
+
 export function claimableGoals(progress: Progress, weekDay = 7): boolean {
-  return FIRST_WEEK_QUESTS.some((def) => {
+  return WEEKLY_LOOP_GOALS.some((def) => {
+    const state = weeklyGoalState(progress, def);
+    return state.complete && !state.claimed;
+  }) || FIRST_WEEK_QUESTS.some((def) => {
     if ((def.unlockDay ?? 1) > weekDay) return false;
     const state = goalState(progress, def, progress.questClaimed);
     return state.complete && !state.claimed;
