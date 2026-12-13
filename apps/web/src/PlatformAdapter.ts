@@ -1,4 +1,9 @@
-import { extractCustomLevelCode } from '@circuit/core';
+import {
+  extractCustomLevelCode,
+  isStrictCustomShareCode,
+  normalizeCustomShareQueryParam,
+  sanitizeCustomShareText,
+} from '@circuit/core';
 
 export type SoundName =
   | 'rotate'
@@ -40,12 +45,19 @@ export interface ChallengeSharePayload {
   seed: number;
   seconds: number;
   moves: number;
+  round?: number;
+  friendSeconds?: number | null;
+  friendMoves?: number | null;
+  deltaSeconds?: number | null;
 }
 
 export interface LaunchChallengeQuery {
   seed: number;
   seconds: number | null;
   moves: number | null;
+  round?: number;
+  prevSeconds?: number | null;
+  prevMoves?: number | null;
 }
 
 export interface CustomLevelSharePayload {
@@ -53,26 +65,66 @@ export interface CustomLevelSharePayload {
   size: number;
   par: number;
   moves: number | null;
+  friendMoves?: number | null;
+  rivalMoves?: number | null;
+  round?: number;
+}
+
+export interface LaunchCustomQuery {
+  code: string;
+  friendMoves: number | null;
+  round: number;
+}
+
+export interface UgcSecurityCheckPayload {
+  code: string;
+  customText?: string;
+  authorName?: string;
+  scene?: 'custom-share' | 'custom-copy' | 'custom-card';
+}
+
+export type UgcSecurityRejectReason =
+  | 'invalid-format'
+  | 'offline'
+  | 'service-unavailable'
+  | 'rejected';
+
+export interface UgcSecurityCheckResult {
+  ok: boolean;
+  mode: 'whitelist-structural' | 'cloud' | 'blocked';
+  reason?: UgcSecurityRejectReason;
+}
+
+export interface FeedbackRequest {
+  source: 'editor-rules' | 'settings' | 'custom-play';
+  code?: string | null;
+}
+
+function makeQueryGetter(
+  raw: Record<string, unknown> | URLSearchParams | string | null | undefined,
+): ((key: string) => unknown) | null {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    const clean = raw.startsWith('?') ? raw.slice(1) : raw;
+    if (!clean) return null;
+    const params = new URLSearchParams(clean);
+    return (k) => params.get(k);
+  }
+  if (typeof URLSearchParams !== 'undefined' && raw instanceof URLSearchParams) {
+    return (k) => raw.get(k);
+  }
+  if (typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    return (k) => obj[k];
+  }
+  return null;
 }
 
 export function parseChallengeQuery(
   raw: Record<string, unknown> | URLSearchParams | string | null | undefined,
 ): LaunchChallengeQuery | null {
-  if (!raw) return null;
-  let getParam: (key: string) => unknown;
-  if (typeof raw === 'string') {
-    const clean = raw.startsWith('?') ? raw.slice(1) : raw;
-    if (!clean) return null;
-    const params = new URLSearchParams(clean);
-    getParam = (k) => params.get(k);
-  } else if (typeof URLSearchParams !== 'undefined' && raw instanceof URLSearchParams) {
-    getParam = (k) => raw.get(k);
-  } else if (typeof raw === 'object') {
-    const obj = raw as Record<string, unknown>;
-    getParam = (k) => obj[k];
-  } else {
-    return null;
-  }
+  const getParam = makeQueryGetter(raw);
+  if (!getParam) return null;
 
   const rawSeed = getParam('seed');
   if (rawSeed === null || rawSeed === undefined || rawSeed === '') return null;
@@ -98,27 +150,144 @@ export function parseChallengeQuery(
     }
   }
 
-  return { seed, seconds, moves };
+  const result: LaunchChallengeQuery = { seed, seconds, moves };
+  const rawRound = getParam('round');
+  if (rawRound !== null && rawRound !== undefined && rawRound !== '') {
+    const parsed = Number(rawRound);
+    if (Number.isFinite(parsed) && parsed >= 2 && parsed <= 99) {
+      result.round = Math.round(parsed);
+    }
+  }
+  const rawPrevSec = getParam('prevSeconds');
+  if (rawPrevSec !== null && rawPrevSec !== undefined && rawPrevSec !== '') {
+    const parsed = Number(rawPrevSec);
+    if (Number.isFinite(parsed) && parsed >= 0.1 && parsed <= 60) {
+      result.prevSeconds = Math.round(parsed * 10) / 10;
+    }
+  }
+  const rawPrevMoves = getParam('prevMoves');
+  if (rawPrevMoves !== null && rawPrevMoves !== undefined && rawPrevMoves !== '') {
+    const parsed = Number(rawPrevMoves);
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1_000_000) {
+      result.prevMoves = Math.round(parsed);
+    }
+  }
+
+  return result;
 }
 
 export function parseCustomLaunchQuery(
   raw: Record<string, unknown> | URLSearchParams | string | null | undefined,
 ): string | null {
-  if (!raw) return null;
-  let rawCode: unknown = null;
-  if (typeof raw === 'string') {
-    const clean = raw.startsWith('?') ? raw.slice(1) : raw;
-    if (!clean) return null;
-    const params = new URLSearchParams(clean);
-    rawCode = params.get('custom') ?? params.get('customCode');
-  } else if (typeof URLSearchParams !== 'undefined' && raw instanceof URLSearchParams) {
-    rawCode = raw.get('custom') ?? raw.get('customCode');
-  } else if (typeof raw === 'object') {
-    const obj = raw as Record<string, unknown>;
-    rawCode = obj.custom ?? obj.customCode;
-  }
+  const getParam = makeQueryGetter(raw);
+  if (!getParam) return null;
+  const rawCode = getParam('custom') ?? getParam('customCode');
   if (typeof rawCode !== 'string' || !rawCode.trim()) return null;
-  return extractCustomLevelCode(rawCode);
+  if (/[<>'"`\\]|javascript:/i.test(rawCode)) return null;
+  const extracted = extractCustomLevelCode(rawCode);
+  return extracted ? normalizeCustomShareQueryParam(extracted) : null;
+}
+
+export function parseCustomLaunchPayload(
+  raw: Record<string, unknown> | URLSearchParams | string | null | undefined,
+): LaunchCustomQuery | null {
+  const code = parseCustomLaunchQuery(raw);
+  if (!code) return null;
+  const getParam = makeQueryGetter(raw);
+  let friendMoves: number | null = null;
+  let round = 1;
+  if (getParam) {
+    const rawFm = getParam('friendMoves') ?? getParam('moves');
+    if (rawFm !== null && rawFm !== undefined && rawFm !== '') {
+      const parsed = Number(rawFm);
+      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 1_000_000) {
+        friendMoves = Math.round(parsed);
+      }
+    }
+    const rawRound = getParam('round');
+    if (rawRound !== null && rawRound !== undefined && rawRound !== '') {
+      const parsed = Number(rawRound);
+      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 99) {
+        round = Math.round(parsed);
+      }
+    }
+  }
+  return { code, friendMoves, round };
+}
+
+export function buildArenaChallengeTitle(payload: ChallengeSharePayload): string {
+  const secText = (Math.round(payload.seconds * 10) / 10).toFixed(1);
+  if (payload.friendSeconds != null && Number.isFinite(payload.friendSeconds)) {
+    const delta = payload.deltaSeconds ?? Math.round((payload.seconds - payload.friendSeconds) * 10) / 10;
+    if (Math.abs(delta) < 0.05) {
+      return `我和你同样 ${secText} 秒点亮全城，平局加赛决胜负！`;
+    }
+    if (delta < 0) {
+      return `我 ${secText} 秒反超你的 ${payload.friendSeconds.toFixed(1)} 秒（快 ${Math.abs(delta).toFixed(1)} 秒）！敢不敢再战？`;
+    }
+    return `我 ${secText} 秒完赛同图电路，差 ${delta.toFixed(1)} 秒追上你，再来一局！`;
+  }
+  return `我在 ${secText} 秒点亮了全城，来挑战同一条电路！`;
+}
+
+export function buildArenaChallengeQueryString(payload: ChallengeSharePayload): string {
+  const secText = (Math.round(payload.seconds * 10) / 10).toFixed(1);
+  const moves = Math.max(0, Math.round(payload.moves));
+  const parts = [
+    `seed=${Math.trunc(payload.seed)}`,
+    `score=${secText}`,
+    `moves=${moves}`,
+  ];
+  if (payload.round && payload.round > 1) {
+    parts.push(`round=${Math.min(99, Math.round(payload.round))}`);
+  }
+  if (payload.friendSeconds != null && Number.isFinite(payload.friendSeconds) && payload.friendSeconds >= 0.1 && payload.friendSeconds <= 60) {
+    parts.push(`prevSeconds=${(Math.round(payload.friendSeconds * 10) / 10).toFixed(1)}`);
+  }
+  if (payload.friendMoves != null && Number.isFinite(payload.friendMoves) && payload.friendMoves >= 0) {
+    parts.push(`prevMoves=${Math.min(1_000_000, Math.round(payload.friendMoves))}`);
+  }
+  return parts.join('&');
+}
+
+export function buildCustomChallengeTitle(payload: CustomLevelSharePayload, safeCode: string): string {
+  if (payload.rivalMoves != null && payload.moves != null) {
+    const diff = payload.moves - payload.rivalMoves;
+    if (diff < 0) {
+      return sanitizeCustomShareText(
+        `我 ${payload.moves} 步破解了你的 ${payload.size}×${payload.size} 电路（少 ${Math.abs(diff)} 步）！敢不敢反超？`,
+        120,
+      );
+    }
+    if (diff === 0) {
+      return sanitizeCustomShareText(
+        `我 ${payload.moves} 步与你打成平手！再来一轮 ${payload.size}×${payload.size} 电路对决？`,
+        120,
+      );
+    }
+    return sanitizeCustomShareText(
+      `我 ${payload.moves} 步通关了你的 ${payload.size}×${payload.size} 电路，再来比一比！`,
+      120,
+    );
+  }
+  const scoreText = payload.moves !== null
+    ? `我的成绩 ${payload.moves} 步（最优 ${payload.par} 步）`
+    : `参考步数 ${payload.par} 步`;
+  return sanitizeCustomShareText(
+    `我在【猫咪小电工】设计了一关 ${payload.size}×${payload.size} 电路谜题，${scoreText}，挑战码：${safeCode}`,
+    120,
+  );
+}
+
+export function buildCustomChallengeQueryString(payload: CustomLevelSharePayload, safeCode: string): string {
+  const parts = [`custom=${encodeURIComponent(safeCode)}`];
+  if (payload.friendMoves != null && Number.isFinite(payload.friendMoves) && payload.friendMoves > 0) {
+    parts.push(`friendMoves=${Math.min(1_000_000, Math.round(payload.friendMoves))}`);
+  }
+  if (payload.round && payload.round > 1) {
+    parts.push(`round=${Math.min(99, Math.round(payload.round))}`);
+  }
+  return parts.join('&');
 }
 
 export interface PlatformAdapter {
@@ -152,19 +321,31 @@ export interface PlatformAdapter {
    * Render a score card into an offscreen canvas and hand it to the platform
    * share sheet. Resolves false when the platform cannot share.
    */
-  shareScoreCard(title: string, draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void): Promise<boolean>;
+  shareScoreCard(title: string, draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void, query?: string): Promise<boolean>;
   /** Share a same-seed challenge link/message; resolves false quietly if unavailable or cancelled. */
   shareChallenge?(payload: ChallengeSharePayload): Promise<boolean>;
   /** Optional launch/resume query containing a friend's shared seed/score. */
   getLaunchChallenge?(): LaunchChallengeQuery | null;
+  /** Mark current launch challenge as consumed so background/foreground return does not replay it. */
+  consumeLaunchChallenge?(): void;
   /** Optional launch/resume query containing a friend's custom level share code. */
   getLaunchCustomCode?(): string | null;
+  /** Optional launch/resume custom payload including friendMoves & round. */
+  getLaunchCustomPayload?(): LaunchCustomQuery | null;
+  /** Mark current launch custom code as consumed so background/foreground return does not replay it. */
+  consumeLaunchCustomCode?(): void;
+  /** Register passive share payload for platform menu share (e.g. WeChat capsule share). */
+  setPassiveShareProvider?(provider: () => { title: string; query: string } | null): void;
   /** Copy plain text (e.g. custom share code) to the platform clipboard. */
   copyText?(text: string): Promise<boolean>;
   /** Read plain text from the platform clipboard if allowed. */
   readText?(): Promise<string | null>;
   /** Share a custom level share code / challenge link with friends. */
   shareCustomLevel?(payload: CustomLevelSharePayload): Promise<boolean>;
+  /** Synchronously/asynchronously verify UGC share payload before exposing a public code or share sheet. */
+  checkContentSecurity?(payload: UgcSecurityCheckPayload): Promise<UgcSecurityCheckResult>;
+  /** Open customer-service/feedback flow or copy a support report template. */
+  openFeedback?(req: FeedbackRequest): Promise<boolean>;
 }
 
 export const LOGICAL_WIDTH = 375;
@@ -183,6 +364,8 @@ export class WebPlatformAdapter implements PlatformAdapter {
   private muted = false;
   private nextBgmLoopTime = 0;
   private bgmActive = false;
+  private consumedSearchChallenge: string | null = null;
+  private consumedSearchCustom: string | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -800,31 +983,47 @@ export class WebPlatformAdapter implements PlatformAdapter {
 
   getLaunchChallenge(): LaunchChallengeQuery | null {
     try {
-      return parseChallengeQuery(window.location.search);
+      const search = window.location.search;
+      if (this.consumedSearchChallenge === search) return null;
+      return parseChallengeQuery(search);
     } catch {
       return null;
     }
   }
 
+  consumeLaunchChallenge(): void {
+    try {
+      this.consumedSearchChallenge = window.location.search;
+    } catch {
+      this.consumedSearchChallenge = '';
+    }
+  }
+
   async shareChallenge(payload: ChallengeSharePayload): Promise<boolean> {
     try {
-      const secText = (Math.round(payload.seconds * 10) / 10).toFixed(1);
       const urlObj = new URL(window.location.href);
-      urlObj.searchParams.set('seed', String(Math.trunc(payload.seed)));
-      urlObj.searchParams.set('seconds', secText);
-      urlObj.searchParams.set('moves', String(Math.max(0, Math.round(payload.moves))));
+      for (const stale of ['seed', 'seconds', 'score', 'moves', 'round', 'prevSeconds', 'prevMoves', 'custom', 'customCode', 'friendMoves']) {
+        urlObj.searchParams.delete(stale);
+      }
+      const queryStr = buildArenaChallengeQueryString(payload);
+      const queryParams = new URLSearchParams(queryStr);
+      queryParams.forEach((v, k) => urlObj.searchParams.set(k, v));
       const shareUrl = urlObj.toString();
-      const title = `我在 ${secText} 秒点亮了全城，来挑战同一条电路！`;
+      const title = buildArenaChallengeTitle(payload);
       const nav = navigator as Navigator & {
         share?: (data: { title?: string; text?: string; url?: string }) => Promise<void>;
         clipboard?: { writeText?: (text: string) => Promise<void> };
       };
       if (typeof nav.share === 'function') {
-        await nav.share({ title, text: title, url: shareUrl });
-        return true;
+        try {
+          await nav.share({ title, text: title, url: shareUrl });
+          return true;
+        } catch {
+          // Fall through to clipboard copy when Web Share is dismissed/unsupported
+        }
       }
       if (nav.clipboard && typeof nav.clipboard.writeText === 'function') {
-        await nav.clipboard.writeText(shareUrl);
+        await nav.clipboard.writeText(`${title}\n${shareUrl}`);
         return true;
       }
       return false;
@@ -834,10 +1033,24 @@ export class WebPlatformAdapter implements PlatformAdapter {
   }
 
   getLaunchCustomCode(): string | null {
+    return this.getLaunchCustomPayload()?.code ?? null;
+  }
+
+  getLaunchCustomPayload(): LaunchCustomQuery | null {
     try {
-      return parseCustomLaunchQuery(window.location.search);
+      const search = window.location.search;
+      if (this.consumedSearchCustom === search) return null;
+      return parseCustomLaunchPayload(search);
     } catch {
       return null;
+    }
+  }
+
+  consumeLaunchCustomCode(): void {
+    try {
+      this.consumedSearchCustom = window.location.search;
+    } catch {
+      this.consumedSearchCustom = '';
     }
   }
 
@@ -871,22 +1084,53 @@ export class WebPlatformAdapter implements PlatformAdapter {
     }
   }
 
+  async checkContentSecurity(payload: UgcSecurityCheckPayload): Promise<UgcSecurityCheckResult> {
+    if (!isStrictCustomShareCode(payload.code)) {
+      return { ok: false, mode: 'blocked', reason: 'invalid-format' };
+    }
+    const hasFreeText = Boolean(payload.customText?.trim() || payload.authorName?.trim());
+    if (!hasFreeText) {
+      return { ok: true, mode: 'whitelist-structural' };
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { ok: false, mode: 'blocked', reason: 'offline' };
+    }
+    // Fail closed if free-text fields are introduced without an online moderation endpoint.
+    return { ok: false, mode: 'blocked', reason: 'service-unavailable' };
+  }
+
+  async openFeedback(req: FeedbackRequest): Promise<boolean> {
+    const safeCode = normalizeCustomShareQueryParam(req.code);
+    const reportText = sanitizeCustomShareText(
+      `游戏：猫咪小电工 | 反馈来源：${req.source}${safeCode ? ` | 关卡码：${safeCode}` : ''}`,
+      120,
+    );
+    return this.copyText(reportText);
+  }
+
   async shareCustomLevel(payload: CustomLevelSharePayload): Promise<boolean> {
     try {
+      const safeCode = normalizeCustomShareQueryParam(payload.code);
+      if (!safeCode) return false;
       const urlObj = new URL(window.location.href);
-      urlObj.searchParams.set('custom', payload.code);
+      for (const stale of ['seed', 'seconds', 'score', 'moves', 'round', 'prevSeconds', 'prevMoves', 'custom', 'customCode', 'friendMoves']) {
+        urlObj.searchParams.delete(stale);
+      }
+      const queryParams = new URLSearchParams(buildCustomChallengeQueryString(payload, safeCode));
+      queryParams.forEach((v, k) => urlObj.searchParams.set(k, v));
       const shareUrl = urlObj.toString();
-      const scoreText = payload.moves !== null
-        ? `我的成绩 ${payload.moves} 步（最优 ${payload.par} 步）`
-        : `参考步数 ${payload.par} 步`;
-      const title = `我在【猫咪小电工】设计了一关 ${payload.size}×${payload.size} 电路谜题，${scoreText}，挑战码：${payload.code}`;
+      const title = buildCustomChallengeTitle(payload, safeCode);
       const nav = navigator as Navigator & {
         share?: (data: { title?: string; text?: string; url?: string }) => Promise<void>;
         clipboard?: { writeText?: (value: string) => Promise<void> };
       };
       if (typeof nav.share === 'function') {
-        await nav.share({ title, text: title, url: shareUrl });
-        return true;
+        try {
+          await nav.share({ title, text: title, url: shareUrl });
+          return true;
+        } catch {
+          // Fall through to clipboard copy
+        }
       }
       if (nav.clipboard && typeof nav.clipboard.writeText === 'function') {
         await nav.clipboard.writeText(`${title}\n${shareUrl}`);

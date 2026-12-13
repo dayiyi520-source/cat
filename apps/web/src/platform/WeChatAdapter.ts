@@ -1,9 +1,14 @@
 // WeChat Mini Game adapter for the zero-DOM canvas client.
 // Mirrors WebPlatformAdapter without touching document/window.
+import { isStrictCustomShareCode, normalizeCustomShareQueryParam, sanitizeCustomShareText } from '@circuit/core';
 import type {
-  CanvasMetrics, ChallengeSharePayload, CustomLevelSharePayload, LaunchChallengeQuery, PlatformAdapter, SoundName, TouchPoint,
+  CanvasMetrics, ChallengeSharePayload, CustomLevelSharePayload, FeedbackRequest, LaunchChallengeQuery,
+  LaunchCustomQuery, PlatformAdapter, SoundName, TouchPoint, UgcSecurityCheckPayload, UgcSecurityCheckResult,
 } from '../PlatformAdapter';
-import { LOGICAL_HEIGHT, LOGICAL_WIDTH, parseChallengeQuery, parseCustomLaunchQuery } from '../PlatformAdapter';
+import {
+  buildArenaChallengeQueryString, buildArenaChallengeTitle, buildCustomChallengeQueryString,
+  buildCustomChallengeTitle, LOGICAL_HEIGHT, LOGICAL_WIDTH, parseChallengeQuery, parseCustomLaunchPayload,
+} from '../PlatformAdapter';
 
 declare const wx: any;
 
@@ -42,6 +47,11 @@ type WxAudio = {
 // Fill this after the mini-game opens 流量主 (WeChat ad console).
 // Leaving it empty hides ad-only bonus buttons instead of showing a broken ad request.
 export const REWARDED_AD_UNIT_ID = '';
+
+// Optional WeChat Cloud Function name wrapping server-side security.msgSecCheck.
+// Under Option A: pure CC1/CC2 structural codes (zero player-entered text) pass locally when empty;
+// if set OR if any player-entered text is passed, checks run strictly online & fail closed.
+export const UGC_MSG_SEC_CLOUD_FN = '';
 
 type ToneSpec = { f: number; fEnd?: number; d: number; delay?: number; type?: string; v?: number };
 
@@ -118,17 +128,33 @@ export class WeChatAdapter implements PlatformAdapter {
   private rewardedBusy = false;
   private rewardedResolve: ((ok: boolean) => void) | null = null;
   private launchChallenge: LaunchChallengeQuery | null = null;
+  private launchChallengeConsumed = false;
   private launchCustomCode: string | null = null;
+  private launchCustomPayload: LaunchCustomQuery | null = null;
+  private launchCustomConsumed = false;
+  private passiveShareProvider: (() => { title: string; query: string } | null) | null = null;
+  private readonly ugcSecurityCloudFn: string;
 
-  constructor() {
+  constructor(options: { ugcSecurityCloudFn?: string } = {}) {
+    this.ugcSecurityCloudFn = options.ugcSecurityCloudFn ?? UGC_MSG_SEC_CLOUD_FN;
     try {
       const launch = wx.getLaunchOptionsSync?.();
       this.launchChallenge = parseChallengeQuery(launch?.query);
-      this.launchCustomCode = parseCustomLaunchQuery(launch?.query);
+      this.launchCustomPayload = parseCustomLaunchPayload(launch?.query);
+      this.launchCustomCode = this.launchCustomPayload?.code ?? null;
     } catch {
       this.launchChallenge = null;
+      this.launchCustomPayload = null;
       this.launchCustomCode = null;
     }
+    try {
+      wx.showShareMenu?.({ withShareTicket: true, menus: ['shareAppMessage'] });
+      wx.onShareAppMessage?.(() => {
+        const provided = this.passiveShareProvider?.();
+        if (provided) return provided;
+        return { title: '猫咪小电工 · 来点亮全城电路！', query: '' };
+      });
+    } catch { /* share menu optional */ }
     const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
     this.dpr = Math.min(3, Math.max(1, info.pixelRatio || 2));
     const screenW = info.windowWidth || LOGICAL_WIDTH;
@@ -502,10 +528,19 @@ export class WeChatAdapter implements PlatformAdapter {
       const parsed = parseChallengeQuery(res?.query);
       if (parsed) {
         this.launchChallenge = parsed;
-      }
-      const parsedCustom = parseCustomLaunchQuery(res?.query);
-      if (parsedCustom) {
-        this.launchCustomCode = parsedCustom;
+        this.launchChallengeConsumed = false;
+        this.launchCustomCode = null;
+        this.launchCustomPayload = null;
+        this.launchCustomConsumed = true;
+      } else {
+        const parsedCustom = parseCustomLaunchPayload(res?.query);
+        if (parsedCustom) {
+          this.launchCustomPayload = parsedCustom;
+          this.launchCustomCode = parsedCustom.code;
+          this.launchCustomConsumed = false;
+          this.launchChallenge = null;
+          this.launchChallengeConsumed = true;
+        }
       }
       handler();
       if (this.audio?.state === 'running') this.startBgm();
@@ -516,8 +551,13 @@ export class WeChatAdapter implements PlatformAdapter {
     return () => { try { wx.offShow?.(cb); } catch { /* optional */ } };
   }
 
+  setPassiveShareProvider(provider: () => { title: string; query: string } | null): void {
+    this.passiveShareProvider = provider;
+  }
+
   getLaunchChallenge(): LaunchChallengeQuery | null {
     if (this.launchChallenge) return this.launchChallenge;
+    if (this.launchChallengeConsumed) return null;
     try {
       const enter = wx.getEnterOptionsSync?.();
       const parsedEnter = parseChallengeQuery(enter?.query);
@@ -535,23 +575,44 @@ export class WeChatAdapter implements PlatformAdapter {
     return null;
   }
 
+  consumeLaunchChallenge(): void {
+    this.launchChallenge = null;
+    this.launchChallengeConsumed = true;
+  }
+
   getLaunchCustomCode(): string | null {
-    if (this.launchCustomCode) return this.launchCustomCode;
+    return this.getLaunchCustomPayload()?.code ?? null;
+  }
+
+  getLaunchCustomPayload(): LaunchCustomQuery | null {
+    if (this.launchCustomPayload) return this.launchCustomPayload;
+    if (this.launchCustomConsumed) return null;
+    if (this.launchCustomCode) {
+      return { code: this.launchCustomCode, friendMoves: null, round: 1 };
+    }
     try {
       const enter = wx.getEnterOptionsSync?.();
-      const parsedEnter = parseCustomLaunchQuery(enter?.query);
+      const parsedEnter = parseCustomLaunchPayload(enter?.query);
       if (parsedEnter) {
-        this.launchCustomCode = parsedEnter;
+        this.launchCustomPayload = parsedEnter;
+        this.launchCustomCode = parsedEnter.code;
         return parsedEnter;
       }
       const launch = wx.getLaunchOptionsSync?.();
-      const parsedLaunch = parseCustomLaunchQuery(launch?.query);
+      const parsedLaunch = parseCustomLaunchPayload(launch?.query);
       if (parsedLaunch) {
-        this.launchCustomCode = parsedLaunch;
+        this.launchCustomPayload = parsedLaunch;
+        this.launchCustomCode = parsedLaunch.code;
         return parsedLaunch;
       }
     } catch { /* optional */ }
     return null;
+  }
+
+  consumeLaunchCustomCode(): void {
+    this.launchCustomCode = null;
+    this.launchCustomPayload = null;
+    this.launchCustomConsumed = true;
   }
 
   async copyText(text: string): Promise<boolean> {
@@ -587,40 +648,113 @@ export class WeChatAdapter implements PlatformAdapter {
   }
 
   async shareChallenge(payload: ChallengeSharePayload): Promise<boolean> {
-    if (typeof wx.shareAppMessage !== 'function') return false;
+    const title = buildArenaChallengeTitle(payload);
+    const query = buildArenaChallengeQueryString(payload);
+    if (typeof wx.shareAppMessage === 'function') {
+      try {
+        wx.shareAppMessage({ title, query });
+        return true;
+      } catch { /* fall through */ }
+    }
+    return false;
+  }
+
+  private async isWeChatOffline(): Promise<boolean> {
+    if (typeof wx.getNetworkType !== 'function') return false;
+    return new Promise<boolean>((resolve) => {
+      try {
+        wx.getNetworkType({
+          success: (res?: { networkType?: string }) => resolve(res?.networkType === 'none'),
+          fail: () => resolve(false),
+        });
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+
+  async checkContentSecurity(payload: UgcSecurityCheckPayload): Promise<UgcSecurityCheckResult> {
+    if (!isStrictCustomShareCode(payload.code)) {
+      return { ok: false, mode: 'blocked', reason: 'invalid-format' };
+    }
+    const freeText = [payload.customText, payload.authorName]
+      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      .join(' ')
+      .trim();
+    const hasFreeText = freeText.length > 0;
+    if (!hasFreeText && !this.ugcSecurityCloudFn) {
+      return { ok: true, mode: 'whitelist-structural' };
+    }
+    if (await this.isWeChatOffline()) {
+      return { ok: false, mode: 'blocked', reason: 'offline' };
+    }
+    if (!this.ugcSecurityCloudFn || typeof wx.cloud?.callFunction !== 'function') {
+      return { ok: false, mode: 'blocked', reason: 'service-unavailable' };
+    }
     try {
-      const secText = (Math.round(payload.seconds * 10) / 10).toFixed(1);
-      const query = `seed=${Math.trunc(payload.seed)}&score=${secText}&moves=${Math.max(0, Math.round(payload.moves))}`;
-      wx.shareAppMessage({
-        title: `我在 ${secText} 秒点亮了全城，来挑战同一条电路！`,
-        query,
-      });
-      return true;
+      const content = sanitizeCustomShareText(freeText || payload.code, 200);
+      const res = await Promise.race([
+        wx.cloud.callFunction({
+          name: this.ugcSecurityCloudFn,
+          data: { content, code: payload.code, scene: payload.scene ?? 'custom-share' },
+        }),
+        new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('timeout')), 4000)),
+      ]) as { result?: { pass?: boolean; errCode?: number; suggest?: string } };
+      const data = res?.result;
+      if (data?.errCode === 87014 || data?.pass === false || data?.suggest === 'risky') {
+        return { ok: false, mode: 'blocked', reason: 'rejected' };
+      }
+      if (data?.pass === true || data?.errCode === 0) {
+        return { ok: true, mode: 'cloud' };
+      }
+      return { ok: false, mode: 'blocked', reason: 'service-unavailable' };
     } catch {
-      return false;
+      return { ok: false, mode: 'blocked', reason: 'service-unavailable' };
     }
   }
 
+  async openFeedback(req: FeedbackRequest): Promise<boolean> {
+    if (typeof wx.openCustomerServiceConversation === 'function') {
+      const opened = await new Promise<boolean>((resolve) => {
+        try {
+          wx.openCustomerServiceConversation({
+            showMessageCard: true,
+            sendMessageTitle: '猫咪小电工 · 违规举报与反馈',
+            success: () => resolve(true),
+            fail: () => resolve(false),
+          });
+        } catch {
+          resolve(false);
+        }
+      });
+      if (opened) return true;
+    }
+    const safeCode = normalizeCustomShareQueryParam(req.code);
+    const reportText = sanitizeCustomShareText(
+      `游戏：猫咪小电工 | 反馈来源：${req.source}${safeCode ? ` | 关卡码：${safeCode}` : ''}`,
+      120,
+    );
+    return this.copyText(reportText);
+  }
+
   async shareCustomLevel(payload: CustomLevelSharePayload): Promise<boolean> {
-    const scoreText = payload.moves !== null
-      ? `我的成绩 ${payload.moves} 步（最优 ${payload.par} 步）`
-      : `参考步数 ${payload.par} 步`;
-    const title = `我设计了一关 ${payload.size}×${payload.size} 电路谜题（${scoreText}），快来破解！`;
+    const safeCode = normalizeCustomShareQueryParam(payload.code);
+    if (!safeCode) return false;
+    const title = buildCustomChallengeTitle(payload, safeCode);
+    const query = buildCustomChallengeQueryString(payload, safeCode);
     if (typeof wx.shareAppMessage === 'function') {
       try {
-        wx.shareAppMessage({
-          title,
-          query: `custom=${encodeURIComponent(payload.code)}`,
-        });
+        wx.shareAppMessage({ title, query });
         return true;
       } catch { /* fall back to clipboard */ }
     }
-    return this.copyText(`${title} 分享码：${payload.code}`);
+    return this.copyText(`${title} 分享码：${safeCode}`);
   }
 
   async shareScoreCard(
     title: string,
     draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void,
+    query?: string,
   ): Promise<boolean> {
     if (typeof wx.canvasToTempFilePath !== 'function' || typeof wx.shareAppMessage !== 'function') return false;
     const width = 640;
@@ -645,7 +779,7 @@ export class WeChatAdapter implements PlatformAdapter {
           fail: reject,
         });
       });
-      wx.shareAppMessage({ title, imageUrl: temp.tempFilePath });
+      wx.shareAppMessage(query ? { title, imageUrl: temp.tempFilePath, query } : { title, imageUrl: temp.tempFilePath });
       return true;
     } catch {
       return false;

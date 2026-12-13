@@ -5,6 +5,7 @@ import { buildCatRenderPipeline } from '../apps/web/src/CatVectorRenderer';
 import type { CatToolId } from '../apps/web/src/CatVectorRenderer';
 import { CanvasRenderer } from '../apps/web/src/CanvasRenderer';
 import { GameCore } from '../apps/web/src/GameCore';
+import type { HitRegion } from '../apps/web/src/GameCore';
 import type { PlatformAdapter, SoundName } from '../apps/web/src/PlatformAdapter';
 import { ResourceManager } from '../apps/web/src/ResourceManager';
 import { drawArenaShareCard } from '../apps/web/src/ShareCard';
@@ -12,6 +13,7 @@ import { arenaSeedForDay } from '../packages/core/src/generate';
 import { ECONOMY_WEIGHTS } from '../packages/core/src/economy';
 import { isRotatable, turnsToTileRotation } from '../packages/core/src/rules';
 import { solveOptimal } from '../packages/core/src/solver';
+import { parseProgress, SAVE_KEY } from '../packages/core/src/save';
 import type { CatPoseId } from '../packages/core/src/save';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -1419,15 +1421,38 @@ test('Home CTA prioritizes Campaign in early game (<5 cleared) and Daily Work Or
   const res = new ResourceManager(mockAdapter);
   res.loaded = true;
 
-  // 1. Early game (<5 cleared): primary CTA is campaign ("继续主线闯关"), secondary is level map
+  // 1. Early game (<5 cleared): ONLY primary CTA is "继续主线", no home-daily or home-daily-cta on Home
   uiRenderer.render(ctx, game, res, 1000);
-  assert(drawnText.some((t) => t === '继续主线闯关'));
+  assert(drawnText.some((t) => t === '继续主线'));
   assert(regions.has('home-campaign'));
-  assert(regions.has('home-levels-sub'));
+  assert(!regions.has('home-levels-sub'), 'Early game avoids redundant secondary CTA below 继续主线');
+  assert(!regions.has('home-daily'), 'Early game removes home-daily pill from Home');
   assert(!regions.has('home-daily-cta'));
 
-  // 2. After 5 levels cleared: primary CTA is home-daily-cta ("今日工单 0/3"), secondary is home-campaign
+  // Early game daily path only exists on secondary Levels screen and still enforces cleared < 5 lock
+  game.openLevels();
+  regions.clear();
+  uiRenderer.render(ctx, game, res, 1020);
+  assert(regions.has('lvl-daily'), 'Levels secondary screen exposes lvl-daily entry');
+  tap('lvl-daily');
+  assert.equal(game.session.overlay, null, 'openDailyFeature blocks < 5 cleared');
+  assert.equal(game.toastText, game.t('unlockHint', { level: 5 }));
+  game.openHome();
+
+  // 2a. After 5 levels cleared while current campaign level is NOT 3-starred: primary CTA stays "继续主线", secondary is home-daily-sub
   for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
+  game.session.progress.unlocked = 6;
+  game.session.progress.lastLevel = 5;
+  regions.clear();
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 1040);
+  assert(regions.has('home-campaign'));
+  assert(regions.has('home-daily-sub'));
+  assert(!regions.has('home-daily-cta'));
+  assert(regions.get('home-campaign')!.h > regions.get('home-daily-sub')!.h, 'Primary CTA remains 继续主线 while current level is < 3 stars');
+
+  // 2b. After 5 levels cleared AND current campaign level IS 3-starred + daily incomplete: promotes home-daily-cta ("今日订单 0/3")
+  game.session.progress.lastLevel = 0;
   regions.clear();
   drawnText.length = 0;
   uiRenderer.render(ctx, game, res, 1050);
@@ -1446,7 +1471,7 @@ test('Home CTA prioritizes Campaign in early game (<5 cleared) and Daily Work Or
   assert.equal(game.session.overlay, 'daily');
   game.closeOverlay();
 
-  // 2. Daily completed (3/3): primary CTA switches to home-campaign ("继续主线"), secondary becomes home-daily-sub ("今日补给" -> tomorrow retention hook)
+  // 3. Daily completed (3/3): primary CTA switches to home-campaign ("继续主线"), secondary becomes home-daily-sub ("今日补给" -> tomorrow retention hook)
   game.openHome();
   game.session.markDailyClear(0, '2026-12-05');
   game.session.markDailyClear(1, '2026-12-05');
@@ -1467,7 +1492,17 @@ test('Home CTA prioritizes Campaign in early game (<5 cleared) and Daily Work Or
   assert(drawnText.some((t) => t === game.getTomorrowRetentionHook().homeLabel));
   assert.equal(game.hasTownOrdersAttention().todayIncomplete, false);
   assert.equal(game.hasTownOrdersAttention().weekIncomplete, true);
-  assert.equal(game.hasTownOrdersAttention().any, true, 'Town orders keeps red dot while weekly attendance is incomplete');
+  assert.equal(game.hasTownOrdersAttention().any, true, 'Town orders keeps attention flag while weekly attendance is incomplete');
+
+  // B3 single red dot priority check: progress > daily > workshop (only one active red dot target at a time)
+  game.session.progress.coins = 500;
+  assert.equal(game.getHomeRedDotTarget(), 'progress', 'Claimable progress goals win single red-dot slot first');
+  for (const kind of ['weekly', 'quests', 'achievements'] as const) {
+    for (const row of game.getGoalRows(kind)) {
+      if (row.complete && !row.claimed && !row.locked) game.claimGoal(kind, row.id);
+    }
+  }
+  assert.equal(game.getHomeRedDotTarget(), 'daily', 'With goals claimed and weekly incomplete, daily becomes single red-dot target');
 
   // Claiming weekly 7-day reward clears both daily and weekly attention flags
   game.session.progress.weeklyStreak = 7;
@@ -3189,6 +3224,7 @@ test('Batch 2 optimizations: streamlined 3-button Home dock, link-group tap/pres
   game.ready = true;
   game.session.progress.onboarded = true;
   game.session.progress.unlocked = 80;
+  game.session.progress.stars.fill(3, 0, 5);
   game.session.progress.tutorialFlags = 1 | 2 | 4 | 8 | 16 | 32 | 64;
   game.session.setOverlay(null);
 
@@ -3257,7 +3293,7 @@ test('Batch 2 optimizations: streamlined 3-button Home dock, link-group tap/pres
   assert.equal(game.focusedLinkGroup, null, 'Link-group focus fades out cleanly after TTL');
 });
 
-test('Batch 3 optimizations: Resident Postcard Album, Weekly Loop Goals tab, and Arena Speed Tier / Custom Reports', () => {
+test('Batch 3 optimizations: Resident Postcard Album, Weekly Loop Goals tab, and Arena Speed Tier / Custom Reports', async () => {
   const store = new Map<string, string>();
   const mockAdapter: PlatformAdapter = {
     getCanvas: () => ({} as never),
@@ -3398,7 +3434,132 @@ test('Batch 3 optimizations: Resident Postcard Album, Weekly Loop Goals tab, and
   });
   assert(drawnText.includes('闪电 S+'));
   assert(drawnText.includes('你比好友快 10.5 秒 · 少用 2 步'));
+
+  // 4. B2 Friend Challenge Return Loop: Multi-round Arena duel + Fail rematch + Persistence + LeaderboardModal records
+  const b2Store = new Map<string, string>();
+  let b2LaunchChallenge: { seed: number; seconds: number | null; moves: number | null; round?: number; prevSeconds?: number | null; prevMoves?: number | null } | null = {
+    seed: arenaSeedForDay('2026-12-11'),
+    seconds: 21.0,
+    moves: 10,
+    round: 2,
+  };
+  const b2SharedPayloads: Array<{ seed: number; seconds: number; moves: number; round?: number; friendSeconds?: number | null; deltaSeconds?: number | null }> = [];
+  const b2Adapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { b2Store.set(k, v); return true; },
+    loadData: (k) => b2Store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-11',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    onShow: () => () => {},
+    getLaunchChallenge: () => b2LaunchChallenge,
+    consumeLaunchChallenge: () => { b2LaunchChallenge = null; },
+    shareScoreCard: async () => false,
+    shareChallenge: async (payload) => {
+      b2SharedPayloads.push({
+        seed: payload.seed,
+        seconds: payload.seconds,
+        moves: payload.moves,
+        round: payload.round,
+        friendSeconds: payload.friendSeconds,
+        deltaSeconds: payload.deltaSeconds,
+      });
+      return true;
+    },
+  };
+
+  const b2Game = new GameCore(b2Adapter);
+  b2Game.ready = true;
+  assert.equal(b2Game.session.mode, 'arena');
+  assert.equal(b2LaunchChallenge, null, 'Arena launch challenge is consumed after applying');
+  assert.equal(b2Game.arenaChallengeRound, 2);
+
+  b2Game.session.tick(12.0);
+  b2Game.session.level.tiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (b2Game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+      b2Game.session.rotate(idx);
+    }
+  });
+  assert.equal(b2Game.session.phase, 'won');
+  assert.equal(b2Game.getFriendChallengeRecords().length, 1);
+  assert.equal(b2Game.getFriendChallengeRecords()[0]!.round, 2);
+  assert.equal(b2Game.getFriendChallengeRecords()[0]!.outcome, 'win');
+
+  b2Game.session.setOverlay('result');
+  drawnText.length = 0;
+  uiRenderer.render(ctx, b2Game, res, 400, { width: 375, height: 667, safeTop: 34 });
+  assert(drawnText.some((t) => t.includes('第 2 轮切磋')), 'Arena result displays current duel round');
+
+  await b2Game.shareArenaChallenge();
+  assert.equal(b2SharedPayloads.length, 1);
+  assert.equal(b2SharedPayloads[0]!.round, 3, 'Arena reply advances round to 3');
+  assert.equal(b2SharedPayloads[0]!.friendSeconds, 21.0);
+  assert.equal(b2Game.arenaChallengeReplied, true);
+  assert.equal(b2Game.getFriendChallengeRecords()[0]!.replied, true);
+
+  drawnText.length = 0;
+  uiRenderer.render(ctx, b2Game, res, 450, { width: 375, height: 667, safeTop: 34 });
+  assert(drawnText.some((t) => t.includes('已回传战书 · 第 3 轮')), 'Result modal reflects replied state');
+  assert(drawnText.includes('再次回传'), 'Button switches to 再次回传');
+
+  // Timeout fail state on a new seed shows friend target & 再战好友 without overwriting prior win
+  b2Game.startFriendChallenge(arenaSeedForDay('2026-12-12'), 19.5, 9, 2);
+  b2Game.session.tick(61);
+  assert.equal(b2Game.session.phase, 'lost');
+  b2Game.session.setOverlay('fail');
+  drawnText.length = 0;
+  uiRenderer.render(ctx, b2Game, res, 500, { width: 375, height: 667, safeTop: 34 });
+  assert(drawnText.some((t) => t.includes('好友本局用时 19.5 秒')));
+  assert(drawnText.includes('再战好友'));
+
+  // Persistence round-trip via parseProgress + LeaderboardModal layout across 3 viewports
+  const persisted = parseProgress(b2Store.get(SAVE_KEY) ?? '{}');
+  assert.equal(persisted.friendChallenges.length, 2);
+  assert.equal(persisted.friendChallenges[0]!.outcome, 'loss');
+  assert.equal(persisted.friendChallenges[1]!.outcome, 'win');
+
+  const b2Reloaded = new GameCore(b2Adapter);
+  b2Reloaded.ready = true;
+  b2Reloaded.openHome();
+  b2Reloaded.session.setOverlay('leaderboard');
+  for (const vp of [
+    { width: 360, height: 640, safeTop: 30 },
+    { width: 375, height: 667, safeTop: 34 },
+    { width: 414, height: 896, safeTop: 44 },
+  ]) {
+    const lbRegions = new Map<string, HitRegion>();
+    const orig = b2Reloaded.addRegion.bind(b2Reloaded);
+    b2Reloaded.clearRegions();
+    b2Reloaded.addRegion = (r) => { lbRegions.set(r.id, r); orig(r); };
+    drawnText.length = 0;
+    uiRenderer.render(ctx, b2Reloaded, res, 550, vp);
+    assert(drawnText.some((t) => t.includes('未接入云端排行')), `Leaderboard keeps honest no-cloud notice at ${vp.width}x${vp.height}`);
+    assert(drawnText.some((t) => t.includes('好友切磋回传记录')), `Leaderboard displays friend challenge section at ${vp.width}x${vp.height}`);
+    const replayBtn = lbRegions.get('lb-fc-replay-0');
+    const closeBtn = lbRegions.get('lb-ok');
+    assert(replayBtn && closeBtn, `Leaderboard replay & close buttons rendered at ${vp.width}x${vp.height}`);
+    assert(replayBtn.x >= 0 && replayBtn.x + replayBtn.w <= vp.width);
+    assert(closeBtn.y + closeBtn.h <= vp.height, `Leaderboard close button stays inside viewport height ${vp.height}`);
+    b2Reloaded.addRegion = orig;
+  }
 });
+
 
 
 

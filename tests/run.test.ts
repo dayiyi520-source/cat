@@ -4,7 +4,7 @@ import { arenaSeedForDay, clearArenaLevelCache, generateArenaLevel, generateLeve
 import { evaluate, isRotatable, referenceRotations } from '../packages/core/src/rules';
 import { GameSession } from '../packages/core/src/session';
 import { GameCore } from '../apps/web/src/GameCore';
-import { parseChallengeQuery } from '../apps/web/src/PlatformAdapter';
+import { buildArenaChallengeQueryString, buildArenaChallengeTitle, parseChallengeQuery } from '../apps/web/src/PlatformAdapter';
 import {
   buildExponentialCurve, calculateCampaignStageReward, calculateDailyStageReward, calculateEndlessStageReward,
   ECONOMY_CONFIG, ECONOMY_COSTS, ECONOMY_WEIGHTS, exponentialCost, PRESTIGE, prestigeCost,
@@ -947,6 +947,61 @@ test('first daily order provides gentle 4x4 starter experience with zero hazards
     game.openHome();
   }
 });
+
+test('parseChallengeQuery and arena challenge builders support multi-round return payloads without polluting round 1', () => {
+  assert.deepEqual(
+    parseChallengeQuery('?seed=555666&seconds=14.2&moves=8&round=3&prevSeconds=18.4&prevMoves=10'),
+    { seed: 555666, seconds: 14.2, moves: 8, round: 3, prevSeconds: 18.4, prevMoves: 10 },
+  );
+  assert.deepEqual(
+    parseChallengeQuery({ seed: '555666', seconds: '14.2', moves: '8', round: '1', prevSeconds: '0' }),
+    { seed: 555666, seconds: 14.2, moves: 8 },
+  );
+  assert.deepEqual(
+    parseChallengeQuery({ seed: '555666', seconds: '14.2', round: '150' }),
+    { seed: 555666, seconds: 14.2, moves: null },
+  );
+  assert.deepEqual(
+    parseChallengeQuery({ seed: '555666', seconds: '14.2', round: '99' }),
+    { seed: 555666, seconds: 14.2, moves: null, round: 99 },
+  );
+
+  const r1Query = buildArenaChallengeQueryString({ seed: 12345, seconds: 18.4, moves: 9 });
+  assert.equal(r1Query, 'seed=12345&score=18.4&moves=9');
+
+  const r2Query = buildArenaChallengeQueryString({
+    seed: 12345,
+    seconds: 14.2,
+    moves: 8,
+    round: 2,
+    friendSeconds: 18.4,
+    friendMoves: 9,
+    deltaSeconds: -4.2,
+  });
+  assert.equal(r2Query, 'seed=12345&score=14.2&moves=8&round=2&prevSeconds=18.4&prevMoves=9');
+
+  const parsedR2 = parseChallengeQuery(`?${r2Query}`);
+  assert.deepEqual(parsedR2, {
+    seed: 12345,
+    seconds: 14.2,
+    moves: 8,
+    round: 2,
+    prevSeconds: 18.4,
+    prevMoves: 9,
+  });
+
+  const replyTitle = buildArenaChallengeTitle({
+    seed: 12345,
+    seconds: 14.2,
+    moves: 8,
+    round: 2,
+    friendSeconds: 18.4,
+    deltaSeconds: -4.2,
+  });
+  assert(replyTitle.includes('反超你的 18.4 秒'));
+  assert(replyTitle.includes('快 4.2 秒'));
+});
+
 
 
 

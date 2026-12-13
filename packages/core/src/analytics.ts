@@ -26,6 +26,7 @@ export const ANALYTICS_EVENTS = [
   'share_challenge',
   'revive',
   'settings_change',
+  'ugc_security_blocked',
 ] as const;
 
 export type AnalyticsEvent = (typeof ANALYTICS_EVENTS)[number];

@@ -9,18 +9,27 @@ import {
   evaluateCustomDraftPreview,
   extractCustomLevelCode,
   formatCustomShareCode,
+  isStrictCustomShareCode,
+  normalizeCustomShareQueryParam,
   resizeCustomDraft,
+  sanitizeCustomShareText,
 } from '../packages/core/src/custom';
 import { evaluate } from '../packages/core/src/rules';
 import { solveCircuit } from '../packages/core/src/solver';
 import { CanvasRenderer } from '../apps/web/src/CanvasRenderer';
 import { GameCore } from '../apps/web/src/GameCore';
 import type { HitRegion } from '../apps/web/src/GameCore';
-import { parseCustomLaunchQuery } from '../apps/web/src/PlatformAdapter';
-import type { PlatformAdapter } from '../apps/web/src/PlatformAdapter';
+import { parseCustomLaunchPayload, parseCustomLaunchQuery } from '../apps/web/src/PlatformAdapter';
+import type { FeedbackRequest, PlatformAdapter, UgcSecurityCheckResult } from '../apps/web/src/PlatformAdapter';
+import { WeChatAdapter } from '../apps/web/src/platform/WeChatAdapter';
 import type { ResourceManager } from '../apps/web/src/ResourceManager';
 
-function createMockHarness(options: { launchCustomCode?: string | null; clipboard?: string } = {}) {
+function createMockHarness(options: {
+  launchCustomCode?: string | null;
+  clipboard?: string;
+  clearedLevels?: number;
+  skipEditorGuide?: boolean;
+} = {}) {
   const store = new Map<string, string>();
   let clipboard = options.clipboard ?? '';
   let lastSharedText = '';
@@ -61,6 +70,15 @@ function createMockHarness(options: { launchCustomCode?: string | null; clipboar
 
   const game = new GameCore(adapter);
   game.ready = true;
+  game.session.progress.onboarded = true;
+  const clearedLevels = options.clearedLevels ?? 20;
+  if (clearedLevels > 0) {
+    game.session.progress.stars.fill(3, 0, Math.min(clearedLevels, game.session.progress.stars.length));
+    game.session.progress.unlocked = Math.max(game.session.progress.unlocked, Math.min(80, clearedLevels + 1));
+  }
+  if (options.skipEditorGuide ?? true) {
+    game.markDisclosureSeen('editorGuide');
+  }
   const origAdd = game.addRegion.bind(game);
   game.addRegion = (region: HitRegion) => {
     regions.set(region.id, region);
@@ -237,11 +255,72 @@ test('GameCore supports authoring, live edit/resize, playtest win sync, keypad c
   const comp = game.getCustomFriendComparisonText();
   assert(comp && comp.length > 0, 'friend challenge win provides step comparison copy');
 
-  // Auto-launch from URL/WeChat query param
-  const launchHarness = createMockHarness({ launchCustomCode: updatedCode });
+  // Auto-launch from URL/WeChat query param works even on fresh 0-cleared accounts
+  const launchHarness = createMockHarness({ launchCustomCode: updatedCode, clearedLevels: 0 });
   assert.equal(launchHarness.game.session.screen, 'game');
   assert.equal(launchHarness.game.session.mode, 'custom');
   assert.equal(launchHarness.game.customPlayCode, updatedCode);
+});
+
+test('Editor unlocks at 20 cleared levels, blocks 19-level accounts across dock/levels/API, and shows first-visit guide with publishing rules', () => {
+  // 1. 19 cleared levels: openEditor(), home-editor dock, and lvl-editor are all gated
+  const lockedH = createMockHarness({ clearedLevels: 19, skipEditorGuide: false });
+  lockedH.game.openHome();
+  lockedH.game.openEditor();
+  assert.equal(lockedH.game.session.overlay, null, 'openEditor is blocked under 20 clears');
+  assert.equal(lockedH.game.toastText, lockedH.game.t('unlockHint', { level: 20 }));
+
+  lockedH.regions.clear();
+  lockedH.renderer.render(lockedH.mockCtx, lockedH.game, lockedH.mockRes, 100, { width: 375, height: 667, safeTop: 34 });
+  const homeEd = lockedH.regions.get('home-editor')!;
+  assert(homeEd);
+  homeEd.onTap();
+  assert.equal(lockedH.game.session.overlay, null);
+  assert.equal(lockedH.game.toastText, lockedH.game.t('unlockHint', { level: 20 }));
+
+  lockedH.game.openLevels();
+  lockedH.regions.clear();
+  lockedH.renderer.render(lockedH.mockCtx, lockedH.game, lockedH.mockRes, 120, { width: 375, height: 667, safeTop: 34 });
+  const lvlEd = lockedH.regions.get('lvl-editor')!;
+  assert(lvlEd);
+  lvlEd.onTap();
+  assert.equal(lockedH.game.session.overlay, null);
+  assert.equal(lockedH.game.toastText, lockedH.game.t('unlockHint', { level: 20 }));
+
+  // 2. 20 cleared levels: opens editor & shows first-visit guide modal + publishing rules modal
+  const unlockedH = createMockHarness({ clearedLevels: 20, skipEditorGuide: false });
+  unlockedH.game.openHome();
+  unlockedH.game.openEditor();
+  assert.equal(unlockedH.game.session.overlay, 'editor');
+  assert.equal(unlockedH.game.editorGuideModalOpen, true);
+
+  unlockedH.regions.clear();
+  unlockedH.drawnText.length = 0;
+  unlockedH.renderer.render(unlockedH.mockCtx, unlockedH.game, unlockedH.mockRes, 200, { width: 375, height: 667, safeTop: 34 });
+  assert(unlockedH.drawnText.includes(unlockedH.game.t('editorGuideTitle')));
+  assert(unlockedH.regions.has('editor-guide-rules'));
+  assert(unlockedH.regions.has('editor-guide-start'));
+
+  // Open Publishing Rules from guide
+  unlockedH.regions.get('editor-guide-rules')!.onTap();
+  assert.equal(unlockedH.game.editorRulesModalOpen, true);
+  unlockedH.regions.clear();
+  unlockedH.drawnText.length = 0;
+  unlockedH.renderer.render(unlockedH.mockCtx, unlockedH.game, unlockedH.mockRes, 220, { width: 375, height: 667, safeTop: 34 });
+  assert(unlockedH.drawnText.includes(unlockedH.game.t('editorRulesTitle')));
+  unlockedH.regions.get('editor-rules-close')!.onTap();
+  assert.equal(unlockedH.game.editorRulesModalOpen, false);
+
+  // Dismiss guide -> persists editorGuide disclosure so re-opening editor skips guide
+  unlockedH.regions.clear();
+  unlockedH.renderer.render(unlockedH.mockCtx, unlockedH.game, unlockedH.mockRes, 240, { width: 375, height: 667, safeTop: 34 });
+  unlockedH.regions.get('editor-guide-start')!.onTap();
+  assert.equal(unlockedH.game.editorGuideModalOpen, false);
+  assert.equal(unlockedH.game.hasSeenDisclosure('editorGuide'), true);
+
+  unlockedH.game.closeEditor();
+  unlockedH.game.openEditor();
+  assert.equal(unlockedH.game.editorGuideModalOpen, false);
 });
 
 test('CanvasRenderer renders editor, keypad modal, custom HUD, and result modal strictly inside mobile bounds', () => {
@@ -783,6 +862,453 @@ test('60s Blitz custom test renders timeout fail modal cleanly and retryCustomLe
   game.returnToEditorFromCustom();
   assert.equal(game.session.overlay, 'editor');
 });
+
+test('A4 UGC query anti-injection, content security fail-closed degradation, and local-only fallback', async () => {
+  const draft = createRandomCustomDraft(4, 4040, { advanced: true });
+  const compiled = compileCustomDraft(draft);
+  assert.equal(compiled.ok, true);
+  if (!compiled.ok) return;
+  const validCode = compiled.code;
+
+  // 1. Strict share code validation & query injection defense
+  assert.equal(isStrictCustomShareCode(validCode), true);
+  assert.equal(isStrictCustomShareCode(`${validCode}<script>`), false);
+  assert.equal(normalizeCustomShareQueryParam(` ${validCode.toLowerCase()} `), validCode);
+  assert.equal(normalizeCustomShareQueryParam('CC2ABC<script>alert(1)</script>'), null);
+  assert.equal(sanitizeCustomShareText('<b>Hi</b>\n?custom=1&x="y"'), 'Hi custom 1 x y');
+
+  assert.equal(parseCustomLaunchQuery(`?custom=${validCode}`), validCode);
+  assert.equal(parseCustomLaunchQuery(`?custom=${formatCustomShareCode(validCode).toLowerCase()}`), validCode);
+  assert.equal(parseCustomLaunchQuery(`?custom=${encodeURIComponent(`${validCode}<script>alert(1)</script>`)}`), null);
+  assert.equal(parseCustomLaunchQuery('?custom=javascript:alert(1)'), null);
+  assert.equal(parseCustomLaunchQuery('?custom="><img src=x onerror=alert(1)>'), null);
+
+  // 2. GameCore security gate blocks share/copy/result-share on offline, service error, and violation
+  for (const mode of ['offline', 'throw', 'rejected'] as const) {
+    const store = new Map<string, string>();
+    let copyCalled = 0;
+    let shareCalled = 0;
+    const regions = new Map<string, HitRegion>();
+    const drawnText: string[] = [];
+
+    const adapter: PlatformAdapter = {
+      getCanvas: () => ({} as never),
+      onTouchStart: () => () => {},
+      onTouchMove: () => () => {},
+      onTouchEnd: () => () => {},
+      onScroll: () => () => {},
+      onKeyDown: () => () => {},
+      saveData: (k, v) => { store.set(k, v); return true; },
+      loadData: (k) => store.get(k) ?? null,
+      playSound: () => {},
+      setMuted: () => {},
+      requestFrame: () => 0,
+      loadImage: async () => ({} as never),
+      createOffscreenCanvas: () => null,
+      now: () => 1_760_000_000_000,
+      getDayKey: () => '2026-12-12',
+      setTitle: () => {},
+      setCursor: () => {},
+      track: () => {},
+      rewardedAvailable: () => false,
+      showRewardedAd: async () => false,
+      onShow: () => () => {},
+      shareScoreCard: async () => false,
+      copyText: async () => { copyCalled += 1; return true; },
+      shareCustomLevel: async () => { shareCalled += 1; return true; },
+      checkContentSecurity: async (): Promise<UgcSecurityCheckResult> => {
+        if (mode === 'throw') throw new Error('network timeout');
+        if (mode === 'offline') return { ok: false, mode: 'blocked', reason: 'offline' };
+        return { ok: false, mode: 'blocked', reason: 'rejected' };
+      },
+    };
+
+    const g = new GameCore(adapter);
+    g.ready = true;
+    g.session.progress.onboarded = true;
+    g.session.progress.stars.fill(3, 0, 20);
+    g.session.progress.unlocked = 21;
+    g.markDisclosureSeen('editorGuide');
+    const origAdd = g.addRegion.bind(g);
+    g.addRegion = (region: HitRegion) => {
+      regions.set(region.id, region);
+      origAdd(region);
+    };
+    const mockCtx = new Proxy({}, {
+      get: (_target, key) => {
+        if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop() {} });
+        if (key === 'measureText') return (t: string) => ({ width: Math.min(200, (t?.length ?? 1) * 9) });
+        if (key === 'fillText' || key === 'strokeText') return (txt: string) => { drawnText.push(txt); };
+        return () => undefined;
+      },
+      set: () => true,
+    }) as unknown as CanvasRenderingContext2D;
+    const renderer = new CanvasRenderer();
+    const mockRes = { get: () => null, ready: true } as unknown as ResourceManager;
+
+    g.openEditor();
+    g.editorDraft = createRandomCustomDraft(4, 4040, { advanced: true });
+
+    const reqCode = await g.requestEditorShareCode();
+    assert.equal(reqCode, null, `${mode}: requestEditorShareCode blocks share code`);
+    assert.equal(g.editorShareCode, null, `${mode}: clears share code instead of exposing blank/leaked code`);
+    assert.equal(
+      g.ugcShareDegradedReason,
+      mode === 'throw' ? 'service-unavailable' : mode,
+      `${mode}: records degradation reason`,
+    );
+
+    // Rejected copy must not leak rejection reason/details
+    if (mode === 'rejected') {
+      assert.equal(g.toastText, g.t('ugcSecRejectedToast'));
+      assert(!g.toastText.includes('87014') && !g.toastText.includes('rejected'));
+    } else {
+      assert.equal(g.toastText, g.t('ugcSecDegradedLocalToast'));
+    }
+
+    assert.equal(await g.copyEditorShareCode(), false);
+    assert.equal(await g.shareCustomLevel(), false);
+    g.editorVault.slots[0].code = validCode;
+    assert.equal(await g.copyEditorVaultSlotCode(0), false);
+    assert.equal(copyCalled, 0, `${mode}: never invokes clipboard when blocked`);
+    assert.equal(shareCalled, 0, `${mode}: never invokes share sheet when blocked`);
+
+    // Editor Share modal renders local-only degradation notice + "仅本地试玩" without copy/share buttons
+    g.openEditorCodeModal('share');
+    regions.clear();
+    drawnText.length = 0;
+    renderer.render(mockCtx, g, mockRes, 120, { width: 375, height: 667, safeTop: 34 });
+    assert(drawnText.includes(g.t('ugcSecDegradedCardTitle')), `${mode}: renders degraded card title`);
+    assert(regions.has('editor-share-local-play'), `${mode}: renders local-only play button`);
+    assert(!regions.has('editor-copy') && !regions.has('editor-share') && !regions.has('editor-generate'), `${mode}: hides share/copy/generate controls`);
+
+    // Local test play still works cleanly despite share degradation
+    regions.get('editor-share-local-play')!.onTap();
+    assert.equal(g.session.mode, 'custom');
+    assert.equal(g.session.phase, 'playing');
+
+    // Result screen custom share button is also blocked when security check fails
+    g.session.phase = 'won';
+    g.session.setOverlay('result');
+    await g.shareResult();
+    assert.equal(shareCalled, 0, `${mode}: shareResult blocked on custom mode`);
+  }
+});
+
+test('A4 WeChatAdapter checkContentSecurity, openFeedback, and UI feedback buttons work across mobile viewports', async () => {
+  const draft = createRandomCustomDraft(4, 5150);
+  const compiled = compileCustomDraft(draft);
+  assert.equal(compiled.ok, true);
+  if (!compiled.ok) return;
+  const code = compiled.code;
+
+  // 1. WeChatAdapter moderation + feedback with mocked global wx
+  const prevWx = (globalThis as { wx?: unknown }).wx;
+  let networkType = 'wifi';
+  let cloudBehavior: 'pass' | 'risky' | 'throw' = 'pass';
+  let customerServiceOk = true;
+  let lastClipboard = '';
+  let lastShareQuery = '';
+
+  const mockCtx2d = new Proxy({}, {
+    get: (_t, key) => (key === 'scale' ? () => {} : () => {}),
+    set: () => true,
+  });
+  (globalThis as { wx?: unknown }).wx = {
+    getWindowInfo: () => ({ windowWidth: 375, windowHeight: 667, pixelRatio: 2 }),
+    createCanvas: () => ({ width: 0, height: 0, getContext: () => mockCtx2d }),
+    getMenuButtonBoundingClientRect: () => ({ bottom: 68 }),
+    getNetworkType: ({ success }: { success?: (res: { networkType: string }) => void }) => {
+      success?.({ networkType });
+    },
+    cloud: {
+      callFunction: async () => {
+        if (cloudBehavior === 'throw') throw new Error('cloud error');
+        if (cloudBehavior === 'risky') return { result: { errCode: 87014, pass: false, suggest: 'risky' } };
+        return { result: { errCode: 0, pass: true } };
+      },
+    },
+    openCustomerServiceConversation: ({ success, fail }: { success?: () => void; fail?: () => void }) => {
+      if (customerServiceOk) success?.();
+      else fail?.();
+    },
+    setClipboardData: ({ data, success }: { data: string; success?: () => void }) => {
+      lastClipboard = data;
+      success?.();
+    },
+    shareAppMessage: ({ query }: { query?: string }) => {
+      lastShareQuery = query ?? '';
+    },
+  };
+
+  try {
+    // Structural whitelist pass when no cloud fn & no free text
+    const wxLocal = new WeChatAdapter();
+    const whiteRes = await wxLocal.checkContentSecurity({ code });
+    assert.deepEqual(whiteRes, { ok: true, mode: 'whitelist-structural' });
+
+    // Free text without cloud fn fails closed (service-unavailable)
+    const freeTextFail = await wxLocal.checkContentSecurity({ code, customText: '玩家自定义标题' });
+    assert.deepEqual(freeTextFail, { ok: false, mode: 'blocked', reason: 'service-unavailable' });
+
+    // Configured cloud fn enforces online msgSecCheck & offline/error/risky fail-closed
+    const wxCloud = new WeChatAdapter({ ugcSecurityCloudFn: 'ugcMsgSecCheck' });
+    assert.deepEqual(await wxCloud.checkContentSecurity({ code }), { ok: true, mode: 'cloud' });
+
+    cloudBehavior = 'risky';
+    assert.deepEqual(await wxCloud.checkContentSecurity({ code }), { ok: false, mode: 'blocked', reason: 'rejected' });
+
+    cloudBehavior = 'throw';
+    assert.deepEqual(await wxCloud.checkContentSecurity({ code }), { ok: false, mode: 'blocked', reason: 'service-unavailable' });
+
+    networkType = 'none';
+    assert.deepEqual(await wxCloud.checkContentSecurity({ code }), { ok: false, mode: 'blocked', reason: 'offline' });
+
+    // openFeedback tries customer service then falls back to clipboard template
+    assert.equal(await wxCloud.openFeedback({ source: 'editor-rules', code }), true);
+    customerServiceOk = false;
+    assert.equal(await wxCloud.openFeedback({ source: 'editor-rules', code }), true);
+    assert(lastClipboard.includes(`关卡码：${code}`));
+
+    // shareCustomLevel encodes strict safe query code
+    assert.equal(await wxCloud.shareCustomLevel({ code, size: 4, par: 4, moves: 4 }), true);
+    assert.equal(lastShareQuery, `custom=${encodeURIComponent(code)}`);
+  } finally {
+    (globalThis as { wx?: unknown }).wx = prevWx;
+  }
+
+  // 2. Settings & Editor Publishing Rules feedback buttons fit mobile viewports and route to openFeedback
+  const feedbackCalls: FeedbackRequest[] = [];
+  const { game, renderer, mockCtx, mockRes, regions } = createMockHarness();
+  (game as unknown as { adapter: PlatformAdapter }).adapter.openFeedback = async (req) => {
+    feedbackCalls.push(req);
+    return true;
+  };
+
+  for (const vp of [
+    { width: 360, height: 640, safeTop: 30 },
+    { width: 375, height: 667, safeTop: 34 },
+    { width: 414, height: 896, safeTop: 44 },
+  ]) {
+    game.openHome();
+    game.openSettings();
+    regions.clear();
+    renderer.render(mockCtx, game, mockRes, 100, vp);
+    const settingsFb = regions.get('settings-feedback');
+    const settingsClose = regions.get('settings-close');
+    assert(settingsFb && settingsClose, `Settings feedback & close exist at ${vp.width}x${vp.height}`);
+    assert(settingsFb.x >= 0 && settingsFb.x + settingsFb.w <= vp.width);
+    assert(settingsFb.y + settingsFb.h < settingsClose.y, 'Settings feedback button does not overlap close button');
+
+    game.openEditor();
+    game.openEditorRulesModal();
+    regions.clear();
+    renderer.render(mockCtx, game, mockRes, 200, vp);
+    const rulesFb = regions.get('editor-rules-feedback');
+    const rulesClose = regions.get('editor-rules-close');
+    assert(rulesFb && rulesClose, `Rules feedback & close exist at ${vp.width}x${vp.height}`);
+    assert(rulesFb.x >= 0 && rulesClose.x + rulesClose.w <= vp.width);
+    assert(rulesFb.x + rulesFb.w < rulesClose.x, 'Rules feedback and close sit side-by-side without overlap');
+  }
+
+  game.openHome();
+  game.openSettings();
+  regions.clear();
+  renderer.render(mockCtx, game, mockRes, 300, { width: 375, height: 667, safeTop: 34 });
+  regions.get('settings-feedback')!.onTap();
+  await Promise.resolve();
+
+  game.openEditor();
+  game.openEditorRulesModal();
+  regions.clear();
+  renderer.render(mockCtx, game, mockRes, 400, { width: 375, height: 667, safeTop: 34 });
+  regions.get('editor-rules-feedback')!.onTap();
+  await Promise.resolve();
+
+  assert.equal(feedbackCalls.length, 2);
+  assert.equal(feedbackCalls[0].source, 'settings');
+  assert.equal(feedbackCalls[1].source, 'editor-rules');
+});
+
+test('B2 custom friend challenge return loop, launch payload parsing, and WeChatAdapter onShow/passive share', async () => {
+  const compiled = compileCustomDraft(createRandomCustomDraft(4, 20261213));
+  assert.equal(compiled.ok, true);
+  const code = compiled.ok ? encodeCustomLevel(compiled.level, 12) : '';
+  assert.deepEqual(
+    parseCustomLaunchPayload(`?custom=${encodeURIComponent(code)}&friendMoves=7&round=2`),
+    { code, friendMoves: 7, round: 2 },
+  );
+  assert.deepEqual(
+    parseCustomLaunchPayload({ custom: code }),
+    { code, friendMoves: null, round: 1 },
+  );
+  assert.equal(parseCustomLaunchPayload(`?custom=${encodeURIComponent(code)}<script>`), null);
+
+  const store = new Map<string, string>();
+  const sharedPayloads: Array<{ code: string; moves: number | null; friendMoves?: number | null; rivalMoves?: number | null; round?: number }> = [];
+  let passiveProvider: (() => { title: string; query: string } | null) | undefined;
+  let pendingLaunch: { code: string; friendMoves: number | null; round: number } | null = {
+    code,
+    friendMoves: 12,
+    round: 1,
+  };
+  const regions = new Map<string, HitRegion>();
+  const drawnText: string[] = [];
+
+    let lastScoreCardQuery: string | undefined;
+    const adapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-13',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    onShow: () => () => {},
+    shareScoreCard: async (_title, _draw, query) => {
+      lastScoreCardQuery = query;
+      return true;
+    },
+    getLaunchCustomPayload: () => pendingLaunch,
+    consumeLaunchCustomCode: () => { pendingLaunch = null; },
+    setPassiveShareProvider: (fn) => { passiveProvider = fn; },
+    checkContentSecurity: async () => ({ ok: true, mode: 'whitelist-structural' }),
+    shareCustomLevel: async (payload) => {
+      sharedPayloads.push({
+        code: payload.code,
+        moves: payload.moves,
+        friendMoves: payload.friendMoves,
+        rivalMoves: payload.rivalMoves,
+        round: payload.round,
+      });
+      return true;
+    },
+  };
+
+  const game = new GameCore(adapter);
+  game.ready = true;
+  assert.equal(game.session.mode, 'custom');
+  assert.equal(game.customPlayCode, code);
+  assert.equal(game.customFriendBestMoves, 12);
+  assert.equal(game.customChallengeRound, 1);
+  assert.equal(pendingLaunch, null, 'launch custom payload is consumed after applying');
+
+  if (!passiveProvider) throw new Error('passiveShareProvider should be registered');
+  const passiveWhilePlaying = passiveProvider();
+  assert(passiveWhilePlaying !== null && passiveWhilePlaying.query.includes(`custom=${encodeURIComponent(code)}`));
+
+  const decodedRes = decodeCustomLevel(code);
+  assert.equal(decodedRes.ok, true);
+  if (!decodedRes.ok) return;
+  const solution = solveCircuit(game.session.level, game.session.rotations)!;
+  assert(solution !== null);
+  game.session.level.tiles.forEach((tile, idx) => {
+    if (!tile.required) return;
+    let guard = 0;
+    while (game.session.rotations[idx] !== solution[idx] && guard++ < 4) {
+      game.session.rotate(idx);
+    }
+  });
+  assert.equal(game.session.phase, 'won');
+  assert.equal(game.getFriendChallengeRecords().length, 1, 'custom win records friend duel entry');
+  assert.equal(game.getFriendChallengeRecords()[0]!.mode, 'custom');
+  assert.equal(game.getFriendChallengeRecords()[0]!.replied, false);
+
+  const renderer = new CanvasRenderer();
+  const mockCtx = new Proxy({}, {
+    get: (_t, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (key === 'measureText') return (t: string) => ({ width: String(t ?? '').length * 8 });
+      if (key === 'fillText' || key === 'strokeText') return (t: string) => { drawnText.push(String(t)); };
+      return () => {};
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const mockRes = { get: () => null, getCat: () => null, getCatBody: () => null, getCatPose: () => null } as unknown as ResourceManager;
+
+  game.session.setOverlay('result');
+  game.clearRegions();
+  const origAdd = game.addRegion.bind(game);
+  game.addRegion = (r) => { regions.set(r.id, r); origAdd(r); };
+  drawnText.length = 0;
+  renderer.render(mockCtx, game, mockRes, 100, { width: 375, height: 667, safeTop: 34 });
+  assert(drawnText.includes('回传挑战'), 'Challenger sees 回传挑战 button before replying');
+
+  await game.shareCustomLevel();
+  assert.equal(sharedPayloads.length, 1);
+  assert.equal(sharedPayloads[0]!.round, 2, 'reply increments challenge round to 2');
+  assert.equal(sharedPayloads[0]!.rivalMoves, 12);
+  assert.equal(game.customChallengeReplied, true);
+  assert.equal(game.getFriendChallengeRecords()[0]!.replied, true);
+
+  regions.clear();
+  drawnText.length = 0;
+  renderer.render(mockCtx, game, mockRes, 200, { width: 375, height: 667, safeTop: 34 });
+  assert(drawnText.includes('再次回传'), 'After reply, button switches to 再次回传');
+
+  await game.shareResult();
+  assert(
+    typeof lastScoreCardQuery === 'string' && lastScoreCardQuery.includes('round=2'),
+    'Custom score card share includes return challenge query',
+  );
+
+  game.ugcShareDegradedReason = 'offline';
+  assert.equal(passiveProvider(), null, 'Degraded A4 state suppresses passive custom share query');
+
+  const prevWx = (globalThis as { wx?: unknown }).wx;
+  let onShowCb: ((res: { query?: Record<string, string> }) => void) | null = null;
+  let onShareCb: (() => { title: string; query: string }) | null = null;
+  let showShareMenuCalled = false;
+  const mockCtx2d = new Proxy({}, {
+    get: (_t, key) => (key === 'scale' ? () => {} : () => {}),
+    set: () => true,
+  });
+  (globalThis as { wx?: unknown }).wx = {
+    getWindowInfo: () => ({ windowWidth: 375, windowHeight: 667, pixelRatio: 2 }),
+    createCanvas: () => ({ width: 0, height: 0, getContext: () => mockCtx2d }),
+    getMenuButtonBoundingClientRect: () => ({ bottom: 68 }),
+    getLaunchOptionsSync: () => ({ query: { seed: '987654', seconds: '20.5', moves: '9', round: '2' } }),
+    onShow: (cb: (res: { query?: Record<string, string> }) => void) => { onShowCb = cb; },
+    showShareMenu: () => { showShareMenuCalled = true; },
+    onShareAppMessage: (cb: () => { title: string; query: string }) => { onShareCb = cb; },
+  };
+  try {
+    const wxAdapter = new WeChatAdapter();
+    wxAdapter.onShow(() => {});
+    assert.equal(showShareMenuCalled, true);
+    assert.deepEqual(wxAdapter.getLaunchChallenge(), { seed: 987654, seconds: 20.5, moves: 9, round: 2 });
+    wxAdapter.consumeLaunchChallenge();
+    assert.equal(wxAdapter.getLaunchChallenge(), null);
+
+    onShowCb!({ query: { seed: '111222', seconds: '18.0' } });
+    assert.equal(wxAdapter.getLaunchChallenge()?.seed, 111222);
+    onShowCb!({ query: { custom: code, friendMoves: '7', round: '3' } });
+    assert.equal(wxAdapter.getLaunchChallenge(), null, 'custom onShow clears stale arena launch');
+    assert.deepEqual(wxAdapter.getLaunchCustomPayload(), { code, friendMoves: 7, round: 3 });
+    wxAdapter.consumeLaunchCustomCode();
+    assert.equal(wxAdapter.getLaunchCustomPayload(), null);
+
+    wxAdapter.setPassiveShareProvider(() => ({ title: '第3轮回传', query: `custom=${encodeURIComponent(code)}&friendMoves=7&round=3` }));
+    assert.deepEqual(onShareCb!(), { title: '第3轮回传', query: `custom=${encodeURIComponent(code)}&friendMoves=7&round=3` });
+  } finally {
+    (globalThis as { wx?: unknown }).wx = prevWx;
+  }
+});
+
+
 
 
 

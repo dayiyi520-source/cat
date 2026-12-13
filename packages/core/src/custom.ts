@@ -969,4 +969,42 @@ export function sanitizeCustomVault(raw: unknown, fallbackDraft?: CustomLevelDra
   return { activeSlot, slots };
 }
 
+const STRICT_CUSTOM_CODE_RE = /^CC[12][ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{3,}$/;
 
+/**
+ * Validates that a share code contains ONLY uppercase CC1/CC2 Base32 characters
+ * within the safe length cap and decodes to a valid solvable puzzle board.
+ */
+export function isStrictCustomShareCode(raw: string | null | undefined): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim().toUpperCase();
+  if (trimmed.length === 0 || trimmed.length > MAX_SHARE_CODE_LEN) return false;
+  if (!STRICT_CUSTOM_CODE_RE.test(trimmed)) return false;
+  return decodeCustomLevel(trimmed).ok;
+}
+
+/**
+ * Normalizes a custom share query parameter so query links never carry
+ * unescaped, injected, or arbitrary player text.
+ */
+export function normalizeCustomShareQueryParam(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toUpperCase();
+  if (!STRICT_CUSTOM_CODE_RE.test(trimmed)) return null;
+  const decoded = decodeCustomLevel(trimmed);
+  return decoded.ok ? decoded.code : null;
+}
+
+/**
+ * Strips HTML tags, control characters, and URL/query delimiters from any
+ * optional text metadata before rendering or sharing.
+ */
+export function sanitizeCustomShareText(raw: string | null | undefined, maxLen = 40): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/<[^>]*>/g, '')
+    .replace(/[\r\n\t<>'"\\`&=?#%]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}

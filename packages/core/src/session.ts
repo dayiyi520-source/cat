@@ -5,7 +5,7 @@ import {
   calendarDayDiff, CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, isItemUnlocked, isSkinUnlocked, refreshDaily,
   refreshDailyChallenge, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, totalStars, weekStartKey,
 } from './save';
-import type { ArenaRecordEntry, CatPoseId, Progress, SmelterRecipe, TownOrderLogEntry } from './save';
+import type { ArenaRecordEntry, CatPoseId, FriendChallengeRecord, Progress, SmelterRecipe, TownOrderLogEntry } from './save';
 import type { Hint } from './hint';
 import {
   HOUSE_ITEMS, applyHousePowerBonus, canUnlockTechNode, computeStageModifiers, computeTechTreeBuffs,
@@ -933,6 +933,15 @@ export class GameSession {
       recordRewardsUsed: Math.min(cap, this.progress.arenaRecordRewardCount ?? 0),
       recordRewardsCap: cap,
     };
+  }
+
+  recordFriendChallenge(entry: FriendChallengeRecord): void {
+    const existing = (this.progress.friendChallenges ?? []).filter((item) => item.id !== entry.id);
+    this.progress.friendChallenges = [entry, ...existing]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, 12);
+    this.store();
+    this.emit({ type: 'settings' });
   }
 
   shuffle(): boolean {

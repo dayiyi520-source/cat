@@ -12,7 +12,10 @@ import {
   CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, DAILY_HINTS, calendarDayDiff, isItemUnlocked, isSkinUnlocked, loadProgress, SAVE_KEY,
   saveProgress, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, TUTORIAL_FLAGS, totalStars, weekStartKey,
 } from '@circuit/core/save';
-import type { ArenaRecordEntry, CatPoseId, Progress, ProgressStore, SmelterRecipe, TownOrderLogEntry } from '@circuit/core/save';
+import type {
+  ArenaRecordEntry, CatPoseId, DisclosureKey, FriendChallengeRecord, Progress, ProgressStore, SmelterRecipe,
+  TownOrderLogEntry,
+} from '@circuit/core/save';
 import { GameSession } from '@circuit/core/session';
 import {
   CAT_HOUSE_TECH_TREE, CORE_ATTIC_IDS, HOUSE_ITEMS, TOWN_DISTRICTS, calculateCityElectrificationPct, findTechNodeUnlockItem,
@@ -48,15 +51,21 @@ import { findHint } from '@circuit/core/solver';
 import {
   buildCustomDraftSlot, canCarryRelayMechanic, compileCustomDraft, createDefaultCustomVault,
   createEmptyCustomDraft, createRandomCustomDraft, CUSTOM_DRAFT_SLOT_COUNT, decodeCustomLevel,
-  evaluateCustomDraftPreview, resizeCustomDraft, sanitizeCustomCellDraft, sanitizeCustomDraft,
-  sanitizeCustomVault,
+  evaluateCustomDraftPreview, isStrictCustomShareCode, resizeCustomDraft, sanitizeCustomCellDraft,
+  sanitizeCustomDraft, sanitizeCustomVault,
 } from '@circuit/core/custom';
 import type {
   CompileCustomFailure, CustomDraftPreview, CustomDraftVault, CustomGridSize, CustomLevelDraft,
   CustomPaletteKind,
 } from '@circuit/core/custom';
-import { LOGICAL_HEIGHT, LOGICAL_WIDTH, SAFE_TOP } from './PlatformAdapter';
-import type { LaunchChallengeQuery, PlatformAdapter, SoundName, TouchPoint } from './PlatformAdapter';
+import {
+  buildArenaChallengeQueryString, buildArenaChallengeTitle, buildCustomChallengeQueryString,
+  buildCustomChallengeTitle, LOGICAL_HEIGHT, LOGICAL_WIDTH, SAFE_TOP,
+} from './PlatformAdapter';
+import type {
+  ChallengeSharePayload, FeedbackRequest, LaunchChallengeQuery, PlatformAdapter, SoundName, TouchPoint,
+  UgcSecurityRejectReason,
+} from './PlatformAdapter';
 import type { CatToolActionState, CatToolId, CatWeatherMood } from './CatVectorRenderer';
 
 export type EditorTool =
@@ -341,12 +350,14 @@ function hashStr(str: string): number {
 }
 
 export const WORKSHOP_UNLOCK_LEVEL = 5;
+export const EDITOR_UNLOCK_LEVEL = 20;
 export const HINT_COIN_COST = 20;
 export const STARTER_POWER_GRANT = 30;
 
 export class GameCore {
   readonly session: GameSession;
   readonly workshopUnlockLevel = WORKSHOP_UNLOCK_LEVEL;
+  readonly editorUnlockLevel = EDITOR_UNLOCK_LEVEL;
   ready = false;
   loadError = false;
   splashActive = false;
@@ -488,6 +499,8 @@ export class GameCore {
   dailyBoxClaimReward: { power: number; fragments: number } | null = null;
   arenaChallengeSeed: number | null = null;
   arenaFriendTarget: LaunchChallengeQuery | null = null;
+  arenaChallengeRound = 1;
+  arenaChallengeReplied = false;
   arenaElapsedSeconds = 0;
   arenaIsOfficialClear = false;
   arenaIsPracticeClear = false;
@@ -506,12 +519,18 @@ export class GameCore {
   editorShareBestMoves: number | null = null;
   editorCodeModalOpen = false;
   editorVaultModalOpen = false;
+  editorGuideModalOpen = false;
+  editorRulesModalOpen = false;
   editorCodeModalTab: 'share' | 'import' = 'import';
   editorCodeInput = '';
   editorCodeError: string | null = null;
+  ugcShareDegradedReason: UgcSecurityRejectReason | null = null;
+  private ugcVerifiedShareCode: string | null = null;
   customPlayCode: string | null = null;
   customPlayIsAuthor = false;
   customFriendBestMoves: number | null = null;
+  customChallengeRound = 1;
+  customChallengeReplied = false;
   customPlayTimeLimit: number | null = null;
   private customActiveLevel: Level | null = null;
   private handledCustomKey = '';
@@ -586,6 +605,7 @@ export class GameCore {
       coins: this.session.progress.coins,
     });
     this.session.subscribe((change) => this.onSessionChange(change));
+    this.adapter.setPassiveShareProvider?.(() => this.buildPassiveSharePayload());
     this.applyLaunchChallenge();
     this.applyLaunchCustomCode();
   }
@@ -1234,6 +1254,26 @@ export class GameCore {
                 this.session.applyTechEnergyBonus(baseArenaPower) * this.prestigePowerMultiplier(),
               );
             }
+          } else if (this.arenaFriendTarget) {
+            const seed = this.arenaChallengeSeed ?? this.runSeed;
+            const comp = this.getFriendComparison();
+            const outcome: FriendChallengeRecord['outcome'] = comp
+              ? (comp.deltaSeconds < -0.05 ? 'win' : Math.abs(comp.deltaSeconds) <= 0.05 ? 'tie' : 'loss')
+              : 'win';
+            this.session.recordFriendChallenge({
+              id: `arena:${seed}`,
+              mode: 'arena',
+              seed,
+              par: this.session.level.par,
+              round: this.arenaChallengeRound,
+              mySeconds: elapsed,
+              myMoves: this.session.moves,
+              friendSeconds: this.arenaFriendTarget.seconds,
+              friendMoves: this.arenaFriendTarget.moves,
+              outcome,
+              replied: false,
+              updatedAt: this.adapter.now(),
+            });
           }
           this.track('arena_clear', {
             seed: this.arenaChallengeSeed ?? this.runSeed,
@@ -1316,6 +1356,26 @@ export class GameCore {
             }
             this.saveCustomDraft();
             this.showToast(this.t('customWinAuthorBestToast', { moves: best }));
+          } else if (this.customPlayCode) {
+            const fMoves = this.customFriendBestMoves;
+            const outcome: FriendChallengeRecord['outcome'] = fMoves === null
+              ? 'win'
+              : (this.session.moves < fMoves ? 'win' : this.session.moves === fMoves ? 'tie' : 'loss');
+            this.session.recordFriendChallenge({
+              id: `custom:${this.customPlayCode}`,
+              mode: 'custom',
+              code: this.customPlayCode,
+              size: this.session.level.size,
+              par: this.session.level.par,
+              round: this.customChallengeRound,
+              mySeconds: null,
+              myMoves: this.session.moves,
+              friendSeconds: null,
+              friendMoves: fMoves,
+              outcome,
+              replied: false,
+              updatedAt: this.adapter.now(),
+            });
           }
         }
         if (this.runCoinsEarned > 0) {
@@ -1380,6 +1440,26 @@ export class GameCore {
           stage: this.session.run.stage + 1,
           best: this.session.progress.bestEndless,
         });
+      }
+      if (this.session.run?.kind === 'arena' && this.isFriendChallenge() && this.arenaFriendTarget) {
+        const seed = this.arenaChallengeSeed ?? this.runSeed;
+        const existing = (this.session.progress.friendChallenges ?? []).find((r) => r.id === `arena:${seed}`);
+        if (!existing || (existing.outcome !== 'win' && existing.outcome !== 'tie')) {
+          this.session.recordFriendChallenge({
+            id: `arena:${seed}`,
+            mode: 'arena',
+            seed,
+            par: this.session.level.par,
+            round: this.arenaChallengeRound,
+            mySeconds: null,
+            myMoves: this.session.moves,
+            friendSeconds: this.arenaFriendTarget.seconds,
+            friendMoves: this.arenaFriendTarget.moves,
+            outcome: 'loss',
+            replied: false,
+            updatedAt: this.adapter.now(),
+          });
+        }
       }
       this.pendingOverlay = 'fail';
       this.pendingOverlayTtl = this.session.progress.reducedMotion ? 0.05 : 0.3;
@@ -1470,6 +1550,7 @@ export class GameCore {
       return;
     }
     this.play('select');
+    this.markDisclosureSeen('daily');
     const today = this.adapter.getDayKey();
     this.session.refreshDailyChallenge(today);
     this.session.refreshDailyBox(today);
@@ -3462,10 +3543,16 @@ export class GameCore {
     this.dailyBoxClaimReward = null;
     this.arenaFriendTarget = null;
     this.arenaChallengeSeed = null;
+    this.arenaChallengeRound = 1;
+    this.arenaChallengeReplied = false;
+    this.handledChallengeKey = '';
     this.customPlayCode = null;
     this.customPlayIsAuthor = false;
     this.customFriendBestMoves = null;
+    this.customChallengeRound = 1;
+    this.customChallengeReplied = false;
     this.customActiveLevel = null;
+    this.handledCustomKey = '';
     if (this.session.running) this.session.endRun(true);
     else this.session.openHome();
     this.checkStarterPowerGrant();
@@ -3545,6 +3632,40 @@ export class GameCore {
 
   hasClaimableGoals(): boolean {
     return claimableGoals(this.session.progress, this.getWeekDay());
+  }
+
+  hasSeenDisclosure(key: DisclosureKey): boolean {
+    return this.session.progress.seenDisclosures.includes(key);
+  }
+
+  markDisclosureSeen(key: DisclosureKey): void {
+    if (this.hasSeenDisclosure(key)) return;
+    this.session.progress.seenDisclosures = [...this.session.progress.seenDisclosures, key];
+    this.session.persistNow();
+  }
+
+  shouldPromoteDailyCta(): boolean {
+    const meta = this.getMetaSummary();
+    if (meta.cleared < WORKSHOP_UNLOCK_LEVEL) return false;
+    if (this.getDailyClearedCount() >= 3) return false;
+    const currentIdx = Math.min(LEVELS.length - 1, Math.max(0, this.session.progress.lastLevel));
+    return (this.session.progress.stars[currentIdx] ?? 0) >= 3;
+  }
+
+  getHomeRedDotTarget(): 'progress' | 'daily' | 'workshop' | null {
+    if (this.hasClaimableGoals()) return 'progress';
+    const cleared = this.session.progress.stars.filter((s) => s > 0).length;
+    if (cleared >= WORKSHOP_UNLOCK_LEVEL) {
+      const dailyCleared = this.getDailyClearedCount();
+      const dailyChestReady = dailyCleared >= 1 && this.session.canOpenDailyBox;
+      const ordersAlert = this.hasTownOrdersAttention().any;
+      if (dailyChestReady || ordersAlert) return 'daily';
+      const attic = this.getAtticSummary();
+      const hasCollectible = attic.vaultCoins > 0 || attic.vaultShards > 0;
+      const canAffordNext = Boolean(attic.nextItem && this.session.progress.coins >= attic.nextItem.cost);
+      if (hasCollectible || canAffordNext) return 'workshop';
+    }
+    return null;
   }
 
   private goalRewardLabel(reward: GoalReward): string {
@@ -3692,6 +3813,10 @@ export class GameCore {
     return this.session.progress.stars.filter((s) => s > 0).length >= WORKSHOP_UNLOCK_LEVEL;
   }
 
+  isEditorUnlocked(): boolean {
+    return this.session.progress.stars.filter((s) => s > 0).length >= EDITOR_UNLOCK_LEVEL;
+  }
+
   openWorkshop(tab?: 'house' | 'gear' | 'poses' | 'bulbs' | 'tools'): void {
     if (!this.isWorkshopUnlocked()) {
       this.play('locked');
@@ -3699,6 +3824,7 @@ export class GameCore {
       return;
     }
     this.play('select');
+    this.markDisclosureSeen('workshop');
     this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier, this.adapter.getDayKey());
     if (tab) this.workshopTab = tab;
     this.workshopScrollY = 0;
@@ -3755,28 +3881,48 @@ export class GameCore {
   private applyLaunchChallenge(): void {
     const query = this.adapter.getLaunchChallenge?.();
     if (!query || !Number.isFinite(query.seed) || query.seed <= 0) return;
-    const key = `${query.seed}:${query.seconds ?? ''}:${query.moves ?? ''}`;
+    const key = `${query.seed}:${query.seconds ?? ''}:${query.moves ?? ''}:${query.round ?? 1}`;
     if (this.handledChallengeKey === key && this.session.mode === 'arena') return;
     this.handledChallengeKey = key;
+    this.adapter.consumeLaunchChallenge?.();
     if (!this.session.progress.onboarded) {
       this.session.progress.onboarded = true;
       this.session.persistNow();
     }
-    this.startFriendChallenge(query.seed, query.seconds, query.moves);
+    this.startFriendChallenge(query.seed, query.seconds, query.moves, query.round ?? 1);
+    if (query.seconds !== null) {
+      this.showToast(this.t('friendChallengeReceivedToast', {
+        round: this.arenaChallengeRound,
+        target: `${query.seconds.toFixed(1)}秒`,
+      }));
+    }
   }
 
   private applyLaunchCustomCode(): void {
-    const code = this.adapter.getLaunchCustomCode?.();
-    if (!code) return;
-    if (this.handledCustomKey === code && this.session.mode === 'custom') return;
-    const decoded = decodeCustomLevel(code);
+    const payload = this.adapter.getLaunchCustomPayload?.()
+      ?? (() => {
+        const c = this.adapter.getLaunchCustomCode?.();
+        return c ? { code: c, friendMoves: null, round: 1 } : null;
+      })();
+    if (!payload) return;
+    const key = `${payload.code}:${payload.friendMoves ?? ''}:${payload.round}`;
+    if (this.handledCustomKey === key && this.session.mode === 'custom') return;
+    const decoded = decodeCustomLevel(payload.code);
     if (!decoded.ok) return;
-    this.handledCustomKey = decoded.code;
+    this.handledCustomKey = key;
+    this.adapter.consumeLaunchCustomCode?.();
     if (!this.session.progress.onboarded) {
       this.session.progress.onboarded = true;
       this.session.persistNow();
     }
-    this.launchCustomLevel(decoded.level, decoded.code, false, decoded.creatorBestMoves);
+    const friendBest = payload.friendMoves ?? decoded.creatorBestMoves;
+    this.launchCustomLevel(decoded.level, decoded.code, false, friendBest, null, payload.round);
+    if (friendBest !== null) {
+      this.showToast(this.t('friendChallengeReceivedToast', {
+        round: payload.round,
+        target: `${friendBest}步`,
+      }));
+    }
   }
 
   getArenaDailyInfo(): {
@@ -3890,6 +4036,8 @@ export class GameCore {
     if (this.session.mode === 'custom') {
       const code = this.customPlayCode ?? this.editorShareCode ?? this.compileEditorShareCode();
       if (!code) return false;
+      const safeOk = await this.verifyUgcShareSecurity(code, 'custom-card');
+      if (!safeOk) return false;
       const isAuthor = this.customPlayIsAuthor;
       const moves = this.session.moves;
       const par = this.session.level.par;
@@ -3926,9 +4074,22 @@ export class GameCore {
         moves,
         par,
       });
+      const shareQuery = buildCustomChallengeQueryString(
+        {
+          code,
+          size: this.session.level.size,
+          par,
+          moves,
+          friendMoves: moves,
+          rivalMoves: !isAuthor ? this.customFriendBestMoves : null,
+          round: !isAuthor ? Math.min(99, this.customChallengeRound + 1) : 1,
+        },
+        code,
+      );
       const ok = await this.adapter.shareScoreCard(
         data.title,
         (ctx, width, height) => drawCustomShareCard(ctx, data, width, height),
+        shareQuery,
       );
       if (!ok) {
         return this.shareCustomLevel();
@@ -3974,9 +4135,19 @@ export class GameCore {
         sec,
         moves: this.session.moves,
       });
+      const shareQuery = buildArenaChallengeQueryString({
+        seed,
+        seconds: sec,
+        moves: this.session.moves,
+        round: this.isFriendChallenge() ? Math.min(99, this.arenaChallengeRound + 1) : 1,
+        friendSeconds: this.arenaFriendTarget?.seconds ?? null,
+        friendMoves: this.arenaFriendTarget?.moves ?? null,
+        deltaSeconds: comp?.deltaSeconds ?? null,
+      });
       const ok = await this.adapter.shareScoreCard(
         title,
         (ctx, width, height) => drawArenaShareCard(ctx, data, width, height),
+        shareQuery,
       );
       if (!ok) this.showToast(this.t('shareUnavailable'));
       return ok;
@@ -4015,24 +4186,104 @@ export class GameCore {
     return ok;
   }
 
+  private buildPassiveSharePayload(): { title: string; query: string } | null {
+    if (this.session.mode === 'arena') {
+      const seed = this.arenaChallengeSeed ?? arenaSeedForDay(this.adapter.getDayKey());
+      const sec = this.session.phase === 'won'
+        ? (this.arenaElapsedSeconds > 0
+          ? this.arenaElapsedSeconds
+          : Math.max(0.1, Math.min(60, Math.round((60 - (this.session.timeLeft ?? 0)) * 10) / 10)))
+        : (this.getArenaDailyInfo().fastestSeconds ?? 30);
+      const comp = this.getFriendComparison();
+      const payload: ChallengeSharePayload = {
+        seed,
+        seconds: sec,
+        moves: this.session.phase === 'won' ? this.session.moves : this.session.level.par,
+        round: this.isFriendChallenge() ? Math.min(99, this.arenaChallengeRound + 1) : 1,
+        friendSeconds: this.arenaFriendTarget?.seconds ?? null,
+        friendMoves: this.arenaFriendTarget?.moves ?? null,
+        deltaSeconds: comp?.deltaSeconds ?? null,
+      };
+      return {
+        title: buildArenaChallengeTitle(payload),
+        query: buildArenaChallengeQueryString(payload),
+      };
+    }
+    if (
+      this.session.mode === 'custom'
+      && this.customPlayCode
+      && isStrictCustomShareCode(this.customPlayCode)
+      && this.ugcShareDegradedReason === null
+      && (!this.customPlayIsAuthor || this.ugcVerifiedShareCode === this.customPlayCode)
+    ) {
+      const isChallenger = !this.customPlayIsAuthor;
+      const moves = this.session.phase === 'won'
+        ? this.session.moves
+        : (this.editorShareBestMoves ?? this.editorDraft.creatorBestMoves ?? null);
+      const payload = {
+        code: this.customPlayCode,
+        size: this.session.level.size,
+        par: this.session.level.par,
+        moves,
+        friendMoves: moves,
+        rivalMoves: isChallenger ? this.customFriendBestMoves : null,
+        round: isChallenger ? Math.min(99, this.customChallengeRound + 1) : 1,
+      };
+      return {
+        title: buildCustomChallengeTitle(payload, this.customPlayCode),
+        query: buildCustomChallengeQueryString(payload, this.customPlayCode),
+      };
+    }
+    return null;
+  }
+
   async shareArenaChallenge(): Promise<boolean> {
     const sec = this.arenaElapsedSeconds > 0
       ? this.arenaElapsedSeconds
       : Math.max(0.1, Math.min(60, Math.round((60 - (this.session.timeLeft ?? 0)) * 10) / 10));
     const seed = this.arenaChallengeSeed ?? arenaSeedForDay(this.adapter.getDayKey());
     const moves = this.session.moves;
+    const isReply = this.isFriendChallenge();
+    const comp = this.getFriendComparison();
+    const nextRound = isReply ? Math.min(99, this.arenaChallengeRound + 1) : 1;
     this.track('share_challenge', {
       seed,
       sec,
       moves,
-      friend: this.isFriendChallenge(),
+      friend: isReply,
     });
     try {
       const ok = this.adapter.shareChallenge
-        ? await this.adapter.shareChallenge({ seed, seconds: sec, moves })
+        ? await this.adapter.shareChallenge({
+            seed,
+            seconds: sec,
+            moves,
+            round: nextRound,
+            friendSeconds: this.arenaFriendTarget?.seconds ?? null,
+            friendMoves: this.arenaFriendTarget?.moves ?? null,
+            deltaSeconds: comp?.deltaSeconds ?? null,
+          })
         : false;
       if (ok) {
-        this.showToast(this.t('challengeSent'));
+        this.arenaChallengeReplied = true;
+        const outcome: FriendChallengeRecord['outcome'] = !isReply
+          ? 'pending'
+          : (comp ? (comp.deltaSeconds < -0.05 ? 'win' : Math.abs(comp.deltaSeconds) <= 0.05 ? 'tie' : 'loss') : 'win');
+        this.session.recordFriendChallenge({
+          id: `arena:${seed}`,
+          mode: 'arena',
+          seed,
+          par: this.session.level.par,
+          round: isReply ? this.arenaChallengeRound : 1,
+          mySeconds: sec,
+          myMoves: moves,
+          friendSeconds: this.arenaFriendTarget?.seconds ?? null,
+          friendMoves: this.arenaFriendTarget?.moves ?? null,
+          outcome,
+          replied: true,
+          updatedAt: this.adapter.now(),
+        });
+        this.showToast(isReply ? this.t('friendChallengeRepliedToast', { round: nextRound }) : this.t('challengeSent'));
       } else {
         this.showToast(this.t('challengeUnavailable'));
       }
@@ -4108,6 +4359,7 @@ export class GameCore {
       this.runModifier = plan.modifier;
       this.session.startRun('daily', plan.level, { steps: plan.steps, time: plan.time }, 3, resumeStage);
     } else {
+      this.markDisclosureSeen('endless');
       this.dailyStageWeather = null;
       this.runSeed = hashStr(`${today}-${this.adapter.now()}`);
       const plan = this.stagePlan('endless', 0);
@@ -4140,6 +4392,8 @@ export class GameCore {
     this.runModifier = 'none';
     this.arenaChallengeSeed = seed;
     this.arenaFriendTarget = null;
+    this.arenaChallengeRound = 1;
+    this.arenaChallengeReplied = false;
     this.arenaElapsedSeconds = 0;
     this.arenaIsOfficialClear = false;
     this.arenaIsPracticeClear = false;
@@ -4151,7 +4405,12 @@ export class GameCore {
     this.trackLevelStart();
   }
 
-  startFriendChallenge(seed: number, friendSeconds: number | null = null, friendMoves: number | null = null): void {
+  startFriendChallenge(
+    seed: number,
+    friendSeconds: number | null = null,
+    friendMoves: number | null = null,
+    round = 1,
+  ): void {
     this.play('select');
     this.armedTool = null;
     this.toolSequence = null;
@@ -4166,7 +4425,14 @@ export class GameCore {
     this.runSeed = safeSeed;
     this.runModifier = 'none';
     this.arenaChallengeSeed = safeSeed;
-    this.arenaFriendTarget = { seed: safeSeed, seconds: friendSeconds, moves: friendMoves };
+    this.arenaChallengeRound = Math.max(1, Math.min(99, Math.round(round || 1)));
+    this.arenaChallengeReplied = false;
+    this.arenaFriendTarget = {
+      seed: safeSeed,
+      seconds: friendSeconds,
+      moves: friendMoves,
+      round: this.arenaChallengeRound,
+    };
     this.arenaElapsedSeconds = 0;
     this.arenaIsOfficialClear = false;
     this.arenaIsPracticeClear = false;
@@ -4184,6 +4450,7 @@ export class GameCore {
         this.arenaFriendTarget.seed,
         this.arenaFriendTarget.seconds,
         this.arenaFriendTarget.moves,
+        this.arenaChallengeRound,
       );
       return;
     }
@@ -4242,6 +4509,7 @@ export class GameCore {
     this.editorShareCode = null;
     this.editorSharePar = null;
     this.editorShareBestMoves = null;
+    this.ugcShareDegradedReason = null;
     this.saveCustomDraft();
   }
 
@@ -4264,18 +4532,44 @@ export class GameCore {
   }
 
   openEditor(): void {
+    if (!this.isEditorUnlocked()) {
+      this.play('locked');
+      this.showToast(this.t('unlockHint', { level: EDITOR_UNLOCK_LEVEL }));
+      return;
+    }
     this.play('select');
+    this.markDisclosureSeen('editor');
     this.editorCodeModalOpen = false;
     this.editorVaultModalOpen = false;
+    this.editorRulesModalOpen = false;
+    this.editorGuideModalOpen = !this.hasSeenDisclosure('editorGuide');
     this.editorCodeError = null;
     this.refreshEditorPreview();
     this.session.setOverlay('editor');
+  }
+
+  dismissEditorGuide(): void {
+    this.play('select');
+    this.editorGuideModalOpen = false;
+    this.markDisclosureSeen('editorGuide');
+  }
+
+  openEditorRulesModal(): void {
+    this.play('select');
+    this.editorRulesModalOpen = true;
+  }
+
+  closeEditorRulesModal(): void {
+    this.play('select');
+    this.editorRulesModalOpen = false;
   }
 
   closeEditor(): void {
     this.play('select');
     this.editorCodeModalOpen = false;
     this.editorVaultModalOpen = false;
+    this.editorGuideModalOpen = false;
+    this.editorRulesModalOpen = false;
     this.editorCodeError = null;
     this.session.setOverlay(null);
   }
@@ -4386,6 +4680,8 @@ export class GameCore {
       this.editorVault = { ...this.editorVault, slots };
       this.saveCustomDraft();
     }
+    const safeOk = await this.verifyUgcShareSecurity(code, 'custom-copy');
+    if (!safeOk) return false;
     const ok = await this.adapter.copyText?.(code);
     if (ok) {
       this.play('complete');
@@ -4690,6 +4986,7 @@ export class GameCore {
     isAuthor: boolean,
     friendBestMoves: number | null,
     timeLimit: number | null = null,
+    round = 1,
   ): void {
     this.play('select');
     this.armedTool = null;
@@ -4698,6 +4995,8 @@ export class GameCore {
     this.dailyBoxClaimReward = null;
     this.arenaFriendTarget = null;
     this.arenaChallengeSeed = null;
+    this.arenaChallengeRound = 1;
+    this.arenaChallengeReplied = false;
     this.runFreeReviveUsed = false;
     this.runUpgradeRerollUsed = false;
     this.bulbStepRefundedThisStage = 0;
@@ -4707,6 +5006,8 @@ export class GameCore {
     this.customPlayCode = code;
     this.customPlayIsAuthor = isAuthor;
     this.customFriendBestMoves = friendBestMoves;
+    this.customChallengeRound = Math.max(1, Math.min(99, Math.round(round || 1)));
+    this.customChallengeReplied = false;
     this.customPlayTimeLimit = timeLimit;
     this.customActiveLevel = { ...level, tiles: level.tiles.map((t) => ({ ...t })) };
     this.editorCodeModalOpen = false;
@@ -4724,6 +5025,7 @@ export class GameCore {
         this.customPlayIsAuthor,
         this.customFriendBestMoves,
         this.customPlayTimeLimit,
+        this.customChallengeRound,
       );
       return;
     }
@@ -4736,27 +5038,48 @@ export class GameCore {
     this.openEditor();
   }
 
+  private prepareEditorShareTab(): void {
+    const existingCode = this.editorShareCode;
+    const compiled = existingCode ? null : compileCustomDraft(this.editorDraft);
+    const code = existingCode ?? (compiled && compiled.ok ? compiled.code : null);
+    if (!code) return;
+    if (compiled && compiled.ok) {
+      this.editorSharePar = compiled.par;
+      this.editorShareBestMoves = compiled.creatorBestMoves;
+    }
+    if (this.adapter.checkContentSecurity) {
+      this.editorShareCode = null;
+      void this.verifyUgcShareSecurity(code, 'custom-copy', undefined, true).then((ok) => {
+        if (ok) {
+          this.editorShareCode = code;
+        }
+      });
+    } else {
+      this.ugcShareDegradedReason = null;
+      this.editorShareCode = code;
+    }
+  }
+
   openEditorCodeModal(tab: 'share' | 'import' = 'import'): void {
     this.play('select');
     this.editorCodeModalOpen = true;
     this.editorCodeModalTab = tab;
     this.editorCodeError = null;
-    if (tab === 'share' && !this.editorShareCode) {
-      const compiled = compileCustomDraft(this.editorDraft);
-      if (compiled.ok) {
-        this.editorShareCode = compiled.code;
-        this.editorSharePar = compiled.par;
-        this.editorShareBestMoves = compiled.creatorBestMoves;
-      }
+    if (tab === 'share') {
+      this.prepareEditorShareTab();
+    } else {
+      this.ugcShareDegradedReason = null;
     }
   }
 
   openEditorCodeHub(): void {
     const compiled = compileCustomDraft(this.editorDraft);
     if (compiled.ok) {
-      this.editorShareCode = compiled.code;
       this.editorSharePar = compiled.par;
       this.editorShareBestMoves = compiled.creatorBestMoves;
+      if (!this.adapter.checkContentSecurity) {
+        this.editorShareCode = compiled.code;
+      }
       this.openEditorCodeModal('share');
       return;
     }
@@ -4768,13 +5091,10 @@ export class GameCore {
     this.play('select');
     this.editorCodeModalTab = tab;
     this.editorCodeError = null;
-    if (tab === 'share' && !this.editorShareCode) {
-      const compiled = compileCustomDraft(this.editorDraft);
-      if (compiled.ok) {
-        this.editorShareCode = compiled.code;
-        this.editorSharePar = compiled.par;
-        this.editorShareBestMoves = compiled.creatorBestMoves;
-      }
+    if (tab === 'share') {
+      this.prepareEditorShareTab();
+    } else {
+      this.ugcShareDegradedReason = null;
     }
   }
 
@@ -4787,6 +5107,7 @@ export class GameCore {
     this.play('select');
     this.editorCodeModalOpen = false;
     this.editorCodeError = null;
+    this.ugcShareDegradedReason = null;
   }
 
   appendEditorCodeChar(ch: string): void {
@@ -4858,9 +5179,122 @@ export class GameCore {
     return true;
   }
 
+  async verifyUgcShareSecurity(
+    code: string,
+    scene: 'custom-share' | 'custom-copy' | 'custom-card',
+    customText?: string,
+    silent = false,
+  ): Promise<boolean> {
+    if (!isStrictCustomShareCode(code)) {
+      this.ugcShareDegradedReason = 'invalid-format';
+      this.ugcVerifiedShareCode = null;
+      this.editorShareCode = null;
+      if (!silent) {
+        this.play('locked');
+        this.showToast(this.t('editorCodeErrBoard'));
+      }
+      return false;
+    }
+    if (this.adapter.checkContentSecurity) {
+      try {
+        const res = await this.adapter.checkContentSecurity({ code, customText, scene });
+        if (!res.ok) {
+          const reason: UgcSecurityRejectReason = res.reason ?? 'service-unavailable';
+          this.ugcShareDegradedReason = reason;
+          this.ugcVerifiedShareCode = null;
+          this.editorShareCode = null;
+          this.track('ugc_security_blocked', { reason, scene });
+          if (!silent) {
+            this.play('locked');
+            this.showToast(
+              reason === 'rejected'
+                ? this.t('ugcSecRejectedToast')
+                : reason === 'invalid-format'
+                  ? this.t('editorCodeErrBoard')
+                  : this.t('ugcSecDegradedLocalToast'),
+            );
+          }
+          return false;
+        }
+      } catch {
+        this.ugcShareDegradedReason = 'service-unavailable';
+        this.ugcVerifiedShareCode = null;
+        this.editorShareCode = null;
+        this.track('ugc_security_blocked', { reason: 'service-unavailable', scene });
+        if (!silent) {
+          this.play('locked');
+          this.showToast(this.t('ugcSecDegradedLocalToast'));
+        }
+        return false;
+      }
+    } else if (customText && customText.trim()) {
+      this.ugcShareDegradedReason = 'service-unavailable';
+      this.ugcVerifiedShareCode = null;
+      this.editorShareCode = null;
+      if (!silent) {
+        this.play('locked');
+        this.showToast(this.t('ugcSecDegradedLocalToast'));
+      }
+      return false;
+    }
+    this.ugcShareDegradedReason = null;
+    this.ugcVerifiedShareCode = code;
+    return true;
+  }
+
+  async requestEditorShareCode(): Promise<string | null> {
+    const compiled = compileCustomDraft(this.editorDraft);
+    if (!compiled.ok) {
+      this.play('locked');
+      this.showToast(this.customCompileErrorText(compiled.reason));
+      return null;
+    }
+    this.editorSharePar = compiled.par;
+    this.editorShareBestMoves = compiled.creatorBestMoves;
+    this.editorShareCode = null;
+    const safeOk = await this.verifyUgcShareSecurity(compiled.code, 'custom-copy');
+    if (!safeOk) {
+      this.editorShareCode = null;
+      return null;
+    }
+    this.editorShareCode = compiled.code;
+    this.saveCustomDraft();
+    this.play('complete');
+    this.showToast(this.t('editorGeneratedToast', { par: compiled.par }));
+    return compiled.code;
+  }
+
+  async submitFeedback(source: FeedbackRequest['source']): Promise<boolean> {
+    this.play('select');
+    const code = this.customPlayCode ?? this.editorShareCode ?? null;
+    const opened = await this.adapter.openFeedback?.({ source, code });
+    if (opened) {
+      this.showToast(this.t('feedbackOpenedToast'));
+      return true;
+    }
+    const fallback = `猫咪小电工 · 举报与反馈 (${source})`;
+    await this.adapter.copyText?.(fallback);
+    this.showToast(this.t('feedbackCopiedToast'));
+    return false;
+  }
+
   async copyEditorShareCode(): Promise<boolean> {
-    const code = this.editorShareCode ?? this.customPlayCode ?? this.compileEditorShareCode();
+    const compiled = !this.editorShareCode && !this.customPlayCode ? compileCustomDraft(this.editorDraft) : null;
+    if (compiled && !compiled.ok) {
+      this.play('locked');
+      this.showToast(this.customCompileErrorText(compiled.reason));
+      return false;
+    }
+    const code = this.editorShareCode ?? this.customPlayCode ?? (compiled && compiled.ok ? compiled.code : null);
     if (!code) return false;
+    const safeOk = await this.verifyUgcShareSecurity(code, 'custom-copy');
+    if (!safeOk) return false;
+    if (!this.editorShareCode && compiled && compiled.ok) {
+      this.editorShareCode = compiled.code;
+      this.editorSharePar = compiled.par;
+      this.editorShareBestMoves = compiled.creatorBestMoves;
+      this.saveCustomDraft();
+    }
     const ok = await this.adapter.copyText?.(code);
     if (ok) {
       this.play('complete');
@@ -4872,24 +5306,158 @@ export class GameCore {
   }
 
   async shareCustomLevel(): Promise<boolean> {
+    const compiled = this.session.mode !== 'custom' && !this.editorShareCode ? compileCustomDraft(this.editorDraft) : null;
+    if (compiled && !compiled.ok) {
+      this.play('locked');
+      this.showToast(this.customCompileErrorText(compiled.reason));
+      return false;
+    }
     const code = this.session.mode === 'custom'
       ? (this.customPlayCode ?? this.editorShareCode)
-      : (this.editorShareCode ?? this.compileEditorShareCode());
+      : (this.editorShareCode ?? (compiled && compiled.ok ? compiled.code : null));
     if (!code) return false;
+    const safeOk = await this.verifyUgcShareSecurity(code, 'custom-share');
+    if (!safeOk) return false;
+    if (this.session.mode !== 'custom' && !this.editorShareCode && compiled && compiled.ok) {
+      this.editorShareCode = compiled.code;
+      this.editorSharePar = compiled.par;
+      this.editorShareBestMoves = compiled.creatorBestMoves;
+      this.saveCustomDraft();
+    }
     const decoded = decodeCustomLevel(code);
     const size = decoded.ok ? decoded.level.size : this.editorDraft.size;
     const par = decoded.ok ? decoded.par : (this.editorSharePar ?? 1);
-    const moves = this.session.mode === 'custom' && this.session.phase === 'won'
+    const isChallenger = this.session.mode === 'custom' && !this.customPlayIsAuthor;
+    const isWonCustom = this.session.mode === 'custom' && this.session.phase === 'won';
+    const moves = isWonCustom
       ? this.session.moves
       : (this.editorShareBestMoves ?? this.editorDraft.creatorBestMoves ?? null);
+    const nextRound = isChallenger ? Math.min(99, this.customChallengeRound + 1) : 1;
     this.track('share_challenge', { mode: 'custom', size, par, moves: moves ?? 0 });
-    const ok = await this.adapter.shareCustomLevel?.({ code, size, par, moves });
+    const ok = await this.adapter.shareCustomLevel?.({
+      code,
+      size,
+      par,
+      moves,
+      friendMoves: moves,
+      rivalMoves: isChallenger ? this.customFriendBestMoves : null,
+      round: nextRound,
+    });
     if (ok) {
       this.play('complete');
-      this.showToast(this.t('editorShareToast'));
+      if (isWonCustom) {
+        this.customChallengeReplied = true;
+        const outcome: FriendChallengeRecord['outcome'] = !isChallenger
+          ? 'pending'
+          : (this.customFriendBestMoves === null
+            ? 'win'
+            : (this.session.moves < this.customFriendBestMoves ? 'win' : this.session.moves === this.customFriendBestMoves ? 'tie' : 'loss'));
+        this.session.recordFriendChallenge({
+          id: `custom:${code}`,
+          mode: 'custom',
+          code,
+          size,
+          par,
+          round: isChallenger ? this.customChallengeRound : 1,
+          mySeconds: null,
+          myMoves: this.session.moves,
+          friendSeconds: null,
+          friendMoves: isChallenger ? this.customFriendBestMoves : null,
+          outcome,
+          replied: true,
+          updatedAt: this.adapter.now(),
+        });
+      }
+      this.showToast(
+        isChallenger
+          ? this.t('friendChallengeRepliedToast', { round: nextRound })
+          : this.t('editorShareToast'),
+      );
       return true;
     }
     return this.copyEditorShareCode();
+  }
+
+  getFriendChallengeRecords(): FriendChallengeRecord[] {
+    return (this.session.progress.friendChallenges ?? []).slice(0, 6);
+  }
+
+  replayFriendChallengeRecord(id: string): boolean {
+    const rec = (this.session.progress.friendChallenges ?? []).find((item) => item.id === id);
+    if (!rec) return false;
+    this.pendingOverlay = null;
+    this.pendingOverlayTtl = 0;
+    if (rec.mode === 'arena' && rec.seed) {
+      this.startFriendChallenge(rec.seed, rec.friendSeconds, rec.friendMoves, rec.round);
+      return true;
+    }
+    if (rec.mode === 'custom' && rec.code) {
+      const decoded = decodeCustomLevel(rec.code);
+      if (!decoded.ok) {
+        this.play('locked');
+        this.showToast(this.customDecodeErrorText(decoded.reason));
+        return false;
+      }
+      this.launchCustomLevel(
+        decoded.level,
+        decoded.code,
+        false,
+        rec.friendMoves ?? decoded.creatorBestMoves,
+        null,
+        rec.round,
+      );
+      return true;
+    }
+    return false;
+  }
+
+  async replyFriendChallengeRecord(id: string): Promise<boolean> {
+    const rec = (this.session.progress.friendChallenges ?? []).find((item) => item.id === id);
+    if (!rec) return false;
+    const nextRound = Math.min(99, rec.round + 1);
+    if (rec.mode === 'arena' && rec.seed && rec.mySeconds !== null) {
+      const delta = rec.friendSeconds !== null
+        ? Math.round((rec.mySeconds - rec.friendSeconds) * 10) / 10
+        : null;
+      const ok = this.adapter.shareChallenge
+        ? await this.adapter.shareChallenge({
+            seed: rec.seed,
+            seconds: rec.mySeconds,
+            moves: rec.myMoves ?? rec.par,
+            round: nextRound,
+            friendSeconds: rec.friendSeconds,
+            friendMoves: rec.friendMoves,
+            deltaSeconds: delta,
+          })
+        : false;
+      if (ok) {
+        this.session.recordFriendChallenge({ ...rec, replied: true, updatedAt: this.adapter.now() });
+        this.showToast(this.t('friendChallengeRepliedToast', { round: nextRound }));
+        return true;
+      }
+      this.showToast(this.t('challengeUnavailable'));
+      return false;
+    }
+    if (rec.mode === 'custom' && rec.code) {
+      const safeOk = await this.verifyUgcShareSecurity(rec.code, 'custom-share');
+      if (!safeOk) return false;
+      const ok = await this.adapter.shareCustomLevel?.({
+        code: rec.code,
+        size: rec.size ?? 4,
+        par: rec.par,
+        moves: rec.myMoves,
+        friendMoves: rec.myMoves,
+        rivalMoves: rec.friendMoves,
+        round: nextRound,
+      });
+      if (ok) {
+        this.session.recordFriendChallenge({ ...rec, replied: true, updatedAt: this.adapter.now() });
+        this.showToast(this.t('friendChallengeRepliedToast', { round: nextRound }));
+        return true;
+      }
+      return false;
+    }
+    return false;
   }
 
   getCustomFriendComparisonText(): string | null {

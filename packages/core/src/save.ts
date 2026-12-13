@@ -100,6 +100,23 @@ export interface ArenaRecordEntry {
   official: boolean;
 }
 
+export interface FriendChallengeRecord {
+  id: string;
+  mode: 'arena' | 'custom';
+  seed?: number;
+  code?: string;
+  size?: number;
+  par: number;
+  round: number;
+  mySeconds: number | null;
+  myMoves: number | null;
+  friendSeconds: number | null;
+  friendMoves: number | null;
+  outcome: 'win' | 'tie' | 'loss' | 'pending';
+  replied: boolean;
+  updatedAt: number;
+}
+
 export interface WeeklyLoopStats {
   dailyStages: number;
   endlessStages: number;
@@ -188,7 +205,12 @@ export interface Progress {
   weeklyLoopWeekKey: string;
   weeklyLoopStats: WeeklyLoopStats;
   weeklyLoopClaimed: string[];
+  seenDisclosures: string[];
+  friendChallenges: FriendChallengeRecord[];
 }
+
+export const DISCLOSURE_KEYS = ['daily', 'workshop', 'endless', 'editor', 'editorGuide'] as const;
+export type DisclosureKey = (typeof DISCLOSURE_KEYS)[number];
 
 export const DAILY_HINTS = 3;
 
@@ -335,6 +357,8 @@ export function defaultProgress(): Progress {
     weeklyLoopWeekKey: '',
     weeklyLoopStats: { dailyStages: 0, endlessStages: 0, arenaRuns: 0, totalClears: 0 },
     weeklyLoopClaimed: [],
+    seenDisclosures: [],
+    friendChallenges: [],
   };
 }
 
@@ -502,6 +526,65 @@ export function parseProgress(raw: string | null): Progress {
     if (Array.isArray(data.weeklyLoopClaimed)) {
       const valid = new Set(WEEKLY_LOOP_GOALS.map((def) => def.id));
       base.weeklyLoopClaimed = Array.from(new Set((data.weeklyLoopClaimed as unknown[]).filter((id): id is string => typeof id === 'string' && valid.has(id))));
+    }
+    if (Array.isArray(data.seenDisclosures)) {
+      const valid = new Set<string>(DISCLOSURE_KEYS);
+      base.seenDisclosures = Array.from(new Set((data.seenDisclosures as unknown[]).filter((id): id is string => typeof id === 'string' && valid.has(id))));
+    }
+    if (Array.isArray(data.friendChallenges)) {
+      const seenFc = new Set<string>();
+      const validFc: FriendChallengeRecord[] = [];
+      for (const item of data.friendChallenges as unknown[]) {
+        if (!item || typeof item !== 'object') continue;
+        const entry = item as Record<string, unknown>;
+        const mode = entry.mode === 'arena' || entry.mode === 'custom' ? entry.mode : null;
+        if (!mode) continue;
+        const par = integer(entry.par, 1, 9999) ? entry.par : 1;
+        const round = integer(entry.round, 1, 99) ? entry.round : 1;
+        let id = '';
+        let seed: number | undefined;
+        let code: string | undefined;
+        let size: number | undefined;
+        if (mode === 'arena') {
+          if (!integer(entry.seed, 1, 2_147_483_647)) continue;
+          seed = entry.seed;
+          id = `arena:${seed}`;
+        } else {
+          if (typeof entry.code !== 'string' || !/^CC[12][ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{3,157}$/.test(entry.code)) continue;
+          code = entry.code;
+          if (entry.size === 4 || entry.size === 5 || entry.size === 6) size = entry.size;
+          id = `custom:${code}`;
+        }
+        if (seenFc.has(id)) continue;
+        seenFc.add(id);
+        const parseSec = (v: unknown): number | null =>
+          typeof v === 'number' && Number.isFinite(v) && v >= 0.1 && v <= 60 ? Math.round(v * 10) / 10 : null;
+        const parseMoves = (v: unknown): number | null =>
+          integer(v, 0, 1_000_000) ? v : null;
+        const outcome = entry.outcome === 'win' || entry.outcome === 'tie' || entry.outcome === 'loss' || entry.outcome === 'pending'
+          ? entry.outcome
+          : 'pending';
+        const updatedAt = typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt) && entry.updatedAt >= 0
+          ? Math.trunc(entry.updatedAt)
+          : 0;
+        validFc.push({
+          id,
+          mode,
+          ...(seed !== undefined ? { seed } : {}),
+          ...(code !== undefined ? { code } : {}),
+          ...(size !== undefined ? { size } : {}),
+          par,
+          round,
+          mySeconds: parseSec(entry.mySeconds),
+          myMoves: parseMoves(entry.myMoves),
+          friendSeconds: parseSec(entry.friendSeconds),
+          friendMoves: parseMoves(entry.friendMoves),
+          outcome,
+          replied: entry.replied === true,
+          updatedAt,
+        });
+      }
+      base.friendChallenges = validFc.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
     }
     if (data.tools && typeof data.tools === 'object') {
       if (integer(data.tools.drill, 0, 999)) base.tools.drill = data.tools.drill;
