@@ -16,7 +16,6 @@ const run = promisify(execFile);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const out = path.join(root, 'dist-wechat');
 const artSrc = path.join(root, 'public/art/circuit-craftsman');
-const catSrc = path.join(root, 'public/assets/cat');
 
 const APPID = process.env.WX_APPID ?? 'wx6ac3f5090a6b99c5';
 
@@ -77,9 +76,6 @@ for (const asset of assets) {
   const ext = cap.jpeg ? '.jpg' : '.png';
   const target = path.join(out, 'art/circuit-craftsman', asset.file.replace(/\.[^.]+$/, ext));
   await convert(path.join(artSrc, asset.file), target, cap);
-}
-for (const pose of ['idle', 'wave', 'salute', 'celebrate']) {
-  await convert(path.join(catSrc, `cat-${pose}.png`), path.join(out, `assets/cat/cat-${pose}.png`), { jpeg: false, size: 360 });
 }
 
 // 3. Mini-game manifests

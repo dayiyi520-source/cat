@@ -13,6 +13,7 @@
     "./session": "./src/session.ts",
     "./save": "./src/save.ts",
     "./i18n": "./src/i18n.ts",
+    "./text": "./src/text.ts",
     "./solver": "./src/solver.ts",
     "./geometry": "./src/geometry.ts",
     "./weather": "./src/weather.ts",

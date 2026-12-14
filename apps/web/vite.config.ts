@@ -19,9 +19,6 @@ export default defineConfig(({ command }) => ({
       for (const file of new Set(Object.values(ART_FILES))) {
         this.emitFile({ type: 'asset', fileName: `art/circuit-craftsman/${file}`, source: await readPublic(`art/circuit-craftsman/${file}`) });
       }
-      for (const catFile of ['cat-idle.png', 'cat-wave.png', 'cat-salute.png', 'cat-celebrate.png']) {
-        this.emitFile({ type: 'asset', fileName: `assets/cat/${catFile}`, source: await readPublic(`assets/cat/${catFile}`) });
-      }
       for (const [name, file] of [['logic-solver', 'node_modules/logic-solver/LICENSE']]) {
         this.emitFile({ type: 'asset', fileName: `licenses/${name}.txt`, source: await readRoot(file) });
       }

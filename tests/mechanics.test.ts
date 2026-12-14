@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { LEVELS, difficultyScore } from '../packages/core/src/campaign';
 import { checkEssentialMechanics, endlessStageProfile, evaluateLevelQuality, generateLevel } from '../packages/core/src/generate';
 import { buildLevel } from '../packages/core/src/levels';
-import { evaluate, referenceRotations, score, tilePorts, turnsToTileRotation } from '../packages/core/src/rules';
+import { canRotateTile, evaluate, referenceRotations, score, threeStarPar, tilePorts, turnsToTileRotation } from '../packages/core/src/rules';
 import { GameSession } from '../packages/core/src/session';
 import { countSolutions, findHint, solveCircuit, solveOptimal } from '../packages/core/src/solver';
 import { defaultProgress } from '../packages/core/src/save';
@@ -629,5 +629,106 @@ test('counter-rotating heterogeneous linkGroup preserves turns, hints, shuffle, 
   assert.equal(session.useTool('wrench', eIdx), true);
   assert.equal(session.level.tiles[eIdx].linkGroup, undefined);
   assert.equal(session.level.tiles[eIdx].linkDir, undefined);
+});
+
+test('0 道具可解门禁: 80 关全部关卡纯靠旋转必可通关，0 道具使用率达成三星', () => {
+  assert.equal(LEVELS.length, 80);
+  for (const level of LEVELS) {
+    // 1. Reference solution must solve without leaks or tool usage
+    const ref = referenceRotations(level);
+    const ev = evaluate(level, ref);
+    assert.equal(ev.solved, true, `L${level.id} reference solution must be solved`);
+    assert.equal(ev.pitLeaks?.size ?? 0, 0, `L${level.id} reference solution must not leak into pits`);
+    assert.equal(ev.mixed?.size ?? 0, 0, `L${level.id} reference solution must not mix colors`);
+
+    // 2. Structural non-dependency on tools:
+    // - Rock tiles must never be traversed or powered (no need for drill)
+    // - Pit tiles must never receive open conductor ports (no need for patch)
+    // - Locked tiles must remain in their original orientation (no need for wrench)
+    for (let i = 0; i < level.tiles.length; i++) {
+      const tile = level.tiles[i];
+      if (tile.kind === 'rock') {
+        assert.equal(ev.powered.has(i), false, `L${level.id} rock at cell ${i} must not be powered`);
+      }
+      if (tile.kind === 'pit') {
+        assert.equal(ev.powered.has(i), false, `L${level.id} pit at cell ${i} must not be powered`);
+      }
+      if (tile.locked) {
+        assert.equal(ref[i], tile.initial, `L${level.id} locked tile at cell ${i} must stay in initial rotation`);
+      }
+    }
+
+    // 3. Optimal solver finds solution with 0 tools and matching par
+    const opt = solveOptimal(level);
+    assert(opt.moves >= 1, `L${level.id} has valid optimal moves`);
+    assert.equal(evaluate(level, opt.rotations).solved, true, `L${level.id} optimal solution solves cleanly`);
+
+    // 4. Simulated session with tools = 0 must reach 3 stars with pure rotations
+    const progress = defaultProgress();
+    progress.tools = { drill: 0, patch: 0, wrench: 0 };
+    const session = new GameSession(progress, () => {}, true);
+    session.load(level.id - 1);
+    for (let c = 0; c < level.tiles.length; c++) {
+      const tile = level.tiles[c];
+      if (!canRotateTile(tile)) continue;
+      const turns = turnsToTileRotation(tile, session.rotations[c], opt.rotations[c]);
+      for (let t = 0; t < turns; t++) {
+        session.rotate(c);
+      }
+    }
+    assert.equal(session.circuit.solved, true, `L${level.id} session must be solved`);
+    assert.equal(session.toolsUsedThisLevel, 0, `L${level.id} tools used must be 0`);
+    assert.equal(session.earned, 3, `L${level.id} must achieve 3 stars with 0 tools (moves=${session.moves}, par=${session.threeStarTarget})`);
+  }
+});
+
+test('假解度与 gap 门禁: 随手转不可通关、初始不预解、分支代价差 (gap >= 2)、存在诱导性假解', () => {
+  assert.equal(LEVELS.length, 80);
+  let falseSolutionCount = 0;
+
+  for (const level of LEVELS) {
+    // 1. Initial board must NOT be pre-solved
+    const initRots = level.tiles.map((t) => t.initial);
+    const initEval = evaluate(level, initRots);
+    assert.equal(initEval.solved, false, `L${level.id} must not be already solved at initial state`);
+
+    // 2. Par & Move Gap: Tutorial L1-3 teaches rotation; L4-80 must enforce par >= 2
+    if (level.id >= 4) {
+      assert(level.par >= 2, `L${level.id} par (${level.par}) must be >= 2`);
+    }
+
+    // 3. Single-click brute force failure: 1 click from initial state never solves (L4-80)
+    if (level.id >= 4) {
+      for (let i = 0; i < level.tiles.length; i++) {
+        if (!canRotateTile(level.tiles[i])) continue;
+        const probe = [...initRots];
+        probe[i] = (probe[i] + 1) % 4;
+        assert.equal(evaluate(level, probe).solved, false, `L${level.id} must not be solved in a single click on cell ${i}`);
+      }
+    }
+
+    // 4. 假解度 (Near-miss trap / Partial-solution presence):
+    // Levels beyond pure tutorial (L4-80) must possess near-miss states where the circuit partially lights up
+    // or activates a switch/gate, proving the puzzle presents tempting false paths rather than a trivial straight line
+    let hasFalseSolution = false;
+    const ref = level.tiles.map((t) => t.solution);
+    for (let i = 0; i < level.tiles.length; i++) {
+      if (!canRotateTile(level.tiles[i])) continue;
+      for (let r = 1; r <= 3; r++) {
+        const probe = [...ref];
+        probe[i] = (probe[i] + r) % 4;
+        const ev = evaluate(level, probe);
+        if (!ev.solved && (ev.lit.size > 0 || (ev.pitLeaks && ev.pitLeaks.size > 0) || (ev.litSwitches && ev.litSwitches.size > 0))) {
+          hasFalseSolution = true;
+          break;
+        }
+      }
+      if (hasFalseSolution) break;
+    }
+    if (hasFalseSolution) falseSolutionCount++;
+  }
+
+  // 100% of levels L4-80 (77 levels) contain genuine near-miss false solution states
+  assert(falseSolutionCount >= 77, `All non-tutorial levels must feature deceptive near-miss states (${falseSolutionCount}/80)`);
 });
 

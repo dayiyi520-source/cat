@@ -12,7 +12,7 @@ const zh = {
   hintUsed: '已用提示', stepsToThreeStars: '还差 {count} 步得三星', tryAgain: '再玩一次', next: '下一关', backLevels: '返回选关',
   sound: '游戏音效', motion: '减少动效', on: '开启', off: '关闭', backGame: '返回游戏',
   initialSkin: '默认样式', starPrice: '{count} 颗星',
-  skinLocked: '需 {count} 颗星', selected: '使用中', locked: '未解锁',
+  skinLocked: '需通关第 {count} 关', selected: '使用中', locked: '未解锁',
   coins: '电量', doubleCoins: '双倍领取', freeHint: '免费提示', adFallback: '暂不可用',
   hintAskTitle: '需要提示吗？',
   hintAskQuota: '今日免费提示 {free}/{max}',

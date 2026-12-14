@@ -233,7 +233,7 @@ export function isItemUnlocked(progress: Progress, key: string, costCoins: numbe
 }
 
 export function isSkinUnlocked(progress: Progress, skin: (typeof SKINS)[number]): boolean {
-  return skin.cost === 0 || progress.unlockedItems.includes(`skin:${skin.id}`) || totalStars(progress) >= skin.cost;
+  return skin.cost === 0 || progress.unlockedItems.includes(`skin:${skin.id}`) || progress.unlocked > skin.cost;
 }
 
 export function calendarDayDiff(fromDay: string, toDay: string): number {

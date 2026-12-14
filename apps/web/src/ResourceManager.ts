@@ -1,5 +1,5 @@
-import { ART, CAT_ART, PRELOAD_ART } from './assets';
-import type { ArtKey, CatPoseKey } from './assets';
+import { ART, PRELOAD_ART } from './assets';
+import type { ArtKey } from './assets';
 import type { PlatformAdapter } from './PlatformAdapter';
 import { SKINS } from '@circuit/core/save';
 
@@ -12,10 +12,7 @@ export class ResourceManager {
   constructor(private adapter: PlatformAdapter) {}
 
   async preload(onProgress?: (progress: number) => void): Promise<void> {
-    const entries: [string, string][] = [
-      ...PRELOAD_ART.map((key: ArtKey): [string, string] => [key, ART[key]]),
-      ...(Object.entries(CAT_ART) as [CatPoseKey, string][]).map(([pose, url]): [string, string] => [`cat-${pose}`, url]),
-    ];
+    const entries: [string, string][] = PRELOAD_ART.map((key: ArtKey): [string, string] => [key, ART[key]]);
 
     let done = 0;
     const total = entries.length;

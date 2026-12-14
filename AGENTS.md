@@ -23,8 +23,8 @@ WeChat Mini Game build use the same zero-DOM canvas client in `apps/web`.
 
 - `apps/web/` — 单 `<canvas>` 零 DOM 架构入口（`PlatformAdapter.ts`、`ResourceManager.ts`、`GameCore.ts`、`CanvasRenderer.ts`、`main.ts`）。
 - `dist-wechat/` — 微信小游戏产物（`npm run build:wechat`，Canvas 客户端）。
-- `packages/core/src/` — 纯游戏规则、80 关战役、生成器、会话状态机、存档校验与 i18n，禁止引入任何 DOM / `wx` / 浏览器 API。
-- `public/art/` & `public/assets/cat/` — 运行时贴图与猫咪角色资源。
+- `packages/core/src/` — 纯游戏规则、80 关战役、生成器、会话状态机、存档校验与中文文案，禁止引入任何 DOM / `wx` / 浏览器 API。
+- `public/art/` — 运行时贴图与场景美术资源。
 
 ## Run and check
 

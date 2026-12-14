@@ -7,6 +7,7 @@ export * from './session';
 export type { Hint, HintFinder } from './hint';
 export * from './save';
 export * from './i18n';
+export * from './text';
 export * from './weather';
 export * from './economy';
 export * from './ads';

@@ -23,13 +23,6 @@ export const ART: Record<ArtKey, string> = Object.fromEntries(
   Object.entries(ART_FILES).map(([key, file]) => [key, `${normalizedBase}art/circuit-craftsman/${runtimeFile(key, file)}`]),
 ) as Record<ArtKey, string>;
 
-export type CatPoseKey = 'idle' | 'wave' | 'salute' | 'celebrate';
-export const CAT_ART: Record<CatPoseKey, string> = {
-  idle: `${normalizedBase}assets/cat/cat-idle.png`,
-  wave: `${normalizedBase}assets/cat/cat-wave.png`,
-  salute: `${normalizedBase}assets/cat/cat-salute.png`,
-  celebrate: `${normalizedBase}assets/cat/cat-celebrate.png`,
-};
 
 export const PRELOAD_ART: ArtKey[] = [
   'tile-power',

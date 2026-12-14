@@ -230,8 +230,7 @@ test('cosmetic thresholds survive serialization and cannot spend unavailable sta
   for (const skin of SKINS) {
     for (const points of skin.cost === 0 ? [0] : [skin.cost - 1, skin.cost]) {
       const progress = unlocked();
-      let remaining = points;
-      progress.stars = progress.stars.map(() => { const value = Math.min(3, remaining); remaining -= value; return value; });
+      progress.unlocked = points + 1;
       const session = new GameSession(progress);
       assert.equal(session.setSkin(skin.id), points >= skin.cost);
       const restored = parseProgress(JSON.stringify(session.progress));
