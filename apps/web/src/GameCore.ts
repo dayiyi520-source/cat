@@ -391,6 +391,7 @@ export class GameCore {
   readonly winSurgeDuration = 0.45;
   focusedSwitchPair: { id: number; originCell: number; ttl: number; maxTtl: number } | null = null;
   focusedLinkGroup: { group: number; originCell: number; ttl: number; maxTtl: number } | null = null;
+  private prevPitLeaks = new Set<number>();
   lastLightPitchScale = 1;
   comboCount = 0;
   comboTtl = 0;
@@ -1027,6 +1028,7 @@ export class GameCore {
       this.mechanicGuide = null;
       this.focusedSwitchPair = null;
       this.focusedLinkGroup = null;
+      this.prevPitLeaks = new Set(this.session.circuit.pitLeaks ?? []);
       this.winSurgeTtl = 0;
       this.pulseToolHint = null;
       this.pulseToolHintTtl = 0;
@@ -1142,6 +1144,33 @@ export class GameCore {
         for (const [a, b] of change.newlyEdges ?? []) {
           this.spawnSeamSparks(a, b, 6);
         }
+      }
+    }
+
+    if (change.type === 'rotate' || change.type === 'tool') {
+      const leaks = this.session.circuit.pitLeaks;
+      if (leaks && leaks.size > 0) {
+        let newlyLeaked = false;
+        for (const pitIdx of leaks) {
+          if (!this.prevPitLeaks.has(pitIdx)) {
+            newlyLeaked = true;
+            this.spawnRing(pitIdx, '#ef4444', 0.44);
+            this.spawnCellBurst(pitIdx, 8, ['#ef4444', '#fde047', '#38bdf8'], 'spark', 2.0);
+          }
+        }
+        for (const [wireIdx, pitIdx] of this.session.circuit.leakEdges ?? []) {
+          this.spawnSeamSparks(wireIdx, pitIdx, 4);
+        }
+        if (newlyLeaked) {
+          this.play('locked');
+          this.showToast(this.t('pitLeakToast'));
+          if (this.catBubbleTtl <= 0.3) {
+            this.showCatSpeech(this.t('pitLeakSpeech'), 'salute', 3.6);
+          }
+        }
+        this.prevPitLeaks = new Set(leaks);
+      } else {
+        this.prevPitLeaks.clear();
       }
     }
 
@@ -1973,7 +2002,7 @@ export class GameCore {
 
   hasTownOrdersAttention(): { todayIncomplete: boolean; weekIncomplete: boolean; any: boolean } {
     const todayIncomplete = this.getDailyClearedCount() < 3 || this.session.canOpenDailyBox;
-    const weekIncomplete = !this.session.progress.weeklyRewardClaimed;
+    const weekIncomplete = this.getWeeklyAttendanceState().canClaim;
     return {
       todayIncomplete,
       weekIncomplete,
@@ -3244,8 +3273,12 @@ export class GameCore {
         if (Math.abs(diff) < 0.8) {
           this.visualAngles[i] = target;
         } else {
-          // Prefer clockwise spin visual
-          if (diff < -10) diff += 360;
+          // Reverse-linked tiles animate counter-clockwise; regular tiles animate clockwise
+          if (tiles[i].linkDir === -1) {
+            if (diff > 10) diff -= 360;
+          } else {
+            if (diff < -10) diff += 360;
+          }
           this.visualAngles[i] = cur + diff * Math.min(1, dt * 20);
         }
       }
@@ -4733,12 +4766,20 @@ export class GameCore {
     const prevPowered = this.editorPreview.circuit.powered.size;
     const prevLit = this.editorPreview.circuit.lit.size;
     const prevEdges = this.editorPreview.circuit.edges.length;
+    const prevPitLeaks = this.editorPreview.circuit.pitLeaks?.size ?? 0;
     const cells = this.editorDraft.cells.map((c) => ({ ...c }));
     const cur = cells[index];
     const tool = this.editorTool;
 
     if (tool === 'rotate') {
-      if (cur.kind === 'empty' || cur.kind === 'rock' || cur.kind === 'power' || cur.kind === 'bulb' || cur.kind === 'cross') {
+      if (
+        cur.kind === 'empty'
+        || cur.kind === 'rock'
+        || cur.kind === 'pit'
+        || cur.kind === 'power'
+        || cur.kind === 'bulb'
+        || cur.kind === 'cross'
+      ) {
         this.play('locked');
         return;
       }
@@ -4755,6 +4796,7 @@ export class GameCore {
         ...cur,
         locked: nextLocked ? true : undefined,
         linkGroup: nextLocked ? undefined : cur.linkGroup,
+        linkDir: nextLocked ? undefined : cur.linkDir,
       });
       this.play('select');
     } else if (tool === 'link') {
@@ -4763,11 +4805,24 @@ export class GameCore {
         this.showToast(this.t('editorModNeedWireToast'));
         return;
       }
-      const nextGroup = cur.linkGroup === undefined ? 1 : cur.linkGroup === 1 ? 2 : undefined;
+      let nextGroup: 1 | 2 | undefined;
+      let nextDir: 1 | -1 | undefined;
+      if (cur.linkGroup === undefined) {
+        nextGroup = 1;
+      } else if (cur.linkGroup === 1 && cur.linkDir !== -1) {
+        nextGroup = 1;
+        nextDir = -1;
+      } else if (cur.linkGroup === 1) {
+        nextGroup = 2;
+      } else if (cur.linkGroup === 2 && cur.linkDir !== -1) {
+        nextGroup = 2;
+        nextDir = -1;
+      }
       cells[index] = sanitizeCustomCellDraft({
         ...cur,
         locked: nextGroup ? undefined : cur.locked,
         linkGroup: nextGroup,
+        linkDir: nextDir,
       });
       this.play('select');
     } else if (tool === 'switch') {
@@ -4829,11 +4884,18 @@ export class GameCore {
         return;
       }
       const targetGroup = tool === 'link1' ? 1 : 2;
-      const nextGroup = cur.linkGroup === targetGroup ? undefined : targetGroup;
+      let nextGroup: 1 | 2 | undefined = targetGroup;
+      let nextDir: 1 | -1 | undefined;
+      if (cur.linkGroup === targetGroup && cur.linkDir !== -1) {
+        nextDir = -1;
+      } else if (cur.linkGroup === targetGroup && cur.linkDir === -1) {
+        nextGroup = undefined;
+      }
       cells[index] = sanitizeCustomCellDraft({
         ...cur,
         locked: nextGroup ? undefined : cur.locked,
         linkGroup: nextGroup,
+        linkDir: nextDir,
       });
       this.play('select');
     } else if (tool === 'switch1' || tool === 'switch2') {
@@ -4872,7 +4934,7 @@ export class GameCore {
       });
       this.play('select');
     } else if (tool === 'clearMod') {
-      if (!cur.locked && !cur.linkGroup && cur.switchId === undefined && cur.gateId === undefined) {
+      if (!cur.locked && !cur.linkGroup && cur.linkDir !== -1 && cur.switchId === undefined && cur.gateId === undefined) {
         this.play('select');
         return;
       }
@@ -4893,7 +4955,7 @@ export class GameCore {
             if (cells[i].kind === 'power') cells[i] = { kind: 'empty', rotation: 0 };
           }
         }
-        cells[index] = tool === 'empty' || tool === 'rock' || tool === 'power'
+        cells[index] = tool === 'empty' || tool === 'rock' || tool === 'pit' || tool === 'power'
           ? { kind: tool, rotation: 0 }
           : sanitizeCustomCellDraft({ ...cur, kind: tool, rotation: 0 });
         this.play('select');
@@ -4903,7 +4965,13 @@ export class GameCore {
     this.invalidateEditorShareState();
     this.refreshEditorPreview();
     const nextCircuit = this.editorPreview.circuit;
-    if (nextCircuit.lit.size > prevLit) {
+    const nextPitLeaks = nextCircuit.pitLeaks?.size ?? 0;
+    if (nextPitLeaks > prevPitLeaks) {
+      this.play('locked');
+      if (prevPitLeaks === 0) {
+        this.showToast(this.t('editorPitLeakToast'));
+      }
+    } else if (nextCircuit.lit.size > prevLit) {
       const litStep = Math.max(0, Math.min(LIGHT_PENTATONIC_RATIOS.length - 1, nextCircuit.lit.size - 1));
       const pitchScale = LIGHT_PENTATONIC_RATIOS[litStep];
       this.lastLightPitchScale = pitchScale;

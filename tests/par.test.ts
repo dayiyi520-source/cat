@@ -14,9 +14,7 @@ function playRotations(session: GameSession, rotations: readonly number[]): void
   for (let cell = 0; cell < session.level.tiles.length && !session.circuit.solved; cell++) {
     const tile = session.level.tiles[cell];
     if (!canRotateTile(tile)) continue;
-    const count = tile.linkGroup
-      ? ((rotations[cell] - session.rotations[cell]) % 4 + 4) % 4
-      : turnsToTileRotation(tile, session.rotations[cell], rotations[cell]);
+    const count = turnsToTileRotation(tile, session.rotations[cell], rotations[cell]);
     for (let step = 0; step < count && !session.circuit.solved; step++) {
       assert.equal(session.rotate(cell), true);
     }

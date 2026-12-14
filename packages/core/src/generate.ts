@@ -13,6 +13,7 @@ export interface GenerateOptions {
   bridges?: number;
   locked?: number;
   links?: number;
+  reverseLinks?: boolean;
   oneWay?: number;
   switches?: number;
   color?: boolean;
@@ -71,7 +72,7 @@ const generatedParCache = new Map<string, number>();
 const generatedLevelCache = new Map<string, Level>();
 
 function parCacheKey(seed: number, options: GenerateOptions): string {
-  return `${seed}:${options.id ?? ''}:${options.size}:${options.bulbs}:${options.obstacles}:${options.rocks ?? 0}:${options.pits ?? 0}:${options.bridges ?? 0}:${options.locked ?? 0}:${options.links ?? 0}:${options.oneWay ?? 0}:${options.switches ?? 0}:${options.color ? 1 : 0}:${options.maxReference ?? 0}:${options.maxPathLength ?? 0}`;
+  return `${seed}:${options.id ?? ''}:${options.size}:${options.bulbs}:${options.obstacles}:${options.rocks ?? 0}:${options.pits ?? 0}:${options.bridges ?? 0}:${options.locked ?? 0}:${options.links ?? 0}:${options.reverseLinks ? 1 : 0}:${options.oneWay ?? 0}:${options.switches ?? 0}:${options.color ? 1 : 0}:${options.maxReference ?? 0}:${options.maxPathLength ?? 0}`;
 }
 
 export function clearGeneratedParCache(): void {
@@ -591,11 +592,24 @@ function attempt(seed: number, options: GenerateOptions): Level | null {
   const lockedCount = Math.min(options.locked ?? 0, Math.max(0, Math.floor(shuffledRoute.length * 0.35)));
   const lockedCoords = shuffledRoute.slice(0, lockedCount);
 
-  const remainingForLinks = shuffledRoute.slice(lockedCount);
+  const remainingForLinks = [...shuffledRoute.slice(lockedCount)];
   const linksWanted = Math.min(options.links ?? 0, Math.floor(remainingForLinks.length / 2));
   const linkGroups: Coordinate[][] = [];
-  for (let g = 0; g < linksWanted; g++) {
-    linkGroups.push([remainingForLinks[g * 2], remainingForLinks[g * 2 + 1]]);
+  const reverseLinks: Coordinate[] = [];
+  const isNonStraight = ([cx, cy]: Coordinate) => {
+    const m = finalMasks[cy * size + cx];
+    return m !== 5 && m !== 10;
+  };
+  for (let g = 0; g < linksWanted && remainingForLinks.length >= 2; g++) {
+    const anchorIdx = remainingForLinks.findIndex(isNonStraight);
+    const firstIdx = anchorIdx >= 0 ? anchorIdx : 0;
+    const first = remainingForLinks.splice(firstIdx, 1)[0];
+    const partnerIdx = remainingForLinks.findIndex((c) => !isNonStraight(c));
+    const second = remainingForLinks.splice(partnerIdx >= 0 ? partnerIdx : 0, 1)[0];
+    linkGroups.push([first, second]);
+    if (options.reverseLinks) {
+      reverseLinks.push(isNonStraight(first) || !isNonStraight(second) ? first : second);
+    }
   }
 
   const free: Coordinate[] = [];
@@ -610,15 +624,25 @@ function attempt(seed: number, options: GenerateOptions): Level | null {
       const ny = cy + dy;
       return nx >= 0 && ny >= 0 && nx < size && ny < size && finalMasks[ny * size + nx] > 0;
     }).length;
+  const safeForPit = ([cx, cy]: Coordinate) =>
+    !DIRECTIONS.some((d) => {
+      const nx = cx - d.dx;
+      const ny = cy - d.dy;
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) return false;
+      return (finalMasks[ny * size + nx] & d.bit) !== 0;
+    });
   const freeSorted = shuffle(free, next).sort((a, b) => routeAdj(b) - routeAdj(a));
   const rockCap = freeSorted.length >= 2 && (options.rocks ?? 0) > 0
     ? Math.max(1, Math.floor(freeSorted.length * 0.25))
     : Math.floor(freeSorted.length * 0.25);
   const rockCount = Math.min(options.rocks ?? 0, rockCap);
   const rocks = freeSorted.slice(0, rockCount);
-  const pitCount = Math.min(options.pits ?? 0, Math.max(0, Math.floor(freeSorted.length * 0.25)));
-  const pits = freeSorted.slice(rockCount, rockCount + pitCount);
-  const remainingFree = freeSorted.slice(rockCount + pitCount);
+  const rockSet = new Set(rocks.map(([x, y]) => y * size + x));
+  const pitPool = freeSorted.filter(([x, y]) => !rockSet.has(y * size + x) && safeForPit([x, y]));
+  const pitCount = Math.min(options.pits ?? 0, Math.max(0, Math.floor(freeSorted.length * 0.25)), pitPool.length);
+  const pits = pitPool.slice(0, pitCount);
+  const pitSet = new Set(pits.map(([x, y]) => y * size + x));
+  const remainingFree = freeSorted.filter(([x, y]) => !rockSet.has(y * size + x) && !pitSet.has(y * size + x));
   const obstacles = shuffle(remainingFree, next).slice(0, Math.min(options.obstacles, Math.floor(free.length * 0.4)));
 
   return buildLevel({
@@ -634,6 +658,7 @@ function attempt(seed: number, options: GenerateOptions): Level | null {
     bridges: bridgeCells,
     locked: lockedCoords,
     linkGroups,
+    ...(reverseLinks.length ? { reverseLinks } : {}),
     oneWay: oneWayCoords,
     switches,
   }, { skipPar: true });

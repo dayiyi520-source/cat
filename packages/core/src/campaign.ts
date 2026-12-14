@@ -11,10 +11,10 @@ export const AUTHORED_PER_REGION = 10;
 const PAR_MAP: Record<string, number> = parData;
 
 const VETTED_CAMPAIGN_SEEDS: Readonly<Record<number, number>> = {
-  10: 20983, 11: 20984, 12: 20985, 13: 20986, 14: 20987, 15: 20988, 16: 20989, 17: 20990, 18: 20991, 19: 20992,
-  30: 21983, 31: 21984, 32: 21985, 33: 21986, 34: 21987, 35: 21988, 36: 21989, 37: 21990, 38: 21991, 39: 21992,
-  50: 22983, 51: 22984, 52: 22985, 53: 22986, 54: 22987, 55: 22993, 56: 22994, 57: 22990, 58: 22991, 59: 22992,
-  70: 23983, 71: 23984, 72: 23985, 73: 23986, 74: 23987, 75: 24119, 76: 23989, 77: 24121, 78: 24122, 79: 23992,
+  10: 30000, 11: 30500, 12: 31000, 13: 31500, 14: 32000, 15: 32500, 16: 33000, 17: 33500, 18: 34000, 19: 34500,
+  30: 31000, 31: 31501, 32: 32000, 33: 32500, 34: 33000, 35: 33500, 36: 34000, 37: 34500, 38: 35000, 39: 35500,
+  50: 32004, 51: 32504, 52: 33000, 53: 33500, 54: 34000, 55: 34500, 56: 35000, 57: 35502, 58: 36003, 59: 36507,
+  70: 33003, 71: 33502, 72: 34001, 73: 34501, 74: 35003, 75: 35517, 76: 36020, 77: 36500, 78: 37002, 79: 37507,
 };
 
 export function difficultyScore(level: Level): number {
@@ -59,8 +59,10 @@ function authored(region: number, slot: number): Level {
     bridges: layout.bridges ?? [],
     locked: layout.locked ?? [],
     linkGroups: layout.linkGroups ?? [],
+    reverseLinks: layout.reverseLinks ?? [],
     oneWay: layout.oneWay ?? [],
     switches: layout.switches ?? [],
+    decoys: layout.decoys,
   }, { skipPar: true });
 }
 
@@ -73,108 +75,96 @@ function globalProfile(levelNum: number): {
   bridges: number;
   locked: number;
   links: number;
+  reverseLinks?: boolean;
   oneWay: number;
   switches: number;
   color: boolean;
 } {
   if (levelNum <= 15) {
-    // 11-15: 4x4, introduce rocks
+    // 11-15: 4x4, introduce switches cleanly with zero fake blockers
     return {
       size: 4,
       bulbs: 2,
-      obstacles: 1,
-      rocks: 1,
+      obstacles: 0,
+      rocks: 0,
       pits: 0,
       bridges: 0,
       locked: 0,
       links: 0,
       oneWay: 0,
-      switches: 0,
+      switches: 1,
       color: false,
     };
   }
   if (levelNum <= 20) {
-    // 16-20: 4x4, introduce locked wires + rocks
+    // 16-20: 4x4, switches + light spatial constraint (no rocks/pits/locked)
     return {
       size: 4,
       bulbs: 2,
-      obstacles: 2,
-      rocks: 2,
+      obstacles: 1,
+      rocks: 0,
       pits: 0,
       bridges: 0,
-      locked: 1,
+      locked: 0,
       links: 0,
       oneWay: 0,
-      switches: 0,
+      switches: 1,
       color: false,
     };
   }
-  if (levelNum <= 33) {
-    // 31-33: 5x5, introduce links + switches + bridges cleanly without rocks/pits/locks overload
+    if (levelNum <= 35) {
+    // 31-35: 5x5, couple switches + oneWay + linkGroups (including counter-rotation)
     return {
       size: 5,
       bulbs: 3,
       obstacles: 1,
       rocks: 0,
       pits: 0,
-      bridges: 1,
+      bridges: 0,
       locked: 0,
       links: 1,
-      oneWay: 0,
+      reverseLinks: true,
+      oneWay: 1,
       switches: 1,
       color: false,
     };
   }
-  if (levelNum <= 35) {
-    // 34-35: 5x5, add rocks + locked gates alongside switches + links + bridges
+  if (levelNum <= 40) {
+    // 36-40: 5x5, switches + oneWay + reverse linkGroups + optional shortcut rock & 1 locked wire
     return {
       size: 5,
       bulbs: 3,
       obstacles: 1,
       rocks: 1,
       pits: 0,
-      bridges: 1,
+      bridges: 0,
       locked: 1,
       links: 1,
-      oneWay: 0,
-      switches: 1,
-      color: false,
-    };
-  }
-  if (levelNum <= 40) {
-    // 36-40: 5x5, add rocks + pits + double locked gates below 6x6 tier
-    return {
-      size: 5,
-      bulbs: 3,
-      obstacles: 1,
-      rocks: 1,
-      pits: 1,
-      bridges: 1,
-      locked: 2,
-      links: 1,
-      oneWay: 0,
-      switches: 1,
-      color: false,
-    };
-  }
-  if (levelNum <= 55) {
-    // 51-55: 6x6, oneWay + switch + bridges + links
-    return {
-      size: 6,
-      bulbs: 3,
-      obstacles: 2,
-      rocks: 1,
-      pits: 1,
-      bridges: 1,
-      locked: 2,
-      links: 1,
+      reverseLinks: true,
       oneWay: 1,
       switches: 1,
       color: false,
     };
   }
+  if (levelNum <= 55) {
+    // 51-55: 6x6, dual-color + true insulated bridge + switch + oneWay + reverse linkGroup
+    return {
+      size: 6,
+      bulbs: 3,
+      obstacles: 1,
+      rocks: 1,
+      pits: 1,
+      bridges: 1,
+      locked: 1,
+      links: 1,
+      reverseLinks: true,
+      oneWay: 1,
+      switches: 1,
+      color: true,
+    };
+  }
   if (levelNum <= 60) {
-    // 56-60: 6x6, double oneWay + switch + bridge/link (kept compact below 7x7 tier)
+    // 56-60: 6x6, dual-color + true bridge + double oneWay + switch + reverse linkGroup (compact par <= 28)
     return {
       size: 6,
       bulbs: 4,
@@ -182,39 +172,42 @@ function globalProfile(levelNum: number): {
       rocks: 1,
       pits: 1,
       bridges: 1,
-      locked: 2,
+      locked: 1,
       links: 1,
+      reverseLinks: true,
       oneWay: 2,
       switches: 1,
-      color: false,
+      color: true,
     };
   }
   if (levelNum <= 75) {
-    // 71-75: 7x7, dual-color + double oneWay + dual switch synergy
+    // 71-75: 7x7, dual-color + multi-bridge + double oneWay + dual switch + reverse linkGroup
     return {
       size: 7,
       bulbs: 4,
-      obstacles: 3,
-      rocks: 2,
+      obstacles: 1,
+      rocks: 1,
       pits: 1,
       bridges: 2,
-      locked: 2,
+      locked: 1,
       links: 2,
+      reverseLinks: true,
       oneWay: 2,
       switches: 2,
       color: true,
     };
   }
-  // 76-80: 7x7 endgame escalation combining dual-color + dual-oneWay + dual-switches + all mechanics
+  // 76-80: 7x7 endgame escalation with all real mechanics & bounded blocker clutter
   return {
     size: 7,
     bulbs: 5,
-    obstacles: 3,
-    rocks: 2,
-    pits: 2,
+    obstacles: 2,
+    rocks: 1,
+    pits: 1,
     bridges: 2,
     locked: 2,
     links: 3,
+    reverseLinks: true,
     oneWay: 2,
     switches: 2,
     color: true,
@@ -238,6 +231,7 @@ function generated(region: number, slot: number): Level {
     bridges: tuned.bridges,
     locked: tuned.locked,
     links: tuned.links,
+    reverseLinks: tuned.reverseLinks,
     oneWay: tuned.oneWay,
     switches: tuned.switches,
     color: tuned.color,

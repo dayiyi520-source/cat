@@ -1,6 +1,6 @@
 import { generateLevel } from './generate';
 import {
-  BASE_MASK, canRotateTile, evaluate, isRotatable, rotateMask,
+  BASE_MASK, canRotateTile, evaluate, isRotatable, rotateMask, turnsToTileRotation,
 } from './rules';
 import type { Circuit, Level, Tile, TileKind } from './rules';
 import { solveCircuit, solveOptimal } from './solver';
@@ -16,7 +16,8 @@ export type CustomPaletteKind =
   | 'bridge'
   | 'oneWay'
   | 'rock'
-  | 'empty';
+  | 'empty'
+  | 'pit';
 
 export const CUSTOM_GRID_SIZES: readonly CustomGridSize[] = [4, 5, 6];
 
@@ -31,6 +32,7 @@ export const CUSTOM_TILE_ORDER: readonly CustomPaletteKind[] = [
   'bridge',
   'oneWay',
   'rock',
+  'pit',
 ];
 
 const BASE32_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -43,6 +45,7 @@ export interface CustomCellDraft {
   rotation: number;
   locked?: boolean;
   linkGroup?: number;
+  linkDir?: 1 | -1;
   switchId?: number;
   gateId?: number;
 }
@@ -124,7 +127,7 @@ function normalizeKind(kind: TileKind): CustomPaletteKind {
   if ((CUSTOM_TILE_ORDER as readonly string[]).includes(kind)) {
     return kind as CustomPaletteKind;
   }
-  if (kind === 'obstacle' || kind === 'pit') return 'rock';
+  if (kind === 'obstacle') return 'rock';
   return 'empty';
 }
 
@@ -149,6 +152,7 @@ export function sanitizeCustomCellDraft(cell: CustomCellDraft): CustomCellDraft 
   const linkGroup = rotatable && !locked && (cell.linkGroup === 1 || cell.linkGroup === 2)
     ? cell.linkGroup
     : undefined;
+  const linkDir = linkGroup !== undefined && cell.linkDir === -1 ? -1 : undefined;
   const relayAllowed = canCarryRelayMechanic(kind);
   const switchId = relayAllowed && (cell.switchId === 1 || cell.switchId === 2)
     ? cell.switchId
@@ -160,6 +164,7 @@ export function sanitizeCustomCellDraft(cell: CustomCellDraft): CustomCellDraft 
   const out: CustomCellDraft = { kind, rotation };
   if (locked) out.locked = true;
   if (linkGroup !== undefined) out.linkGroup = linkGroup;
+  if (linkDir === -1) out.linkDir = -1;
   if (switchId !== undefined) out.switchId = switchId;
   if (gateId !== undefined) out.gateId = gateId;
   return out;
@@ -204,10 +209,12 @@ export function createRandomCustomDraft(
     bulbs,
     obstacles: 0,
     rocks,
+    pits: adv && safeSize >= 5 ? 1 : 0,
     bridges: safeSize >= 4 ? 1 : 0,
     oneWay: safeSize >= 4 ? 1 : 0,
     locked: adv ? 1 : 0,
     links: adv ? 1 : 0,
+    reverseLinks: adv,
     switches: adv && safeSize >= 5 ? 1 : 0,
     skipPar: true,
     qualityGate: false,
@@ -219,6 +226,7 @@ export function createRandomCustomDraft(
       rotation: tile.solution,
       locked: adv ? tile.locked : undefined,
       linkGroup: adv ? tile.linkGroup : undefined,
+      linkDir: adv ? tile.linkDir : undefined,
       switchId: adv ? tile.switchId : undefined,
       gateId: adv ? tile.gateId : undefined,
     })),
@@ -291,9 +299,9 @@ export function buildDraftPreviewLevel(draft: CustomLevelDraft): {
       kind,
       initial: rot,
       solution: rot,
-      required: kind !== 'empty' && kind !== 'rock',
+      required: kind !== 'empty' && kind !== 'rock' && kind !== 'pit',
       ...(clean.locked ? { locked: true } : {}),
-      ...(clean.linkGroup ? { linkGroup: clean.linkGroup } : {}),
+      ...(clean.linkGroup ? { linkGroup: clean.linkGroup, ...(clean.linkDir === -1 ? { linkDir: -1 as const } : {}) } : {}),
       ...(clean.switchId !== undefined ? { switchId: clean.switchId } : {}),
       ...(clean.gateId !== undefined ? { gateId: clean.gateId } : {}),
     };
@@ -329,6 +337,8 @@ export function evaluateCustomDraftPreview(draft: CustomLevelDraft): CustomDraft
         solved: false,
         masks: level.tiles.map((t) => BASE_MASK[t.kind]),
         edges: [] as [number, number][],
+        pitLeaks: new Set<number>(),
+        leakEdges: [] as [number, number][],
       };
 
   return {
@@ -366,20 +376,22 @@ function deterministicScramble(level: Level, solutionRots: readonly number[], se
 
   const tileChangesMask = (idx: number, delta: number): boolean => {
     const tile = level.tiles[idx];
+    const dir = tile.linkGroup && tile.linkDir === -1 ? 3 : 1;
     if (tile.kind === 'oneWay') return true;
     const sol = normRot(solutionRots[idx]);
     const solMask = rotateMask(BASE_MASK[tile.kind], sol);
-    return rotateMask(BASE_MASK[tile.kind], (sol + delta) % 4) !== solMask;
+    return rotateMask(BASE_MASK[tile.kind], (sol + delta * dir) % 4) !== solMask;
   };
 
   for (let attempt = 0; attempt < 8; attempt++) {
-    // Link groups MUST rotate by a uniform delta so all group members stay synchronously solvable
+    // Link groups MUST rotate by a uniform player-tap delta (respecting linkDir) so members stay synchronously solvable
     for (const [, indices] of groupedRotatable) {
       const diffs = [1, 2, 3].filter((delta) => indices.some((idx) => tileChangesMask(idx, delta)));
       const pool = diffs.length > 0 ? diffs : [1, 2, 3];
       const delta = pool[Math.floor(nextRand() * pool.length)];
       for (const idx of indices) {
-        scrambled[idx] = (normRot(solutionRots[idx]) + delta) % 4;
+        const dir = level.tiles[idx].linkDir === -1 ? 3 : 1;
+        scrambled[idx] = (normRot(solutionRots[idx]) + delta * dir) % 4;
       }
     }
 
@@ -409,12 +421,13 @@ function deterministicScramble(level: Level, solutionRots: readonly number[], se
     }
   }
 
-  // Fallback 2: perturb one link group together away from solution
+  // Fallback 2: perturb one link group together away from solution (respecting linkDir)
   for (const [, indices] of groupedRotatable) {
     for (let delta = 1; delta <= 3; delta++) {
       const next = [...scrambled];
       for (const idx of indices) {
-        next[idx] = (normRot(solutionRots[idx]) + delta) % 4;
+        const dir = level.tiles[idx].linkDir === -1 ? 3 : 1;
+        next[idx] = (normRot(solutionRots[idx]) + delta * dir) % 4;
       }
       if (!evaluate(level, next).solved) return next;
     }
@@ -449,6 +462,7 @@ export function compileCustomDraft(draft: CustomLevelDraft, scrambleSeed?: numbe
       ^ ((solutionRots[idx] + 1) << 4)
       ^ (t.locked ? 0x100 : 0)
       ^ ((t.linkGroup ?? 0) << 9)
+      ^ (t.linkDir === -1 ? 0x8000 : 0)
       ^ ((t.switchId ?? 0) << 11)
       ^ ((t.gateId ?? 0) << 13)
     ) >>> 0,
@@ -465,7 +479,7 @@ export function compileCustomDraft(draft: CustomLevelDraft, scrambleSeed?: numbe
       solution: sol,
       required: tile.required,
       ...(tile.locked ? { locked: true } : {}),
-      ...(tile.linkGroup ? { linkGroup: tile.linkGroup } : {}),
+      ...(tile.linkGroup ? { linkGroup: tile.linkGroup, ...(tile.linkDir === -1 ? { linkDir: -1 as const } : {}) } : {}),
       ...(tile.switchId !== undefined ? { switchId: tile.switchId } : {}),
       ...(tile.gateId !== undefined ? { gateId: tile.gateId } : {}),
     };
@@ -501,9 +515,9 @@ export function compileCustomDraft(draft: CustomLevelDraft, scrambleSeed?: numbe
       if (tile.linkGroup) {
         if (seenGroups.has(tile.linkGroup)) continue;
         seenGroups.add(tile.linkGroup);
-        if (tile.initial !== solutionRots[idx]) diffTurns += 1;
-      } else if (tile.initial !== solutionRots[idx]) {
-        diffTurns += 1;
+        diffTurns += turnsToTileRotation(tile, tile.initial, solutionRots[idx]);
+      } else {
+        diffTurns += turnsToTileRotation(tile, tile.initial, solutionRots[idx]);
       }
     }
     optimalPar = Math.max(1, diffTurns);
@@ -678,13 +692,15 @@ export function encodeCustomLevel(level: Level, creatorBestMoves: number | null 
       rotation: sol,
       locked: tile.locked,
       linkGroup: tile.linkGroup,
+      linkDir: tile.linkDir,
       switchId: tile.switchId,
       gateId: tile.gateId,
     });
     const relayCode = encodeRelayRole(clean);
     const linkCode = clean.linkGroup ?? 0;
     if (clean.locked || linkCode > 0 || relayCode > 0) {
-      const flags = (clean.locked ? 0x80 : 0) | ((linkCode & 0x03) << 4) | (relayCode & 0x07);
+      const reverseFlag = linkCode > 0 && clean.linkDir === -1 ? 0x40 : 0;
+      const flags = (clean.locked ? 0x80 : 0) | reverseFlag | ((linkCode & 0x03) << 4) | (relayCode & 0x07);
       extRecords.push([index, flags]);
     }
   });
@@ -753,7 +769,7 @@ export function decodeCustomLevel(raw: string): DecodeCustomResult {
   const creatorBestMoves = bytes[2] > 0 ? bytes[2] : null;
 
   // Parse sparse v2 extension map before building tiles
-  const extByCell = new Map<number, { locked: boolean; linkGroup: number; switchId?: number; gateId?: number }>();
+  const extByCell = new Map<number, { locked: boolean; linkGroup: number; linkDir?: -1; switchId?: number; gateId?: number }>();
   if (isV2) {
     const extOffset = headerLen + tileCount;
     for (let e = 0; e < extCount; e++) {
@@ -762,17 +778,18 @@ export function decodeCustomLevel(raw: string): DecodeCustomResult {
       if (cellIdx >= tileCount || extByCell.has(cellIdx)) {
         return { ok: false, reason: 'invalidBoard' };
       }
-      // Reserved bits (bit 6 = 0x40, bit 3 = 0x08) must be zero
-      if ((flags & 0x48) !== 0) {
+      // Reserved bit (bit 3 = 0x08) must be zero; bit 6 (0x40) encodes reverse linkDir=-1
+      if ((flags & 0x08) !== 0) {
         return { ok: false, reason: 'invalidBoard' };
       }
       const locked = (flags & 0x80) !== 0;
+      const reverseLink = (flags & 0x40) !== 0;
       const linkGroup = (flags >>> 4) & 0x03;
       const relay = decodeRelayRole(flags & 0x07);
-      if (!relay || linkGroup > 2 || (locked && linkGroup > 0)) {
+      if (!relay || linkGroup > 2 || (locked && linkGroup > 0) || (reverseLink && linkGroup === 0)) {
         return { ok: false, reason: 'invalidBoard' };
       }
-      extByCell.set(cellIdx, { locked, linkGroup, ...relay });
+      extByCell.set(cellIdx, { locked, linkGroup, ...(reverseLink ? { linkDir: -1 as const } : {}), ...relay });
     }
   }
 
@@ -817,9 +834,9 @@ export function decodeCustomLevel(raw: string): DecodeCustomResult {
       kind,
       initial: canRotateTile({ kind, locked: ext?.locked }) ? init : sol,
       solution: sol,
-      required: kind !== 'empty' && kind !== 'rock',
+      required: kind !== 'empty' && kind !== 'rock' && kind !== 'pit',
       ...(ext?.locked ? { locked: true } : {}),
-      ...(ext && ext.linkGroup > 0 ? { linkGroup: ext.linkGroup } : {}),
+      ...(ext && ext.linkGroup > 0 ? { linkGroup: ext.linkGroup, ...(ext.linkDir === -1 ? { linkDir: -1 as const } : {}) } : {}),
       ...(ext?.switchId !== undefined ? { switchId: ext.switchId } : {}),
       ...(ext?.gateId !== undefined ? { gateId: ext.gateId } : {}),
     };
@@ -876,6 +893,7 @@ export function sanitizeCustomDraft(raw: unknown): CustomLevelDraft | null {
       rotation: typeof c.rotation === 'number' && Number.isFinite(c.rotation) ? c.rotation : 0,
       locked: c.locked === true ? true : undefined,
       linkGroup: typeof c.linkGroup === 'number' ? c.linkGroup : undefined,
+      linkDir: c.linkDir === -1 ? -1 : c.linkDir === 1 ? 1 : undefined,
       switchId: typeof c.switchId === 'number' ? c.switchId : undefined,
       gateId: typeof c.gateId === 'number' ? c.gateId : undefined,
     });
@@ -891,7 +909,7 @@ export function sanitizeCustomDraft(raw: unknown): CustomLevelDraft | null {
 export function summarizeCustomDraft(draft: CustomLevelDraft): CustomDraftSummary {
   const preview = evaluateCustomDraftPreview(draft);
   const wireCount = draft.cells.filter(
-    (c) => c.kind !== 'empty' && c.kind !== 'power' && c.kind !== 'bulb' && c.kind !== 'rock',
+    (c) => c.kind !== 'empty' && c.kind !== 'power' && c.kind !== 'bulb' && c.kind !== 'rock' && c.kind !== 'pit',
   ).length;
   const advCount = draft.cells.filter((c) => tileHasAdvancedMechanic(c)).length;
   const compiled = wireCount > 0 ? compileCustomDraft(draft) : null;

@@ -22,8 +22,10 @@ type Layout = {
   bridges?: Coordinate[];
   locked?: Coordinate[];
   linkGroups?: Coordinate[][];
+  reverseLinks?: Coordinate[];
   oneWay?: Coordinate[];
   switches?: { trigger: Coordinate; gate: Coordinate }[];
+  decoys?: boolean;
 };
 
 export interface LevelSpec {
@@ -39,61 +41,63 @@ export interface LevelSpec {
   bridges?: Coordinate[];
   locked?: Coordinate[];
   linkGroups?: Coordinate[][];
+  reverseLinks?: Coordinate[];
   oneWay?: Coordinate[];
   switches?: { trigger: Coordinate; gate: Coordinate }[];
+  decoys?: boolean;
 }
 
 // Fixed authored layouts (10 per region = 40 authored levels):
 // Every route starts [0, y] -> [1, y] (power faces East, upright)
 // and every branch ends [x, y+1] -> [x, y] (bulb faces South, upright).
 const layouts: Layout[] = [
-  // L1-10: 街角 (4x4, 基础旋转与单/双灯引导，无岩石/坑洼/锁定)
+  // L1-10: 街角 (4x4, L1-3 纯教学；L4-10 双路径拓扑分叉/长短环路，建立“选择感”，零伪机制)
   { name: '第一束光', routes: [[[0, 2], [2, 2], [2, 1]]] },
   { name: '转角灯火', routes: [[[0, 2], [3, 2], [3, 0]]] },
   { name: '小巷回声', routes: [[[0, 3], [2, 3], [2, 1], [1, 1], [1, 0]]] },
-  { name: '绕个弯吧', routes: [[[0, 1], [1, 1], [1, 3], [3, 3], [3, 0]]] },
-  { name: '街尾的灯', routes: [[[0, 3], [3, 3], [3, 1], [1, 1], [1, 0]]] },
-  { name: '曲折小路', routes: [[[0, 2], [1, 2], [1, 3], [3, 3], [3, 1], [2, 1], [2, 0]]] },
-  { name: '远处微光', routes: [[[0, 1], [2, 1], [2, 3], [3, 3], [3, 0]], [[1, 1], [1, 0]]] },
-  { name: '穿过后街', routes: [[[0, 2], [1, 2], [1, 3], [2, 3], [2, 1], [3, 1], [3, 0]], [[1, 2], [1, 0]]], obstacles: [[0, 0]] },
-  { name: '灯下归人', routes: [[[0, 3], [3, 3], [3, 2], [1, 2], [1, 1], [2, 1], [2, 0]], [[3, 2], [3, 0]]] },
-  { name: '街角焕新', routes: [[[0, 1], [1, 1], [1, 3], [3, 3], [3, 0]], [[1, 2], [2, 2], [2, 0]]], obstacles: [[0, 3]] },
+  { name: '绕个弯吧', routes: [[[0, 2], [3, 2], [3, 0]], [[2, 2], [2, 0]], [[1, 2], [1, 3], [2, 3], [2, 2]]], decoys: false },
+  { name: '街尾的灯', routes: [[[0, 1], [3, 1], [3, 0]], [[2, 1], [2, 0]], [[1, 1], [1, 2], [2, 2], [2, 1]]], decoys: false },
+  { name: '曲折小路', routes: [[[0, 2], [1, 2], [1, 0]], [[1, 2], [3, 2], [3, 0]], [[1, 2], [1, 3], [2, 3], [2, 2]]], decoys: false },
+  { name: '远处微光', routes: [[[0, 2], [3, 2], [3, 0]], [[2, 2], [2, 0]], [[2, 2], [2, 3], [3, 3], [3, 2]]], decoys: false },
+  { name: '穿过后街', routes: [[[0, 2], [3, 2], [3, 0]], [[1, 2], [1, 0]], [[1, 2], [1, 3], [2, 3], [2, 2]]], decoys: false },
+  { name: '灯下归人', routes: [[[0, 3], [1, 3], [1, 2], [3, 2], [3, 0]], [[2, 2], [2, 0]], [[2, 2], [2, 3], [3, 3], [3, 2]]], decoys: false },
+  { name: '街角焕新', routes: [[[0, 1], [1, 1], [1, 2], [3, 2], [3, 0]], [[2, 2], [2, 0]], [[2, 2], [2, 3], [3, 3], [3, 2]]], decoys: false },
 
-  // L21-30: 校园 (5x5, 阶梯式引入机制：L21 仅 5x5+坑洼，L22 增岩石，L23 汇聚锁定)
-  { name: '教室两端', routes: [[[0, 2], [4, 2], [4, 0]], [[2, 2], [2, 0]]], pits: [[1, 3]] },
-  { name: '走廊分岔', routes: [[[0, 3], [3, 3], [3, 0]], [[1, 3], [1, 1]]], rocks: [[2, 2]], pits: [[2, 1]] },
-  { name: '操场灯光', routes: [[[0, 4], [4, 4], [4, 1]], [[2, 4], [2, 1]]], locked: [[2, 4]], rocks: [[3, 2]], pits: [[1, 2]] },
-  { name: '窗边书声', routes: [[[0, 2], [1, 2], [1, 4], [4, 4], [4, 0]], [[3, 4], [3, 2]]], locked: [[1, 3], [3, 4]], obstacles: [[2, 1]], rocks: [[2, 3]], pits: [[3, 1]] },
-  { name: '拐角课堂', routes: [[[0, 3], [2, 3], [2, 1], [4, 1], [4, 0]], [[2, 3], [3, 3], [3, 2]]], locked: [[2, 2], [4, 1]], pits: [[1, 2]], rocks: [[0, 1]] },
-  { name: '放学以后', routes: [[[0, 4], [1, 4], [1, 1], [3, 1], [3, 0]], [[1, 3], [4, 3], [4, 2]]], locked: [[1, 2], [3, 3]], obstacles: [[0, 1], [2, 4]], rocks: [[2, 2]], pits: [[4, 1]], switches: [{ trigger: [3, 3], gate: [2, 1] }] },
-  { name: '三盏小灯', routes: [[[0, 2], [4, 2], [4, 0]], [[1, 2], [1, 0]], [[3, 2], [3, 1]]], locked: [[1, 2], [3, 2]], obstacles: [[2, 4]], pits: [[2, 1]], switches: [{ trigger: [1, 1], gate: [4, 1] }] },
-  { name: '校园夜读', routes: [[[0, 4], [4, 4], [4, 0]], [[1, 4], [1, 1]], [[3, 4], [3, 2]]], locked: [[2, 4], [4, 2]], obstacles: [[0, 1], [2, 2]], rocks: [[2, 3]], pits: [[0, 2]], switches: [{ trigger: [1, 2], gate: [4, 1] }] },
-  { name: '交汇时刻', routes: [[[0, 3], [2, 3], [2, 0]], [[2, 2], [4, 2], [4, 0]], [[2, 3], [3, 3], [3, 4], [4, 4], [4, 3]]], locked: [[2, 2]], obstacles: [[0, 1], [3, 1]], pits: [[1, 2]], switches: [{ trigger: [4, 4], gate: [3, 2] }] },
-  { name: '校园焕新', routes: [[[0, 2], [4, 2], [4, 0]], [[2, 2], [2, 0]], [[2, 2], [2, 4], [3, 4], [3, 3]]], locked: [[1, 2], [2, 4], [4, 1]], obstacles: [[0, 4], [4, 4]], rocks: [[3, 1]], pits: [[1, 3]], switches: [{ trigger: [3, 4], gate: [2, 1] }] },
+  // L21-30: 校园 (5x5, L21-25 零岩石/坑洼/锁定，展开「单向门 + 开关 + 联动」；L26-30 附带可选捷径障碍)
+  { name: '单向初探', routes: [[[0, 2], [4, 2], [4, 0]], [[2, 2], [2, 0]]], oneWay: [[3, 2]] },
+  { name: '定向分流', routes: [[[0, 3], [3, 3], [3, 0]], [[1, 3], [1, 1]]], oneWay: [[2, 3], [1, 2]] },
+  { name: '操场信号', routes: [[[0, 4], [4, 4], [4, 1]], [[2, 4], [2, 1]]], oneWay: [[3, 4]], switches: [{ trigger: [2, 2], gate: [4, 2] }] },
+  { name: '联动初试', routes: [[[0, 2], [1, 2], [1, 4], [4, 4], [4, 0]], [[3, 4], [3, 2]]], oneWay: [[2, 4]], linkGroups: [[[1, 4], [4, 2]]], decoys: false },
+  { name: '拐角课堂', routes: [[[0, 3], [2, 3], [2, 1], [4, 1], [4, 0]], [[2, 3], [3, 3], [3, 2]]], oneWay: [[3, 1]], switches: [{ trigger: [3, 3], gate: [4, 1] }], linkGroups: [[[2, 1], [2, 2]]], reverseLinks: [[2, 1]], decoys: false },
+  { name: '放学以后', routes: [[[0, 4], [1, 4], [1, 1], [3, 1], [3, 0]], [[1, 3], [4, 3], [4, 2]]], oneWay: [[2, 1]], switches: [{ trigger: [3, 3], gate: [3, 1] }], linkGroups: [[[1, 2], [4, 3]]], rocks: [[2, 2]] },
+  { name: '三盏小灯', routes: [[[0, 2], [4, 2], [4, 0]], [[1, 2], [1, 0]], [[3, 2], [3, 1]]], oneWay: [[2, 2]], switches: [{ trigger: [1, 1], gate: [4, 1] }], linkGroups: [[[3, 2], [4, 2]]], pits: [[3, 3]] },
+  { name: '校园夜读', routes: [[[0, 4], [4, 4], [4, 0]], [[1, 4], [1, 1]], [[3, 4], [3, 2]]], oneWay: [[2, 4], [1, 2]], switches: [{ trigger: [1, 3], gate: [4, 1] }], linkGroups: [[[3, 4], [4, 3]]], reverseLinks: [[3, 4]], locked: [[4, 2]], rocks: [[2, 3]] },
+  { name: '交汇时刻', routes: [[[0, 3], [2, 3], [2, 0]], [[2, 2], [4, 2], [4, 0]], [[2, 3], [3, 3], [3, 4], [4, 4], [4, 3]]], oneWay: [[1, 3], [3, 2]], switches: [{ trigger: [4, 4], gate: [4, 1] }], linkGroups: [[[2, 1], [4, 2]]], locked: [[2, 2]], pits: [[2, 4]] },
+  { name: '校园焕新', routes: [[[0, 2], [4, 2], [4, 0]], [[2, 2], [2, 0]], [[2, 2], [2, 4], [3, 4], [3, 3]]], oneWay: [[1, 2], [3, 2]], switches: [{ trigger: [3, 4], gate: [4, 1] }], linkGroups: [[[2, 1], [4, 2]]], reverseLinks: [[4, 2]], rocks: [[3, 1]], pits: [[1, 4]] },
 
-  // L41-50: 车站 (6x6, 引入「单向门」，联动/开关/立交桥协同)
-  { name: '下一站光', routes: [[[0, 3], [5, 3], [5, 0]], [[1, 3], [1, 5], [3, 5], [3, 1]], [[1, 3], [1, 1]]], bridges: [[3, 3]], locked: [[1, 4]], obstacles: [[4, 1]], rocks: [[0, 1]], pits: [[2, 4]], oneWay: [[4, 3]] },
-  { name: '月台绕行', routes: [[[0, 4], [1, 4], [1, 2], [4, 2], [4, 0]], [[1, 4], [5, 4], [5, 1]], [[3, 4], [3, 1]]], bridges: [[3, 2]], locked: [[4, 2]], obstacles: [[2, 0], [0, 2]], rocks: [[2, 3]], oneWay: [[2, 2]] },
-  { name: '信号归位', routes: [[[0, 2], [2, 2], [2, 5], [5, 5], [5, 1]], [[1, 2], [1, 4], [4, 4], [4, 2]], [[3, 5], [3, 3]]], bridges: [[2, 4], [3, 4]], locked: [[4, 4], [5, 3]], obstacles: [[3, 1], [0, 5]], pits: [[3, 2]], oneWay: [[4, 5], [5, 2]] },
-  { name: '候车灯火', routes: [[[0, 5], [5, 5], [5, 0]], [[1, 5], [1, 3], [4, 3], [4, 1]], [[2, 5], [2, 1]]], bridges: [[2, 3]], locked: [[1, 3], [5, 3]], obstacles: [[3, 1], [4, 4]], rocks: [[3, 4]], oneWay: [[4, 5]] },
-  { name: '检修通道', routes: [[[0, 3], [5, 3], [5, 0]], [[1, 3], [1, 5], [3, 5], [3, 1]], [[4, 3], [4, 1]]], bridges: [[3, 3]], locked: [[2, 5], [4, 2]], obstacles: [[0, 1], [2, 1]], rocks: [[2, 4]], pits: [[4, 4]], oneWay: [[2, 3]] },
-  { name: '列车将至', routes: [[[0, 4], [3, 4], [3, 1], [5, 1], [5, 0]], [[1, 4], [1, 2], [4, 2], [4, 5], [2, 5], [2, 1]], [[3, 4], [5, 4], [5, 3]]], bridges: [[2, 2], [3, 2], [2, 4], [4, 4]], locked: [[4, 2], [1, 3]], obstacles: [[0, 1], [0, 5]], rocks: [[2, 3]], oneWay: [[4, 3]], switches: [{ trigger: [5, 4], gate: [4, 1] }] },
-  { name: '环线相遇', routes: [[[0, 2], [5, 2], [5, 0]], [[2, 2], [2, 5], [4, 5], [4, 1]], [[1, 2], [1, 4], [3, 4], [3, 1]]], bridges: [[2, 4], [3, 2], [4, 2]], locked: [[4, 3], [1, 4]], obstacles: [[0, 0], [5, 4]], pits: [[3, 3]], oneWay: [[1, 3]], switches: [{ trigger: [3, 3], gate: [5, 1] }] },
-  { name: '归途支线', routes: [[[0, 5], [2, 5], [2, 1], [4, 1], [4, 0]], [[1, 5], [1, 3], [5, 3], [5, 1]], [[3, 3], [3, 2]]], bridges: [[2, 3]], locked: [[4, 3], [2, 2]], obstacles: [[0, 2], [4, 5]], rocks: [[3, 4]], oneWay: [[1, 4]], switches: [{ trigger: [5, 2], gate: [4, 1] }] },
-  { name: '四向交汇', routes: [[[0, 3], [5, 3], [5, 0]], [[1, 3], [1, 1]], [[2, 3], [2, 5], [4, 5], [4, 1]], [[3, 3], [3, 1]]], bridges: [[4, 3]], locked: [[2, 4], [5, 2]], obstacles: [[0, 5], [4, 0]], pits: [[2, 2]], oneWay: [[4, 2]], switches: [{ trigger: [1, 2], gate: [5, 1] }] },
-  { name: '车站焕新', routes: [[[0, 4], [5, 4], [5, 0]], [[1, 4], [1, 2], [3, 2], [3, 0]], [[2, 4], [2, 1]], [[4, 4], [4, 1]]], bridges: [[2, 2]], locked: [[3, 2], [4, 3], [1, 3]], obstacles: [[0, 1], [5, 5]], rocks: [[3, 3]], pits: [[1, 5]], oneWay: [[5, 2]], switches: [{ trigger: [4, 2], gate: [5, 1] }] },
+  // L41-50: 车站 (6x6, L41-45 清除单色伪立交桥并强化开关×单向×联动；L46-50 前置「双色电路 + 真立交桥」)
+  { name: '下一站光', routes: [[[0, 2], [5, 2], [5, 0]], [[1, 2], [1, 4], [4, 4], [4, 3]], [[3, 2], [3, 0]]], oneWay: [[4, 2], [2, 4]], switches: [{ trigger: [4, 4], gate: [5, 1] }], linkGroups: [[[1, 4], [2, 2]]], locked: [[1, 3]], decoys: false },
+  { name: '月台绕行', routes: [[[0, 4], [1, 4], [1, 1], [5, 1], [5, 0]], [[1, 4], [4, 4], [4, 2]], [[3, 4], [3, 2]]], oneWay: [[2, 1], [4, 3]], switches: [{ trigger: [4, 4], gate: [5, 1] }], linkGroups: [[[1, 1], [2, 4]]], reverseLinks: [[1, 1]], rocks: [[2, 3]], decoys: false },
+  { name: '信号归位', routes: [[[0, 1], [2, 1], [2, 5], [5, 5], [5, 0]], [[1, 1], [1, 4], [0, 4], [0, 3]], [[4, 5], [4, 2]]], oneWay: [[3, 5], [5, 2]], switches: [{ trigger: [1, 2], gate: [5, 1] }], linkGroups: [[[2, 1], [4, 4]]], pits: [[3, 2]], locked: [[5, 3]], decoys: false },
+  { name: '候车灯火', routes: [[[0, 5], [5, 5], [5, 0]], [[1, 5], [1, 2], [4, 2], [4, 0]], [[3, 5], [3, 3]]], oneWay: [[4, 5]], switches: [{ trigger: [3, 4], gate: [4, 1] }], linkGroups: [[[1, 2], [2, 2]], [[5, 5], [5, 3]]], reverseLinks: [[5, 5]], rocks: [[2, 4]], locked: [[5, 2]], decoys: false },
+  { name: '检修通道', routes: [[[0, 3], [5, 3], [5, 0]], [[1, 3], [1, 5], [3, 5], [3, 4]], [[2, 3], [2, 0]], [[4, 3], [4, 1]]], oneWay: [[3, 3], [2, 5]], switches: [{ trigger: [2, 1], gate: [5, 1] }], linkGroups: [[[1, 5], [4, 2]]], reverseLinks: [[1, 5]], rocks: [[3, 2]], pits: [[4, 4]], decoys: false },
+  { name: '列车将至', routes: [[[0, 3], [5, 3], [5, 0]], [[1, 3], [1, 0]], [[0, 5], [2, 5], [2, 1]], [[2, 5], [4, 5], [4, 4]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[2, 3]], oneWay: [[4, 3]], switches: [{ trigger: [1, 1], gate: [5, 1] }], linkGroups: [[[5, 3], [4, 5]]], reverseLinks: [[4, 5]], decoys: false },
+  { name: '环线相遇', routes: [[[0, 2], [5, 2], [5, 0]], [[1, 2], [1, 5], [4, 5], [4, 3]], [[0, 4], [3, 4], [3, 0]]], routeColors: ['red', 'red', 'blue'], bridges: [[3, 2], [1, 4]], oneWay: [[4, 2], [3, 5]], switches: [{ trigger: [4, 5], gate: [5, 1] }], linkGroups: [[[1, 5], [3, 1]]], decoys: false },
+  { name: '归途支线', routes: [[[0, 5], [5, 5], [5, 0]], [[2, 5], [2, 1]], [[0, 3], [4, 3], [4, 0]], [[1, 3], [1, 1]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[2, 3]], oneWay: [[4, 5], [3, 3]], switches: [{ trigger: [1, 2], gate: [5, 1] }], linkGroups: [[[5, 5], [4, 2]]], reverseLinks: [[5, 5]], rocks: [[3, 4]], decoys: false },
+  { name: '四向交汇', routes: [[[0, 2], [5, 2], [5, 0]], [[2, 2], [2, 5], [4, 5], [4, 4]], [[0, 4], [3, 4], [3, 0]], [[1, 4], [1, 0]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[1, 2], [3, 2], [2, 4]], oneWay: [[4, 2], [1, 1]], switches: [{ trigger: [2, 5], gate: [5, 1] }], linkGroups: [[[5, 2], [3, 1]]], pits: [[4, 3]], decoys: false },
+  { name: '车站焕新', routes: [[[0, 4], [5, 4], [5, 0]], [[1, 4], [1, 0]], [[0, 2], [4, 2], [4, 0]], [[3, 2], [3, 5], [2, 5], [2, 3]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[1, 2], [2, 4], [3, 4]], oneWay: [[4, 4], [2, 2]], switches: [{ trigger: [1, 1], gate: [5, 1] }], linkGroups: [[[5, 4], [3, 5]]], reverseLinks: [[3, 5]], rocks: [[4, 3]], pits: [[1, 5]], decoys: false },
 
-  // L61-70: 广场 (7x7, 合流「单向门」+「双色电路」+「开关节点」+「立交桥」)
-  { name: '广场晨光', routes: [[[0, 2], [6, 2], [6, 0]], [[1, 2], [1, 1]], [[0, 5], [4, 5], [4, 0]], [[2, 5], [2, 1]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[2, 2], [4, 2]], linkGroups: [[[6, 2], [2, 5]], [[1, 5], [4, 3]]], locked: [[3, 2], [2, 4]], obstacles: [[0, 0], [6, 6]], rocks: [[0, 3], [3, 4]], pits: [[5, 5], [3, 1]], oneWay: [[5, 2], [4, 4]] },
-  { name: '喷泉两侧', routes: [[[0, 4], [5, 4], [5, 0]], [[1, 4], [1, 1]], [[0, 6], [6, 6], [6, 2], [4, 2], [4, 1]], [[3, 6], [3, 1]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[3, 4], [5, 2]], linkGroups: [[[1, 2], [5, 6]], [[2, 6], [4, 2]]], locked: [[2, 4], [6, 4]], obstacles: [[0, 1], [4, 5]], rocks: [[2, 2]], pits: [[2, 5]], oneWay: [[4, 4], [3, 2]] },
-  { name: '花园深处', routes: [[[0, 2], [6, 2], [6, 0]], [[2, 2], [2, 5], [5, 5], [5, 3]], [[0, 6], [6, 6], [6, 3]], [[3, 6], [3, 1]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[3, 5], [3, 2]], linkGroups: [[[2, 3], [5, 6]], [[6, 2], [5, 5]]], locked: [[4, 5], [1, 6]], obstacles: [[0, 1], [4, 1]], rocks: [[1, 4]], pits: [[4, 4]], oneWay: [[4, 2], [6, 4]] },
-  { name: '四盏路灯', routes: [[[0, 3], [6, 3], [6, 0]], [[1, 3], [1, 1]], [[0, 6], [6, 6], [6, 4]], [[4, 6], [4, 1]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[4, 3]], linkGroups: [[[1, 2], [3, 6]], [[3, 3], [6, 6]]], locked: [[2, 3], [2, 6]], obstacles: [[0, 1], [2, 1]], rocks: [[2, 5]], pits: [[5, 5]], oneWay: [[5, 3], [4, 5]] },
-  { name: '花灯长街', routes: [[[0, 1], [6, 1], [6, 0]], [[2, 1], [2, 4], [5, 4], [5, 2]], [[0, 6], [6, 6], [6, 3]], [[4, 6], [4, 0]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[4, 4], [4, 1]], linkGroups: [[[2, 2], [5, 6]], [[5, 4], [6, 5]]], locked: [[1, 1], [3, 6]], obstacles: [[0, 3], [1, 5]], rocks: [[3, 3]], pits: [[5, 5]], oneWay: [[3, 1], [4, 5]] },
-  { name: '一城星光', routes: [[[0, 5], [3, 5], [3, 1], [6, 1], [6, 0]], [[1, 5], [1, 1]], [[0, 3], [5, 3], [5, 0]], [[4, 3], [4, 6], [6, 6], [6, 4]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[1, 3], [3, 3], [5, 1]], linkGroups: [[[3, 5], [4, 3]], [[4, 1], [5, 6]]], locked: [[3, 2], [5, 2]], obstacles: [[0, 0], [2, 6]], rocks: [[2, 4]], pits: [[5, 5]], oneWay: [[2, 5], [6, 5]], switches: [{ trigger: [1, 2], gate: [4, 6] }] },
-  { name: '光的回路', routes: [[[0, 2], [5, 2], [5, 0]], [[2, 2], [2, 5], [4, 5], [4, 3]], [[0, 6], [6, 6], [6, 1]], [[3, 6], [3, 1]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[3, 5], [3, 2]], linkGroups: [[[2, 3], [6, 6]], [[5, 2], [3, 3]]], locked: [[4, 5], [5, 6]], obstacles: [[0, 0], [5, 4]], rocks: [[1, 4]], pits: [[6, 3]], oneWay: [[1, 2], [3, 4]], switches: [{ trigger: [4, 4], gate: [6, 2] }] },
-  { name: '纵横灯海', routes: [[[0, 5], [5, 5], [5, 0]], [[1, 5], [1, 1]], [[3, 5], [3, 2]], [[0, 3], [6, 3], [6, 1]], [[4, 3], [4, 6], [6, 6], [6, 4]]], routeColors: ['red', 'red', 'red', 'blue', 'blue'], bridges: [[1, 3], [3, 3], [5, 3], [4, 5]], linkGroups: [[[1, 2], [6, 3]], [[3, 4], [2, 3]]], locked: [[4, 4], [5, 1]], obstacles: [[0, 1], [2, 1]], rocks: [[2, 4]], pits: [[5, 6]], oneWay: [[2, 5], [2, 3]], switches: [{ trigger: [1, 4], gate: [6, 5] }] },
-  { name: '最后的暗角', routes: [[[0, 2], [5, 2], [5, 0]], [[2, 2], [2, 5], [4, 5], [4, 3]], [[0, 6], [6, 6], [6, 1]], [[3, 6], [3, 1]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[3, 5], [3, 2]], linkGroups: [[[2, 3], [6, 6]], [[5, 2], [3, 3]]], locked: [[4, 5], [5, 6]], obstacles: [[0, 0], [5, 4]], rocks: [[1, 4]], pits: [[6, 3]], oneWay: [[1, 2], [3, 4]], switches: [{ trigger: [4, 4], gate: [6, 2] }, { trigger: [5, 1], gate: [2, 3] }] },
-  { name: '万家灯火', routes: [[[0, 5], [6, 5], [6, 0]], [[1, 5], [1, 1]], [[3, 5], [3, 1]], [[0, 3], [5, 3], [5, 0]], [[2, 3], [2, 6], [4, 6], [4, 2]]], routeColors: ['red', 'red', 'red', 'blue', 'blue'], bridges: [[1, 3], [3, 3], [2, 5], [4, 5]], linkGroups: [[[1, 2], [4, 3]], [[2, 3], [5, 3]]], locked: [[3, 2]], obstacles: [[0, 1], [5, 6]], rocks: [[2, 1]], pits: [[0, 6]], oneWay: [[5, 5], [5, 2]], switches: [{ trigger: [1, 4], gate: [3, 4] }] },
+  // L61-70: 广场 (7x7, 全机制合流「双色 + 立交桥 + 单向门 + 开关 + 联动」，削减伪装饰并确保 L61-69 唯一解)
+  { name: '广场晨光', routes: [[[0, 2], [6, 2], [6, 0]], [[1, 2], [1, 1]], [[0, 5], [4, 5], [4, 0]], [[2, 5], [2, 1]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[2, 2], [4, 2]], linkGroups: [[[6, 2], [2, 5]], [[4, 5], [4, 3]]], reverseLinks: [[2, 5]], locked: [[3, 2]], obstacles: [[0, 0]], rocks: [[0, 3]], oneWay: [[5, 2], [4, 4]], switches: [{ trigger: [2, 4], gate: [6, 1] }], decoys: false },
+  { name: '喷泉两侧', routes: [[[0, 4], [5, 4], [5, 0]], [[1, 4], [1, 1]], [[0, 6], [6, 6], [6, 2], [4, 2], [4, 1]], [[3, 6], [3, 1]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[3, 4], [5, 2]], linkGroups: [[[6, 6], [5, 6]], [[2, 6], [4, 2]]], locked: [[2, 4]], obstacles: [[0, 1]], pits: [[2, 5]], oneWay: [[4, 4], [3, 2]], switches: [{ trigger: [1, 2], gate: [5, 1] }], decoys: false },
+  { name: '花园深处', routes: [[[0, 2], [6, 2], [6, 0]], [[2, 2], [2, 5], [5, 5], [5, 3]], [[0, 6], [6, 6], [6, 3]], [[3, 6], [3, 1]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[3, 5], [3, 2]], linkGroups: [[[6, 6], [5, 6]], [[6, 2], [5, 5]]], reverseLinks: [[6, 6]], locked: [[4, 5]], obstacles: [[0, 1]], rocks: [[1, 4]], oneWay: [[4, 2], [6, 4]], switches: [{ trigger: [2, 4], gate: [6, 1] }], decoys: false },
+  { name: '四盏路灯', routes: [[[0, 3], [6, 3], [6, 0]], [[1, 3], [1, 1]], [[0, 6], [6, 6], [6, 4]], [[4, 6], [4, 1]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[4, 3]], linkGroups: [[[1, 3], [3, 6]], [[3, 3], [6, 6]]], locked: [[2, 3]], obstacles: [[0, 1]], pits: [[5, 5]], oneWay: [[5, 3], [4, 5]], switches: [{ trigger: [1, 2], gate: [6, 1] }], decoys: false },
+  { name: '花灯长街', routes: [[[0, 1], [6, 1], [6, 0]], [[2, 1], [2, 4], [5, 4], [5, 2]], [[0, 6], [6, 6], [6, 3]], [[4, 6], [4, 0]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[4, 4], [4, 1]], linkGroups: [[[6, 1], [5, 6]], [[5, 4], [6, 5]]], reverseLinks: [[5, 4]], locked: [[1, 1]], obstacles: [[0, 3]], rocks: [[3, 3]], oneWay: [[3, 1], [4, 5]], switches: [{ trigger: [2, 3], gate: [5, 3] }], decoys: false },
+  { name: '一城星光', routes: [[[0, 5], [3, 5], [3, 1], [6, 1], [6, 0]], [[1, 5], [1, 1]], [[0, 3], [5, 3], [5, 0]], [[4, 3], [4, 6], [6, 6], [6, 4]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[1, 3], [3, 3], [5, 1]], linkGroups: [[[3, 5], [4, 3]], [[3, 1], [5, 6]]], locked: [[3, 2]], obstacles: [[0, 0]], pits: [[5, 5]], oneWay: [[2, 5], [6, 5]], switches: [{ trigger: [1, 2], gate: [4, 6] }], decoys: false },
+  { name: '光的回路', routes: [[[0, 2], [5, 2], [5, 0]], [[2, 2], [2, 5], [4, 5], [4, 3]], [[0, 6], [6, 6], [6, 1]], [[3, 6], [3, 1]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[3, 5], [3, 2]], linkGroups: [[[2, 3], [6, 6]], [[5, 2], [3, 3]]], reverseLinks: [[5, 2]], locked: [[4, 5]], obstacles: [[0, 0]], rocks: [[1, 4]], oneWay: [[1, 2], [3, 4]], switches: [{ trigger: [4, 4], gate: [6, 2] }], decoys: false },
+  { name: '纵横灯海', routes: [[[0, 5], [5, 5], [5, 0]], [[1, 5], [1, 1]], [[3, 5], [3, 2]], [[0, 3], [6, 3], [6, 1]], [[4, 3], [4, 6], [6, 6], [6, 4]]], routeColors: ['red', 'red', 'red', 'blue', 'blue'], bridges: [[1, 3], [3, 3], [5, 3], [4, 5]], linkGroups: [[[1, 2], [6, 3]], [[3, 4], [6, 6]]], locked: [[4, 4]], obstacles: [[0, 1]], pits: [[5, 6]], oneWay: [[2, 5], [2, 3]], switches: [{ trigger: [1, 4], gate: [6, 5] }], decoys: false },
+  { name: '最后的暗角', routes: [[[0, 2], [5, 2], [5, 0]], [[2, 2], [2, 5], [4, 5], [4, 3]], [[0, 6], [6, 6], [6, 1]], [[3, 6], [3, 1]]], routeColors: ['red', 'red', 'blue', 'blue'], bridges: [[3, 5], [3, 2]], linkGroups: [[[2, 3], [6, 6]], [[5, 2], [3, 3]]], reverseLinks: [[6, 6]], locked: [[4, 5]], obstacles: [[0, 0]], rocks: [[1, 4]], oneWay: [[1, 2], [3, 4]], switches: [{ trigger: [4, 4], gate: [6, 2] }, { trigger: [5, 1], gate: [2, 3] }], decoys: false },
+  { name: '万家灯火', routes: [[[0, 5], [6, 5], [6, 0]], [[1, 5], [1, 1]], [[3, 5], [3, 1]], [[0, 3], [5, 3], [5, 0]], [[2, 3], [2, 6], [4, 6], [4, 2]]], routeColors: ['red', 'red', 'red', 'blue', 'blue'], bridges: [[1, 3], [3, 3], [2, 5], [4, 5]], linkGroups: [[[1, 2], [4, 3]], [[2, 3], [5, 3]]], reverseLinks: [[4, 3]], locked: [[3, 2]], obstacles: [[0, 1]], rocks: [[2, 1]], pits: [[0, 6]], oneWay: [[5, 5], [5, 2]], switches: [{ trigger: [1, 4], gate: [3, 4] }] },
 ];
 
 function hash(value: number): number {
@@ -120,8 +124,10 @@ export function buildLevel(spec: LevelSpec, buildOptions: BuildLevelOptions = {}
     bridges = [],
     locked = [],
     linkGroups = [],
+    reverseLinks = [],
     oneWay = [],
     switches = [],
+    decoys = true,
   } = spec;
   const interfaces = new Array<number>(size * size).fill(0);
   const flowIn = new Array<number>(size * size).fill(0);
@@ -175,6 +181,7 @@ export function buildLevel(spec: LevelSpec, buildOptions: BuildLevelOptions = {}
       linkGroupMap.set(indexOf(coord), groupIdx + 1);
     }
   });
+  const reverseLinkSet = new Set(reverseLinks.map(indexOf));
   const switchMap = new Map<number, number>();
   const gateMap = new Map<number, number>();
   switches.forEach(({ trigger, gate }, idx) => {
@@ -269,7 +276,7 @@ export function buildLevel(spec: LevelSpec, buildOptions: BuildLevelOptions = {}
     if ((switchId !== undefined || gateId !== undefined) && (!required || !isRotatable(kind))) {
       throw new Error(`Switch trigger/gate must sit on a rotatable route conductor in level ${ordinal + 1}: ${index} (${kind})`);
     }
-    if (!required && kind === 'empty' && !nearFixedTerminal.has(index) && ordinal >= 3) {
+    if (decoys && !required && kind === 'empty' && !nearFixedTerminal.has(index) && ordinal >= 3) {
       const choice = hash((ordinal + 1) * 73 + index) % 10;
       // Modest decoy ratio so boards feel authentic without cluttering terminals
       kind = choice < 6 ? 'empty' : choice < 8 ? 'straight' : 'elbow';
@@ -277,6 +284,7 @@ export function buildLevel(spec: LevelSpec, buildOptions: BuildLevelOptions = {}
 
     const isLocked = required && isRotatable(kind) && kind !== 'oneWay' && lockedSet.has(index) && !linkGroupMap.has(index) && switchId === undefined && gateId === undefined;
     const linkGroup = required && isRotatable(kind) && kind !== 'oneWay' && !isLocked && switchId === undefined && gateId === undefined ? linkGroupMap.get(index) : undefined;
+    const linkDir: 1 | -1 | undefined = linkGroup && reverseLinkSet.has(index) ? -1 : undefined;
     const solution = !required
       ? hash(index * 47 + ordinal) % 4
       : kind === 'oneWay'
@@ -290,7 +298,7 @@ export function buildLevel(spec: LevelSpec, buildOptions: BuildLevelOptions = {}
       initial,
       solution,
       ...(isLocked ? { locked: true } : {}),
-      ...(linkGroup ? { linkGroup } : {}),
+      ...(linkGroup ? { linkGroup, ...(linkDir === -1 ? { linkDir } : {}) } : {}),
       ...(switchId !== undefined ? { switchId } : {}),
       ...(gateId !== undefined ? { gateId } : {}),
     };
@@ -333,7 +341,8 @@ export function buildLevel(spec: LevelSpec, buildOptions: BuildLevelOptions = {}
       groupOffsets.set(tile.linkGroup, offset);
     }
     const offset = groupOffsets.get(tile.linkGroup)!;
-    tile.initial = (tile.solution - offset + 4) % 4;
+    const dir = tile.linkDir === -1 ? 3 : 1;
+    tile.initial = (tile.solution - offset * dir + 12) % 4;
   });
 
   const level: Level = {
@@ -359,7 +368,7 @@ export function buildLevel(spec: LevelSpec, buildOptions: BuildLevelOptions = {}
       if (tile.linkGroup) {
         if (seenGroups.has(tile.linkGroup)) return sum;
         seenGroups.add(tile.linkGroup);
-        return sum + ((tile.solution - tile.initial + 4) % 4);
+        return sum + turnsToTileRotation(tile, tile.initial, tile.solution);
       }
       return sum + turnsToTileRotation(tile, tile.initial, tile.solution);
     }, 0);

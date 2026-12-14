@@ -10,6 +10,7 @@ import type { PlatformAdapter, SoundName } from '../apps/web/src/PlatformAdapter
 import { ResourceManager } from '../apps/web/src/ResourceManager';
 import { drawArenaShareCard } from '../apps/web/src/ShareCard';
 import { arenaSeedForDay } from '../packages/core/src/generate';
+import { LEVELS } from '../packages/core/src/campaign';
 import { ECONOMY_WEIGHTS } from '../packages/core/src/economy';
 import { isRotatable, turnsToTileRotation } from '../packages/core/src/rules';
 import { solveOptimal } from '../packages/core/src/solver';
@@ -1429,15 +1430,7 @@ test('Home CTA prioritizes Campaign in early game (<5 cleared) and Daily Work Or
   assert(!regions.has('home-daily'), 'Early game removes home-daily pill from Home');
   assert(!regions.has('home-daily-cta'));
 
-  // Early game daily path only exists on secondary Levels screen and still enforces cleared < 5 lock
-  game.openLevels();
-  regions.clear();
-  uiRenderer.render(ctx, game, res, 1020);
-  assert(regions.has('lvl-daily'), 'Levels secondary screen exposes lvl-daily entry');
-  tap('lvl-daily');
-  assert.equal(game.session.overlay, null, 'openDailyFeature blocks < 5 cleared');
-  assert.equal(game.toastText, game.t('unlockHint', { level: 5 }));
-  game.openHome();
+
 
   // 2a. After 5 levels cleared while current campaign level is NOT 3-starred: primary CTA stays "继续主线", secondary is home-daily-sub
   for (let i = 0; i < 5; i++) game.session.progress.stars[i] = 3;
@@ -1491,8 +1484,8 @@ test('Home CTA prioritizes Campaign in early game (<5 cleared) and Daily Work Or
   uiRenderer.render(ctx, game, res, 1300);
   assert(drawnText.some((t) => t === game.getTomorrowRetentionHook().homeLabel));
   assert.equal(game.hasTownOrdersAttention().todayIncomplete, false);
-  assert.equal(game.hasTownOrdersAttention().weekIncomplete, true);
-  assert.equal(game.hasTownOrdersAttention().any, true, 'Town orders keeps attention flag while weekly attendance is incomplete');
+  assert.equal(game.hasTownOrdersAttention().weekIncomplete, false);
+  assert.equal(game.hasTownOrdersAttention().any, false, 'Town orders attention clears once today daily telegrams and supply box are complete');
 
   // B3 single red dot priority check: progress > daily > workshop (only one active red dot target at a time)
   game.session.progress.coins = 500;
@@ -1502,7 +1495,7 @@ test('Home CTA prioritizes Campaign in early game (<5 cleared) and Daily Work Or
       if (row.complete && !row.claimed && !row.locked) game.claimGoal(kind, row.id);
     }
   }
-  assert.equal(game.getHomeRedDotTarget(), 'daily', 'With goals claimed and weekly incomplete, daily becomes single red-dot target');
+  assert.equal(game.getHomeRedDotTarget(), 'workshop', 'With goals claimed and daily complete, workshop becomes single red-dot target');
 
   // Claiming weekly 7-day reward clears both daily and weekly attention flags
   game.session.progress.weeklyStreak = 7;
@@ -1818,7 +1811,10 @@ test('Daily order district loop, HUD active buffs (max 2), tech connection toast
   assert.equal(hudRenderedBuffs.length, 2, 'Level HUD displays at most 2 active Cat House buffs');
   assert(drawnText.includes('点击导线顺时针旋转 · 点亮全部灯泡'), 'Obstacle-free level displays clean board tap hint');
 
-  game.loadLevel(10);
+  const toolIdx = LEVELS.findIndex((l) => l.tiles.some((t) => t.kind === 'rock' || t.kind === 'pit' || t.locked));
+  assert(toolIdx >= 0, 'campaign has tool-enabled level');
+  game.session.progress.unlocked = Math.max(game.session.progress.unlocked, toolIdx + 1);
+  game.loadLevel(toolIdx);
   drawnText.length = 0;
   uiRenderer.render(ctx, game, res, 1250);
   assert(drawnText.includes('使用道具不消耗步数'), 'Obstacle level gameplay toolbar displays free-move tool note');
@@ -2876,31 +2872,31 @@ test('first-appearance mechanic weak-glow guides, conduction micro-juice/haptics
 
   const getGuide = () => game.mechanicGuide;
 
-  // 1. Switch guide on L26 (index 25)
-  game.loadLevel(25);
+  // 1. Switch guide on L11 (index 10)
+  game.loadLevel(10);
   const g1 = getGuide();
-  assert(g1 !== null && g1.kind === 'switch', 'L26 activates switch weak-glow guide');
+  assert(g1 !== null && g1.kind === 'switch', 'L11 activates switch weak-glow guide');
   assert(g1.pairs.length >= 1, 'switch guide maps trigger -> gate pair');
   uiRenderer.render(mockCtx, game, mockRes, 120);
 
-  // 2. Link guide on L31 (index 30)
-  game.loadLevel(30);
-  const g2 = getGuide();
-  assert(g2 !== null && g2.kind === 'link', 'L31 activates link weak-glow guide');
-  assert(g2.pairs.length >= 1, 'link guide maps coupled cells');
-  uiRenderer.render(mockCtx, game, mockRes, 120);
-
-  // 3. One-way guide on L41 (index 40)
-  game.loadLevel(40);
+  // 2. One-way guide on L21 (index 20)
+  game.loadLevel(20);
   const g3 = getGuide();
-  assert(g3 !== null && g3.kind === 'oneWay', 'L41 activates oneWay weak-glow guide');
+  assert(g3 !== null && g3.kind === 'oneWay', 'L21 activates oneWay weak-glow guide');
   assert(g3.cells.length >= 1, 'oneWay guide tracks directional gate cells');
   uiRenderer.render(mockCtx, game, mockRes, 120);
 
-  // 4. Dual-color guide on L61 (index 60)
-  game.loadLevel(60);
+  // 3. Link guide on L24 (index 23)
+  game.loadLevel(23);
+  const g2 = getGuide();
+  assert(g2 !== null && g2.kind === 'link', 'L24 activates link weak-glow guide');
+  assert(g2.pairs.length >= 1, 'link guide maps coupled cells');
+  uiRenderer.render(mockCtx, game, mockRes, 120);
+
+  // 4. Dual-color guide on L46 (index 45)
+  game.loadLevel(45);
   const g4 = getGuide();
-  assert(g4 !== null && g4.kind === 'color', 'L61 activates dual-color weak-glow guide');
+  assert(g4 !== null && g4.kind === 'color', 'L46 activates dual-color weak-glow guide');
   assert(g4.pairs.some((p) => p.color === 'red') && g4.pairs.some((p) => p.color === 'blue'), 'color guide maps red and blue pairs');
   uiRenderer.render(mockCtx, game, mockRes, 120);
 
@@ -3139,13 +3135,13 @@ test('Batch 1 optimizations: in-game restart, dynamic tool bar, switch-gate link
   assert.equal(game.session.moves, 0, 'Tapping act-restart resets moves to 0');
   assert.equal(game.session.rotations[rotIdx], initialRot, 'Tapping act-restart restores initial tile rotation');
 
-  // 2. Rock obstacle level (L11, index 10) renders matching drill tool + restart + hint within 375px bounds without overlap
-  game.loadLevel(10);
+  // 2. Rock-only obstacle level (L26, index 25) renders matching drill tool + restart + hint within 375px bounds without overlap
+  game.loadLevel(25);
   capturedRegions.clear();
   uiRenderer.render(ctx, game, res, 200, { width: 375, height: 667, safeTop: 16 });
   assert(capturedRegions.has('act-restart') && capturedRegions.has('act-hint') && capturedRegions.has('tool-drill'), 'Rock level renders restart, hint, and drill');
   assert(!capturedRegions.has('tool-patch'), 'Rock-only level does not render unused patch tool');
-  const barIds = ['act-restart', 'act-hint', 'tool-drill', 'tool-wrench', 'tool-patch'].filter((id) => capturedRegions.has(id));
+  const barIds = ['act-restart', 'act-hint', 'tool-wrench', 'tool-drill', 'tool-patch'].filter((id) => capturedRegions.has(id));
   for (let i = 0; i < barIds.length; i++) {
     const cur = capturedRegions.get(barIds[i])!;
     assert(cur.x >= 0 && cur.x + cur.w <= 375, `${barIds[i]} stays inside 375px width`);

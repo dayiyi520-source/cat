@@ -16,6 +16,7 @@ export interface Tile {
   required: boolean;
   locked?: boolean;
   linkGroup?: number;
+  linkDir?: 1 | -1;
   switchId?: number;
   gateId?: number;
 }
@@ -111,10 +112,11 @@ export function turnsToMask(kind: TileKind, current: number, mask: number): numb
   return 0;
 }
 
-export function turnsToTileRotation(tile: Pick<Tile, 'kind' | 'linkGroup'>, current: number, targetRot: number): number {
+export function turnsToTileRotation(tile: Pick<Tile, 'kind' | 'linkGroup' | 'linkDir'>, current: number, targetRot: number): number {
   const cur = ((current % 4) + 4) % 4;
   const tgt = ((targetRot % 4) + 4) % 4;
-  if (tile.linkGroup || tile.kind === 'oneWay') return (tgt - cur + 4) % 4;
+  if (tile.linkGroup) return tile.linkDir === -1 ? (cur - tgt + 4) % 4 : (tgt - cur + 4) % 4;
+  if (tile.kind === 'oneWay') return (tgt - cur + 4) % 4;
   return turnsToMask(tile.kind, cur, rotateMask(BASE_MASK[tile.kind], tgt));
 }
 
@@ -142,6 +144,8 @@ export interface Circuit {
   redChannels?: Map<number, ChannelPower>;
   blueChannels?: Map<number, ChannelPower>;
   mixed?: Set<number>;
+  pitLeaks?: Set<number>;
+  leakEdges?: [number, number][];
   bulbStates?: Map<number, BulbColorState>;
   litSwitches?: Set<number>;
   openGates?: Set<number>;
@@ -159,6 +163,8 @@ function traverseColorSources(
   channels: Map<number, ChannelPower>;
   stateKeys: Set<string>;
   edges: [number, number][];
+  pitLeaks: Set<number>;
+  leakEdges: [number, number][];
 } {
   const cells = new Set<number>();
   const channels = new Map<number, ChannelPower>();
@@ -166,6 +172,9 @@ function traverseColorSources(
   const queue: { index: number; channel: Channel }[] = [];
   const edgeKeys = new Set<string>();
   const edges: [number, number][] = [];
+  const pitLeaks = new Set<number>();
+  const leakEdgeKeys = new Set<string>();
+  const leakEdges: [number, number][] = [];
 
   const mark = (index: number, channel: Channel) => {
     cells.add(index);
@@ -192,7 +201,17 @@ function traverseColorSources(
       if (channel === 'h' && (direction === 0 || direction === 2)) return;
       if (!(ports[index].outMask & d.bit)) return;
       const next = neighbor(index, direction, level.size);
-      if (next === null || !(ports[next].inMask & d.opposite)) return;
+      if (next === null) return;
+      if (level.tiles[next].kind === 'pit') {
+        pitLeaks.add(next);
+        const lk = `${index}->${next}`;
+        if (!leakEdgeKeys.has(lk)) {
+          leakEdgeKeys.add(lk);
+          leakEdges.push([index, next]);
+        }
+        return;
+      }
+      if (!(ports[next].inMask & d.opposite)) return;
       const nextGate = level.tiles[next].gateId;
       if (nextGate !== undefined && !openGates.has(nextGate)) return;
       const a = Math.min(index, next);
@@ -214,7 +233,7 @@ function traverseColorSources(
     });
   }
 
-  return { cells, channels, stateKeys: visited, edges };
+  return { cells, channels, stateKeys: visited, edges, pitLeaks, leakEdges };
 }
 
 export function evaluate(level: Level, rotations: readonly number[]): Circuit {
@@ -255,7 +274,8 @@ export function evaluate(level: Level, rotations: readonly number[]): Circuit {
       lit,
       masks,
       edges: mono.edges,
-      solved: lit.size === level.goals.length,
+      solved: lit.size === level.goals.length && mono.pitLeaks.size === 0,
+      ...(mono.pitLeaks.size > 0 ? { pitLeaks: mono.pitLeaks, leakEdges: mono.leakEdges } : {}),
       ...(hasSwitches ? { litSwitches, openGates } : {}),
     };
   }
@@ -325,18 +345,30 @@ export function evaluate(level: Level, rotations: readonly number[]): Circuit {
     }
   });
 
+  const pitLeaks = new Set<number>([...red.pitLeaks, ...blue.pitLeaks]);
+  const leakEdgeMap = new Set<string>();
+  const leakEdges: [number, number][] = [];
+  for (const [from, pitCell] of [...red.leakEdges, ...blue.leakEdges]) {
+    const lk = `${from}->${pitCell}`;
+    if (!leakEdgeMap.has(lk)) {
+      leakEdgeMap.add(lk);
+      leakEdges.push([from, pitCell]);
+    }
+  }
+
   return {
     powered,
     poweredChannels,
     lit,
     masks,
     edges,
-    solved: lit.size === level.goals.length && mixed.size === 0,
+    solved: lit.size === level.goals.length && mixed.size === 0 && pitLeaks.size === 0,
     redReach: red.cells,
     blueReach: blue.cells,
     redChannels: red.channels,
     blueChannels: blue.channels,
     mixed,
+    ...(pitLeaks.size > 0 ? { pitLeaks, leakEdges } : {}),
     bulbStates,
     ...(hasSwitches ? { litSwitches, openGates } : {}),
   };

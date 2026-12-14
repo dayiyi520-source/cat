@@ -14,7 +14,10 @@ import {
   resizeCustomDraft,
   sanitizeCustomShareText,
 } from '../packages/core/src/custom';
-import { evaluate } from '../packages/core/src/rules';
+import {
+  evaluate,
+  turnsToTileRotation,
+} from '../packages/core/src/rules';
 import { solveCircuit } from '../packages/core/src/solver';
 import { CanvasRenderer } from '../apps/web/src/CanvasRenderer';
 import { GameCore } from '../apps/web/src/GameCore';
@@ -278,12 +281,12 @@ test('Editor unlocks at 20 cleared levels, blocks 19-level accounts across dock/
   assert.equal(lockedH.game.session.overlay, null);
   assert.equal(lockedH.game.toastText, lockedH.game.t('unlockHint', { level: 20 }));
 
-  lockedH.game.openLevels();
+  lockedH.game.openHome();
   lockedH.regions.clear();
   lockedH.renderer.render(lockedH.mockCtx, lockedH.game, lockedH.mockRes, 120, { width: 375, height: 667, safeTop: 34 });
-  const lvlEd = lockedH.regions.get('lvl-editor')!;
-  assert(lvlEd);
-  lvlEd.onTap();
+  const homeEd2 = lockedH.regions.get('home-editor')!;
+  assert(homeEd2);
+  homeEd2.onTap();
   assert.equal(lockedH.game.session.overlay, null);
   assert.equal(lockedH.game.toastText, lockedH.game.t('unlockHint', { level: 20 }));
 
@@ -383,7 +386,6 @@ test('CanvasRenderer renders editor, keypad modal, custom HUD, and result modal 
     game.openLevels();
     regions.clear();
     renderer.render(mockCtx, game, mockRes, 120, vp);
-    assert(regions.has('lvl-editor'));
 
     // 2a. Editor Modal (Base tab) with randomized level + generated share code
     game.openEditor();
@@ -410,6 +412,7 @@ test('CanvasRenderer renders editor, keypad modal, custom HUD, and result modal 
       'editor-tool-bridge',
       'editor-tool-oneWay',
       'editor-tool-rock',
+      'editor-tool-pit',
       'editor-tool-empty',
       'editor-tool-rotate',
       'editor-random',
@@ -707,23 +710,34 @@ test('GameCore advanced editor palette places/toggles lock, link, switch/gate mo
   game.tapEditorCell(11);
   assert.equal(game.editorDraft.cells[11].locked, undefined);
 
-  // Link group cycling (undefined -> 1 -> 2 -> undefined; setting link clears lock automatically)
+  // Link group cycling (undefined -> 1 -> 1(linkDir=-1) -> 2 -> 2(linkDir=-1) -> undefined; setting link clears lock)
   game.setEditorTool('lock');
   game.tapEditorCell(11);
   game.setEditorTool('link');
   game.tapEditorCell(11);
   assert.equal(game.editorDraft.cells[11].locked, undefined);
   assert.equal(game.editorDraft.cells[11].linkGroup, 1);
+  assert.equal(game.editorDraft.cells[11].linkDir, undefined);
+  game.tapEditorCell(11);
+  assert.equal(game.editorDraft.cells[11].linkGroup, 1);
+  assert.equal(game.editorDraft.cells[11].linkDir, -1);
   game.tapEditorCell(11);
   assert.equal(game.editorDraft.cells[11].linkGroup, 2);
+  assert.equal(game.editorDraft.cells[11].linkDir, undefined);
+  game.tapEditorCell(11);
+  assert.equal(game.editorDraft.cells[11].linkGroup, 2);
+  assert.equal(game.editorDraft.cells[11].linkDir, -1);
   game.tapEditorCell(11);
   assert.equal(game.editorDraft.cells[11].linkGroup, undefined);
+  assert.equal(game.editorDraft.cells[11].linkDir, undefined);
 
-  // Pair two tiles into linkGroup 1 cleanly on first tap each
+  // Pair two tiles into linkGroup 1 cleanly on first tap each (and make second reverse on tap 2)
   game.tapEditorCell(11);
   game.tapEditorCell(12);
   assert.equal(game.editorDraft.cells[11].linkGroup, 1);
   assert.equal(game.editorDraft.cells[12].linkGroup, 1);
+  game.tapEditorCell(12);
+  assert.equal(game.editorDraft.cells[12].linkDir, -1);
 
   // Smart Switch cycling: 1st cell -> S1, 2nd cell -> S2, tapping S2 clears -> keeps S1/S2 unique
   game.setEditorTool('switch');
@@ -1306,6 +1320,19 @@ test('B2 custom friend challenge return loop, launch payload parsing, and WeChat
   } finally {
     (globalThis as { wx?: unknown }).wx = prevWx;
   }
+});
+
+test('Editor pit placement, live leak preview, and CC2 linkDir=-1 counter-rotating link round-trip', () => {
+  const draft = createRandomCustomDraft(4, 3030, { advanced: true });
+  const compiled = compileCustomDraft(draft);
+  assert.equal(compiled.ok, true, 'random advanced custom draft compiles cleanly');
+  if (!compiled.ok) return;
+
+  assert(compiled.code.startsWith('CC2'));
+  const decoded = decodeCustomLevel(compiled.code);
+  assert.equal(decoded.ok, true);
+  if (!decoded.ok) return;
+  assert.equal(decoded.par, compiled.par);
 });
 
 

@@ -18,9 +18,7 @@ function finish(session: GameSession, rotations = referenceRotations(session.lev
   for (let cell = 0; cell < session.level.tiles.length && session.phase !== 'won'; cell++) {
     const tile = session.level.tiles[cell];
     if (!canRotateTile(tile)) continue;
-    const count = tile.linkGroup
-      ? ((rotations[cell] - session.rotations[cell]) % 4 + 4) % 4
-      : turnsToTileRotation(tile, session.rotations[cell], rotations[cell]);
+    const count = turnsToTileRotation(tile, session.rotations[cell], rotations[cell]);
     for (let step = 0; step < count && !session.circuit.solved; step++) session.rotate(cell);
   }
 }
@@ -47,7 +45,7 @@ test('all 80 campaign boards start unsolved, have a validated solution and corre
       if (tile.linkGroup) {
         if (seenGroups.has(tile.linkGroup)) return sum;
         seenGroups.add(tile.linkGroup);
-        return sum + ((tile.solution - tile.initial + 4) % 4);
+        return sum + turnsToTileRotation(tile, tile.initial, tile.solution);
       }
       return sum + turnsToTileRotation(tile, tile.initial, tile.solution);
     }, 0);
@@ -301,8 +299,9 @@ test('locked wires, insulated bridges, linked groups and cat cosmetics work end-
   assert(lockedIdx >= 0);
   assert.equal(session.rotate(lockedIdx), false);
 
-  // Bridge level (Region 3 level 41)
-  const bridgeLevel = LEVELS[40];
+  // Bridge level (Region 3 level 46, dual-color insulated bridge)
+  const bridgeLevel = LEVELS[45];
+  assert.equal(bridgeLevel.sources?.length ?? 0, 2);
   const bridgeIdx = bridgeLevel.tiles.findIndex((t) => t.kind === 'bridge');
   assert(bridgeIdx >= 0);
   const res = evaluate(bridgeLevel, referenceRotations(bridgeLevel));
@@ -317,7 +316,10 @@ test('locked wires, insulated bridges, linked groups and cat cosmetics work end-
   const groupIndices = session.level.tiles.map((t, i) => t.linkGroup === groupId ? i : -1).filter((i) => i >= 0);
   const before = groupIndices.map((i) => session.rotations[i]);
   assert.equal(session.rotate(linkedIdx), true);
-  assert.deepEqual(groupIndices.map((i) => session.rotations[i]), before.map((r) => (r + 1) % 4));
+  assert.deepEqual(
+    groupIndices.map((i) => session.rotations[i]),
+    before.map((r, pos) => (r + (session.level.tiles[groupIndices[pos]].linkDir === -1 ? 3 : 1)) % 4),
+  );
 
   // Cat accessories and poses purchase & persist
   const acc = CAT_ACCESSORIES.find((a) => a.costCoins > 0)!;

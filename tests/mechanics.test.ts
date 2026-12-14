@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { LEVELS, difficultyScore } from '../packages/core/src/campaign';
 import { checkEssentialMechanics, endlessStageProfile, evaluateLevelQuality, generateLevel } from '../packages/core/src/generate';
 import { buildLevel } from '../packages/core/src/levels';
-import { evaluate, score, tilePorts, turnsToTileRotation } from '../packages/core/src/rules';
+import { evaluate, referenceRotations, score, tilePorts, turnsToTileRotation } from '../packages/core/src/rules';
 import { GameSession } from '../packages/core/src/session';
 import { countSolutions, findHint, solveCircuit, solveOptimal } from '../packages/core/src/solver';
 import { defaultProgress } from '../packages/core/src/save';
@@ -118,47 +118,44 @@ test('campaign 1-80 global difficulty curve progresses continuously and L61-80 c
     assert.equal(LEVELS[i].tiles.some((t) => t.kind === 'rock' || t.kind === 'pit' || t.locked), false);
   }
 
-  // L21-23 progressive obstacle decoupling:
-  // L21 introduces 5x5 + pit ONLY (no rocks or locked wires)
-  const l21 = LEVELS[20];
-  assert(l21.tiles.some((t) => t.kind === 'pit'), 'L21 introduces pit');
-  assert.equal(l21.tiles.some((t) => t.kind === 'rock'), false, 'L21 has no rocks');
-  assert.equal(l21.tiles.some((t) => t.locked), false, 'L21 has no locked wires');
-
-  // L22 combines pit + rock (no locked wires yet)
-  const l22 = LEVELS[21];
-  assert(l22.tiles.some((t) => t.kind === 'pit'), 'L22 has pit');
-  assert(l22.tiles.some((t) => t.kind === 'rock'), 'L22 has rock');
-  assert.equal(l22.tiles.some((t) => t.locked), false, 'L22 has no locked wires');
-
-  // L23 combines all three (pit + rock + locked)
-  const l23 = LEVELS[22];
-  assert(l23.tiles.some((t) => t.kind === 'pit'), 'L23 has pit');
-  assert(l23.tiles.some((t) => t.kind === 'rock'), 'L23 has rock');
-  assert(l23.tiles.some((t) => t.locked), 'L23 has locked wire');
-
+  // L1-25 keep boards clean of decorative rock/pit terrain; L1-20 have no locked tiles
   for (let i = 0; i < 25; i++) {
-    assert.equal(LEVELS[i].tiles.some((t) => t.switchId !== undefined), false, `L${i + 1} has no switches yet`);
+    assert.equal(LEVELS[i].tiles.some((t) => t.kind === 'rock' || t.kind === 'pit'), false, `L${i + 1} has no rock/pit`);
   }
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 20; i++) {
+    assert.equal(LEVELS[i].tiles.some((t) => t.locked), false, `L${i + 1} has no locked wire`);
+  }
+
+  // Real-mechanic pacing milestones:
+  // L1-10: pure rotation + topological forks (no switches/oneWay/links/dual-color)
+  for (let i = 0; i < 10; i++) {
+    assert.equal(LEVELS[i].tiles.some((t) => t.switchId !== undefined), false, `L${i + 1} has no switches`);
+    assert.equal(LEVELS[i].tiles.some((t) => t.kind === 'oneWay'), false, `L${i + 1} has no oneWay`);
+    assert.equal(LEVELS[i].tiles.some((t) => (t.linkGroup ?? 0) > 0), false, `L${i + 1} has no linkGroup`);
+  }
+  // L11 introduces switches; L21 introduces oneWay + 5x5 cleanly (zero fake mechanics);
+  // L46 introduces dual-color + true insulated bridges; no fake monochrome bridges anywhere.
+  assert(LEVELS[10].tiles.some((t) => t.switchId !== undefined), 'L11 introduces switch nodes');
+  for (let i = 0; i < 20; i++) {
     assert.equal(LEVELS[i].tiles.some((t) => t.kind === 'oneWay'), false, `L${i + 1} has no oneWay yet`);
   }
-  for (let i = 0; i < 60; i++) {
-    assert.equal(LEVELS[i].sources, undefined, `L${i + 1} stays monochrome`);
-  }
-  assert(LEVELS[25].tiles.some((t) => t.switchId !== undefined), 'L26 introduces switch nodes');
-  assert(LEVELS[40].tiles.some((t) => t.kind === 'oneWay'), 'L41 introduces oneWay');
-  assert((LEVELS[60].sources?.length ?? 0) === 2, 'L61 introduces dual-color sources');
+  assert(LEVELS[20].tiles.some((t) => t.kind === 'oneWay'), 'L21 introduces oneWay');
+  assert.equal(LEVELS[20].tiles.some((t) => t.locked), false, 'L21 stays clean without locked wires');
 
-  // L61-80 combine oneWay gates + dual-color circuits cleanly; L66-80 add switches too
-  for (let i = 60; i < 80; i++) {
+  for (let i = 0; i < 45; i++) {
+    assert.equal(LEVELS[i].sources, undefined, `L${i + 1} stays monochrome`);
+    assert.equal(LEVELS[i].tiles.some((t) => t.kind === 'bridge'), false, `L${i + 1} has no monochrome fake bridge`);
+  }
+  assert.equal(LEVELS[45].sources?.length ?? 0, 2, 'L46 introduces dual-color sources');
+  assert(LEVELS[45].tiles.some((t) => t.kind === 'bridge'), 'L46 introduces true dual-color bridge');
+
+  // L46-80 combine dual-color + bridges + oneWay + switches + linkGroups cleanly
+  for (let i = 45; i < 80; i++) {
     const lv = LEVELS[i];
     assert(lv.tiles.some((t) => t.kind === 'oneWay'), `L${i + 1} has oneWay`);
+    assert(lv.tiles.some((t) => t.switchId !== undefined), `L${i + 1} has switches`);
     assert.equal(lv.sources?.length, 2, `L${i + 1} has dual-color sources`);
     assert(lv.goalColors?.includes('red') && lv.goalColors?.includes('blue'), `L${i + 1} has both red and blue bulbs`);
-    if (i >= 65) {
-      assert(lv.tiles.some((t) => t.switchId !== undefined), `L${i + 1} combines switches with oneWay + color`);
-    }
     const refEval = evaluate(lv, lv.tiles.map((t) => t.solution));
     assert.equal(refEval.solved, true, `L${i + 1} reference solves cleanly`);
     assert.equal(refEval.mixed?.size ?? 0, 0, `L${i + 1} reference has no color mix`);
@@ -508,3 +505,129 @@ test('L41-80 late-campaign pacing, instant hint responsiveness, and tool safety 
     assert.equal(evaluate(session.level, hintAfterWrench.solution).solved, true, `L${idx + 1} hint solves after wrench`);
   }
 });
+
+test('pit ground-fault leakage blocks solving in evaluate and solver until avoided or patched', () => {
+  // 4x4 board: power(0,0)->E -> tee(1,0)->E+S+W -> straight(2,0)->E-W -> bulb(3,0) facing W? Wait bulb faces S (4).
+  // Simpler 4x4:
+  // (0,0) power(E), (1,0) tee, (2,0) elbow(W-S), (2,1) bulb(N? Wait bulb always faces S=4!)
+  // So put bulb at (2,0) and power at (0,1):
+  // (0,1) power(E) -> (1,1) tee [at rot=2: N+E+W -> N connects (1,0), E connects (2,1); at rot=3: N+E+S -> S leaks into pit at (1,2)!]
+  //Wait: bulb at (2,0) accepts S(4), so (2,1) elbow(W-N, sol=3) feeds bulb(2,0).
+  // Let's trace: (0,1) power(E=2) -> (1,1) tee -> (2,1) elbow(W-N) -> (2,0) bulb(S), plus pit at (1,0) directly above (1,1)!
+  // At (1,1) tee rot=3 (N+E+S): W=0? Wait tee base ports are E+S+W (0: N=0? Let's use buildLevel!).
+  const level = buildLevel({
+    id: 901,
+    name: '漏电测试',
+    region: 1,
+    size: 4,
+    routes: [[[0, 2], [1, 2], [2, 2], [2, 1], [2, 0]]],
+    obstacles: [],
+    pits: [[1, 1]],
+  }, { skipPar: true });
+  const teeIdx = 2 * 4 + 1;
+  level.tiles[teeIdx] = { kind: 'tee', initial: 1, solution: 0, required: true };
+
+  // Verify base level solves cleanly with no leak (tee rot=0 = E+S+W, avoids north pit at (1,1))
+  const solRots = referenceRotations(level);
+  const cleanRes = evaluate(level, solRots);
+  assert.equal(cleanRes.solved, true);
+  assert.equal(cleanRes.pitLeaks?.size ?? 0, 0);
+
+  // Rotate tee at (1,2) so its branch points N into pit (1,1) (rot=2 => W+N+E)
+  const leakRots = [...solRots];
+  leakRots[teeIdx] = 2;
+  const leakRes = evaluate(level, leakRots);
+  assert.equal(leakRes.lit.size, 1, 'bulb receives power yet pit leak still trips the circuit');
+  assert.equal(leakRes.solved, false, 'pit leak prevents solving');
+  assert.equal(leakRes.pitLeaks?.has(1 * 4 + 1), true, 'pitLeaks records leaking pit cell');
+  assert.equal((leakRes.leakEdges?.length ?? 0) > 0, true, 'leakEdges records [wire, pit]');
+
+  // Bridge unpowered perpendicular channel pointing at pit does NOT leak
+  const bridgeTestLevel = buildLevel({
+    id: 902,
+    name: '立交无漏电',
+    region: 2,
+    size: 4,
+    routes: [[[0, 1], [1, 1], [2, 1], [2, 0]]],
+    obstacles: [],
+    bridges: [[1, 1]],
+    pits: [[1, 0]],
+  }, { skipPar: true });
+  const bridgeRes = evaluate(bridgeTestLevel, referenceRotations(bridgeTestLevel));
+  assert.equal(bridgeRes.solved, true, 'unpowered vertical channel on bridge does not leak into north pit');
+  assert.equal(bridgeRes.pitLeaks?.size ?? 0, 0);
+
+  // Solver & hint never propose leaking configuration; patch tool clears pit leak
+  const solved = solveCircuit(level, leakRots);
+  assert(solved !== null);
+  assert.equal(evaluate(level, solved).pitLeaks?.size ?? 0, 0);
+  const opt = solveOptimal(level);
+  assert(opt.moves >= 1);
+  assert.equal(evaluate(level, opt.rotations).solved, true);
+  const hint = findHint(level, leakRots);
+  assert(hint !== null);
+  assert.equal(evaluate(level, hint.solution).solved, true);
+
+  const patchLevel = {
+    ...level,
+    tiles: level.tiles.map((t, i) => (i === teeIdx ? { ...t, initial: 1 } : { ...t, initial: t.solution })),
+  };
+  const session = new GameSession(defaultProgress(), () => {}, true);
+  session.addTool('patch', 1);
+  session.startRun('daily', patchLevel);
+  // Rotate tee from initial=1 -> rot=2 (leaking into pit while lighting bulb)
+  assert.equal(session.rotate(teeIdx), true);
+  assert.equal(session.circuit.lit.size, 1);
+  assert.equal(session.circuit.pitLeaks?.has(1 * 4 + 1), true);
+  assert.equal(session.circuit.solved, false);
+  assert.equal(session.useTool('patch', 1 * 4 + 1), true);
+  assert.equal(session.circuit.pitLeaks?.size ?? 0, 0);
+  assert.equal(session.circuit.solved, true, 'patching leaking pit clears leak and completes circuit');
+});
+
+test('counter-rotating heterogeneous linkGroup preserves turns, hints, shuffle, and wrench cleanup', () => {
+  const level = buildLevel({
+    id: 903,
+    name: '异型反向联动',
+    region: 1,
+    size: 4,
+    routes: [[[0, 2], [1, 2], [2, 2], [2, 1], [2, 0]]],
+    obstacles: [],
+    linkGroups: [[[1, 2], [2, 2]]], // straight at (1,2), elbow at (2,2)
+    reverseLinks: [[2, 2]],
+  }, { skipPar: true });
+
+  const sIdx = 2 * 4 + 1; // straight, linkDir = undefined (+1)
+  const eIdx = 2 * 4 + 2; // elbow, linkDir = -1 (-1)
+  assert.equal(level.tiles[sIdx].linkGroup, 1);
+  assert.equal(level.tiles[eIdx].linkGroup, 1);
+  assert.equal(level.tiles[eIdx].linkDir, -1);
+
+  const session = new GameSession(defaultProgress(), () => {}, true);
+  session.addTool('wrench', 1);
+  session.startRun('daily', level);
+
+  const beforeS = session.rotations[sIdx];
+  const beforeE = session.rotations[eIdx];
+  assert.equal(session.rotate(sIdx), true);
+  assert.equal(session.rotations[sIdx], (beforeS + 1) % 4, 'positive link tile rotates CW');
+  assert.equal(session.rotations[eIdx], (beforeE + 3) % 4, 'reverse link tile rotates CCW');
+
+  // Solver & hint agree with exact turnsToTileRotation even on heterogeneous straight+elbow counter-link
+  const opt = solveOptimal(level);
+  assert(opt.moves >= 1);
+  assert.equal(evaluate(level, opt.rotations).solved, true);
+  assert(countSolutions(level, 4).count >= 1);
+
+  session.startRun('daily', level);
+  const hint = findHint(session.level, session.rotations);
+  assert(hint !== null);
+  assert.equal(evaluate(session.level, hint.solution).solved, true);
+
+  // Shuffle keeps board valid; wrench detaches linkDir cleanly
+  assert.equal(session.shuffle(), true);
+  assert.equal(session.useTool('wrench', eIdx), true);
+  assert.equal(session.level.tiles[eIdx].linkGroup, undefined);
+  assert.equal(session.level.tiles[eIdx].linkDir, undefined);
+});
+

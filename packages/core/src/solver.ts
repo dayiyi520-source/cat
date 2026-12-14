@@ -54,8 +54,9 @@ function buildCircuitModel(level: Level, current: readonly number[]): CircuitSat
     const baseRot = ((current[index] ?? tile.initial) % 4 + 4) % 4;
     if (tile.linkGroup) {
       const syms = groupSymbols.get(tile.linkGroup)!;
+      const dir = tile.linkDir === -1 ? 3 : 1;
       return [0, 1, 2, 3].map((turns) => {
-        const p = tilePorts(tile, baseRot + turns);
+        const p = tilePorts(tile, baseRot + turns * dir);
         return {
           mask: p.inMask | p.outMask,
           inMask: p.inMask,
@@ -211,6 +212,24 @@ function buildCircuitModel(level: Level, current: readonly number[]): CircuitSat
       solver.require(previous[goalNode]);
     }
 
+    // Forbid powered wires from pointing an open output port into an adjacent pit
+    for (let id = 0; id < nodeIds.length; id++) {
+      if (previous[id] === Logic.FALSE) continue;
+      const cell = nodeCell[id];
+      const isBridge = level.tiles[cell].kind === 'bridge';
+      const isBridgeH = isBridge && nodeIds[id].endsWith(':h');
+      const isBridgeV = isBridge && nodeIds[id].endsWith(':v');
+      for (let direction = 0; direction < 4; direction++) {
+        if (isBridgeH && (direction === 0 || direction === 2)) continue;
+        if (isBridgeV && (direction === 1 || direction === 3)) continue;
+        const next = neighbor(cell, direction, level.size);
+        if (next === null || level.tiles[next].kind !== 'pit') continue;
+        const d = DIRECTIONS[direction];
+        if (!options[cell].some((choice) => choice.outMask & d.bit)) continue;
+        solver.require(Logic.not(Logic.and(previous[id], supportsOut(cell, d.bit))));
+      }
+    }
+
     return { solver, groupSymbols, options };
   }
 
@@ -286,6 +305,26 @@ function buildCircuitModel(level: Level, current: readonly number[]): CircuitSat
     solver.require(want === 'red' ? redPrev[goalNode] : bluePrev[goalNode]);
   });
 
+  // Forbid powered red or blue wires from pointing an open output port into an adjacent pit
+  for (let id = 0; id < nodeIds.length; id++) {
+    if (redPrev[id] === Logic.FALSE && bluePrev[id] === Logic.FALSE) continue;
+    const cell = nodeCell[id];
+    const isBridge = level.tiles[cell].kind === 'bridge';
+    const isBridgeH = isBridge && nodeIds[id].endsWith(':h');
+    const isBridgeV = isBridge && nodeIds[id].endsWith(':v');
+    for (let direction = 0; direction < 4; direction++) {
+      if (isBridgeH && (direction === 0 || direction === 2)) continue;
+      if (isBridgeV && (direction === 1 || direction === 3)) continue;
+      const next = neighbor(cell, direction, level.size);
+      if (next === null || level.tiles[next].kind !== 'pit') continue;
+      const d = DIRECTIONS[direction];
+      if (!options[cell].some((choice) => choice.outMask & d.bit)) continue;
+      const outSym = supportsOut(cell, d.bit);
+      if (redPrev[id] !== Logic.FALSE) solver.require(Logic.not(Logic.and(redPrev[id], outSym)));
+      if (bluePrev[id] !== Logic.FALSE) solver.require(Logic.not(Logic.and(bluePrev[id], outSym)));
+    }
+  }
+
   return { solver, groupSymbols, options };
 }
 
@@ -301,7 +340,8 @@ function extractRotationsFromModel(
     if (tile.linkGroup) {
       const syms = groupSymbols.get(tile.linkGroup)!;
       const turns = syms.findIndex((sym) => solution.evaluate(sym));
-      return (baseCurrent[index] + Math.max(0, turns)) % 4;
+      const dir = tile.linkDir === -1 ? 3 : 1;
+      return (baseCurrent[index] + Math.max(0, turns) * dir) % 4;
     }
     const chosen = options[index].find((choice) => solution.evaluate(choice.symbol))!;
     return (baseCurrent[index] + chosen.turns) % 4;
@@ -474,7 +514,8 @@ export function solveOptimal(
       const syms = groupSymbols.get(tile.linkGroup)!;
       const turns = syms.findIndex((sym) => optimal.evaluate(sym));
       if (turns < 0) throw new Error(`Missing linkGroup assignment for level ${level.id}`);
-      return (baseCurrent[index] + turns) % 4;
+      const dir = tile.linkDir === -1 ? 3 : 1;
+      return (baseCurrent[index] + turns * dir) % 4;
     }
     const chosen = options[index].find((choice) => optimal.evaluate(choice.symbol));
     if (!chosen) throw new Error(`Missing tile assignment for level ${level.id}`);
@@ -502,7 +543,7 @@ export function findHint(level: Level, current: number[]): Hint | null {
       solution = refSol;
     } else {
       const hybrid = level.tiles.map((tile, index) =>
-        existing.powered.has(index) && canRotateTile(tile) ? (current[index] ?? tile.initial) : refSol[index]);
+        existing.powered.has(index) && canRotateTile(tile) && !tile.linkGroup ? (current[index] ?? tile.initial) : refSol[index]);
       if (evaluate(level, hybrid).solved) {
         solution = hybrid;
       } else {
@@ -612,6 +653,26 @@ export function findHint(level: Level, current: number[]): Hint | null {
       const hint = traceHintForGoal(bulb, tree);
       if (hint) return hint;
     }
+    const leakWire = existing.leakEdges?.find(([w]) =>
+      canRotateTile(level.tiles[w]) && (curPorts[w].inMask !== solPorts[w].inMask || curPorts[w].outMask !== solPorts[w].outMask))?.[0];
+    if (leakWire !== undefined) {
+      return {
+        cell: leakWire,
+        bulb: level.goals[0],
+        solution,
+        turns: turnsToTileRotation(level.tiles[leakWire], current[leakWire], solution[leakWire]),
+      };
+    }
+    const anyChanged = level.tiles.findIndex((tile, index) =>
+      canRotateTile(tile) && (curPorts[index].inMask !== solPorts[index].inMask || curPorts[index].outMask !== solPorts[index].outMask));
+    if (anyChanged >= 0) {
+      return {
+        cell: anyChanged,
+        bulb: level.goals[0],
+        solution,
+        turns: turnsToTileRotation(level.tiles[anyChanged], current[anyChanged], solution[anyChanged]),
+      };
+    }
     return null;
   }
 
@@ -657,6 +718,16 @@ export function findHint(level: Level, current: number[]): Hint | null {
     if (hint) return hint;
   }
 
+  const leakWire = existing.leakEdges?.find(([w]) =>
+    canRotateTile(level.tiles[w]) && (curPorts[w].inMask !== solPorts[w].inMask || curPorts[w].outMask !== solPorts[w].outMask))?.[0];
+  if (leakWire !== undefined) {
+    return {
+      cell: leakWire,
+      bulb: level.goals[0],
+      solution,
+      turns: turnsToTileRotation(level.tiles[leakWire], current[leakWire], solution[leakWire]),
+    };
+  }
   const anyChanged = level.tiles.findIndex((tile, index) =>
     canRotateTile(tile) && (curPorts[index].inMask !== solPorts[index].inMask || curPorts[index].outMask !== solPorts[index].outMask));
   if (anyChanged >= 0) {

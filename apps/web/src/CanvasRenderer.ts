@@ -3878,7 +3878,10 @@ export class CanvasRenderer {
       if (tile.kind === 'bridge') this.drawBridgeLower(ctx, at.x, at.y, cellSize);
       const boardWeather = core.getWeatherState().weather;
       if (tile.kind === 'rock') this.drawRockTile(ctx, at.x, at.y, cellSize, boardWeather === 'snow');
-      if (tile.kind === 'pit') this.drawPitTile(ctx, at.x, at.y, cellSize, boardWeather === 'rain', timeMs);
+      if (tile.kind === 'pit') {
+        const leaking = core.session.circuit.pitLeaks?.has(idx) ?? false;
+        this.drawPitTile(ctx, at.x, at.y, cellSize, boardWeather === 'rain', timeMs, leaking, core.t('pitLeakWarning'));
+      }
 
       const expand = size >= 6 ? 5 : 0;
       core.addRegion({
@@ -3969,6 +3972,52 @@ export class CanvasRenderer {
           ctx.stroke();
           ctx.restore();
         });
+      }
+    }
+
+    // 3.35 Live pit ground-fault leakage arcs
+    if (core.session.circuit.leakEdges?.length) {
+      const leakPulse = 0.55 + 0.45 * Math.sin(timeMs / 95);
+      for (const [wireIdx, pitIdx] of core.session.circuit.leakEdges) {
+        const pa = positions[wireIdx];
+        const pb = positions[pitIdx];
+        if (!pa || !pb) continue;
+        const dx = pb.x - pa.x;
+        const dy = pb.y - pa.y;
+        const len = Math.max(1, Math.hypot(dx, dy));
+        const nx = -dy / len;
+        const ny = dx / len;
+        const startX = pa.x + dx * 0.36;
+        const startY = pa.y + dy * 0.36;
+        const endX = pa.x + dx * 0.72;
+        const endY = pa.y + dy * 0.72;
+        const jitter = Math.sin(timeMs / 48 + wireIdx * 1.7) * Math.max(2.5, cellSize * 0.08);
+        const midX = (startX + endX) / 2 + nx * jitter;
+        const midY = (startY + endY) / 2 + ny * jitter;
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = `rgba(239, 68, 68, ${0.42 + 0.42 * leakPulse})`;
+        ctx.lineWidth = Math.max(4.5, cellSize * 0.11);
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(midX, midY);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = Math.max(1.8, cellSize * 0.042);
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(midX, midY);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(endX, endY, Math.max(2.2, cellSize * 0.055), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
     }
 
@@ -4096,7 +4145,7 @@ export class CanvasRenderer {
       }
       if (tile.locked) this.drawLockedBadge(ctx, at.x, at.y, cellSize, isSnowWeather);
       if (tile.linkGroup) {
-        this.drawLinkBadge(ctx, at.x, at.y, cellSize, tile.linkGroup);
+        this.drawLinkBadge(ctx, at.x, at.y, cellSize, tile.linkGroup, tile.linkDir === -1);
       }
       if (tile.kind === 'power' || tile.kind === 'bulb') this.drawPortArrow(ctx, at.x, at.y, cellSize, tile.kind);
       if (core.session.circuit.mixed?.has(idx)) {
@@ -4443,7 +4492,8 @@ export class CanvasRenderer {
           ctx.setLineDash([]);
 
           if (i === 0) {
-            const labelText = `联动 ${label} ×${groupCells.length}`;
+            const hasReverse = groupCells.some((cIdx) => level.tiles[cIdx]?.linkDir === -1);
+            const labelText = `${hasReverse ? '正反联动' : '联动'} ${label} ×${groupCells.length}`;
             ctx.font = `900 10px ${FONT_FAMILY}`;
             const lw = ctx.measureText(labelText).width + 14;
             const pillX = Math.max(bx + 4, Math.min(bx + boardSide - lw - 4, 0.25 * pa.x + 0.5 * cx0 + 0.25 * pb.x - lw / 2));
@@ -4458,7 +4508,8 @@ export class CanvasRenderer {
         for (const cIdx of groupCells) {
           const at = positions[cIdx];
           if (!at) continue;
-          ctx.fillStyle = 'rgba(192, 132, 252, 0.14)';
+          const isReverse = level.tiles[cIdx]?.linkDir === -1;
+          ctx.fillStyle = isReverse ? 'rgba(244, 114, 182, 0.16)' : 'rgba(192, 132, 252, 0.14)';
           this.roundRectPath(
             ctx,
             at.x - cellSize * 0.52,
@@ -4468,7 +4519,7 @@ export class CanvasRenderer {
             8,
           );
           ctx.fill();
-          ctx.strokeStyle = color;
+          ctx.strokeStyle = isReverse ? '#f472b6' : color;
           ctx.lineWidth = 2.6 + pulse * 0.9;
           ctx.globalAlpha = fade * (0.68 + pulse * 0.3);
           ctx.stroke();
@@ -4891,12 +4942,27 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawPitTile(ctx: CanvasRenderingContext2D, cx: number, cy: number, cellSize: number, rainyPuddle = false, timeMs = 0): void {
+  private drawPitTile(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    cellSize: number,
+    rainyPuddle = false,
+    timeMs = 0,
+    leaking = false,
+    leakLabel = '漏电',
+  ): void {
     const half = cellSize * 0.36;
     ctx.save();
-    this.fillRoundRect(ctx, cx - half, cy - half, half * 2, half * 2, 6, rainyPuddle ? 'rgba(14, 42, 72, 0.95)' : 'rgba(12, 27, 41, 0.95)', rainyPuddle ? '#38bdf8' : '#3b6384', Math.max(1.8, cellSize * 0.045));
+    const fill = leaking
+      ? 'rgba(69, 10, 10, 0.96)'
+      : rainyPuddle
+        ? 'rgba(14, 42, 72, 0.95)'
+        : 'rgba(12, 27, 41, 0.95)';
+    const rim = leaking ? '#ef4444' : rainyPuddle ? '#38bdf8' : '#3b6384';
+    this.fillRoundRect(ctx, cx - half, cy - half, half * 2, half * 2, 6, fill, rim, Math.max(1.8, cellSize * (leaking ? 0.06 : 0.045)));
     const dashW = half * 0.44;
-    ctx.strokeStyle = rainyPuddle ? '#7dd3fc' : '#38b28b';
+    ctx.strokeStyle = leaking ? '#fca5a5' : rainyPuddle ? '#7dd3fc' : '#38b28b';
     ctx.lineWidth = Math.max(2, cellSize * 0.055);
     ctx.beginPath();
     ctx.moveTo(cx - dashW, cy - half * 0.55);
@@ -4905,10 +4971,12 @@ export class CanvasRenderer {
     ctx.lineTo(cx + dashW, cy + half * 0.55);
     ctx.stroke();
 
-    if (rainyPuddle) {
-      const ripple = ((timeMs / 900) % 1);
-      ctx.strokeStyle = `rgba(186, 230, 253, ${(1 - ripple) * 0.72})`;
-      ctx.lineWidth = Math.max(1.1, cellSize * 0.025);
+    if (rainyPuddle || leaking) {
+      const ripple = ((timeMs / (leaking ? 520 : 900)) % 1);
+      ctx.strokeStyle = leaking
+        ? `rgba(254, 240, 138, ${(1 - ripple) * 0.85})`
+        : `rgba(186, 230, 253, ${(1 - ripple) * 0.72})`;
+      ctx.lineWidth = Math.max(1.1, cellSize * (leaking ? 0.036 : 0.025));
       ctx.beginPath();
       ctx.ellipse(cx, cy, half * (0.2 + ripple * 0.55), half * (0.12 + ripple * 0.32), 0, 0, Math.PI * 2);
       ctx.stroke();
@@ -4916,7 +4984,7 @@ export class CanvasRenderer {
 
     const edge = cellSize * 0.48;
     const stub = cellSize * 0.31;
-    ctx.strokeStyle = '#d89b52';
+    ctx.strokeStyle = leaking ? '#f87171' : '#d89b52';
     ctx.lineWidth = Math.max(2.2, cellSize * 0.075);
     ctx.beginPath();
     ctx.moveTo(cx - edge, cy); ctx.lineTo(cx - stub, cy);
@@ -4924,6 +4992,26 @@ export class CanvasRenderer {
     ctx.moveTo(cx, cy - edge); ctx.lineTo(cx, cy - stub);
     ctx.moveTo(cx, cy + edge); ctx.lineTo(cx, cy + stub);
     ctx.stroke();
+
+    if (leaking) {
+      const pulse = 0.55 + 0.45 * Math.sin(timeMs / 130);
+      ctx.strokeStyle = `rgba(248, 113, 113, ${pulse})`;
+      ctx.lineWidth = Math.max(2, cellSize * 0.05);
+      ctx.setLineDash([4, 3]);
+      this.roundRectPath(ctx, cx - cellSize / 2 + 2, cy - cellSize / 2 + 2, cellSize - 4, cellSize - 4, 6);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const pw = Math.max(28, cellSize * 0.58);
+      const ph = Math.max(13, cellSize * 0.25);
+      const px = cx - pw / 2;
+      const py = cy + cellSize / 2 - ph - 2;
+      this.fillRoundRect(ctx, px, py, pw, ph, ph / 2, '#991b1b', '#fde047', 1.3);
+      ctx.fillStyle = '#fef08a';
+      ctx.font = `900 ${Math.max(8, Math.round(ph * 0.68))}px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(leakLabel, cx, py + ph / 2 + 0.5);
+    }
     ctx.restore();
   }
 
@@ -5073,25 +5161,35 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawLinkBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number, cellSize: number, group: number): void {
+  private drawLinkBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number, cellSize: number, group: number, reverse = false): void {
     const color = LINK_COLORS[(group - 1) % LINK_COLORS.length];
     const label = LINK_LABELS[(group - 1) % LINK_LABELS.length];
     const half = cellSize / 2;
-    const bx = cx - half + cellSize * 0.19;
+    const bx = cx - half + cellSize * (reverse ? 0.24 : 0.19);
     const by = cy - half + cellSize * 0.19;
     const r = Math.max(6.5, cellSize * 0.135);
     ctx.save();
-    ctx.fillStyle = color;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.arc(bx, by, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `900 ${Math.max(9, Math.round(r * 1.25))}px ${FONT_FAMILY}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(label, bx, by + 0.5);
+    if (reverse) {
+      const pw = Math.max(r * 2.55, cellSize * 0.38);
+      const ph = r * 1.95;
+      this.fillRoundRect(ctx, bx - pw / 2, by - ph / 2, pw, ph, ph / 2, '#be185d', '#fde047', 1.4);
+      ctx.fillStyle = '#fef08a';
+      ctx.font = `900 ${Math.max(8.5, Math.round(r * 1.1))}px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(`${label}↺`, bx, by + 0.5);
+    } else {
+      ctx.fillStyle = color;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(bx, by, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `900 ${Math.max(9, Math.round(r * 1.25))}px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(label, bx, by + 0.5);
+    }
     ctx.restore();
   }
 
@@ -5633,38 +5731,10 @@ export class CanvasRenderer {
     ctx.fillText('‹ 返回', 12 + backW / 2, startY + 22.5);
     core.addRegion({ id: 'lvl-back', x: 10, y: startY + 4, w: backW + 4, h: 36, onTap: () => core.goBackFromLevels() });
 
-    const edBtnW = 68;
-    const dailyBtnW = 72;
-    const edBtnX = this.vw - 12 - edBtnW;
-    const dailyBtnX = edBtnX - 6 - dailyBtnW;
-
     ctx.textAlign = 'left';
     ctx.fillStyle = '#78350f';
     ctx.font = `900 17.5px ${FONT_FAMILY}`;
-    ctx.fillText(`${core.t('levels')} · ${LEVELS.length}`, 84, startY + 22.5, Math.max(92, dailyBtnX - 90));
-
-    // Secondary Daily entry in Levels screen (accessible path for < 5 cleared to see unlock toast; active once >= 5)
-    const dailyLocked = meta.cleared < core.workshopUnlockLevel;
-    ctx.save();
-    if (dailyLocked) ctx.globalAlpha = 0.65;
-    this.fillRoundRect(ctx, dailyBtnX, startY + 6, dailyBtnW, 32, 12, dailyLocked ? '#f4f4f5' : '#eff6ff', dailyLocked ? '#d4d4d8' : '#3b82f6', 1.5);
-    ctx.fillStyle = dailyLocked ? '#71717a' : '#1d4ed8';
-    ctx.font = `900 11px ${FONT_FAMILY}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(core.t('levelsDailyBtn'), dailyBtnX + dailyBtnW / 2, startY + 22.5, dailyBtnW - 8);
-    ctx.restore();
-    core.addRegion({ id: 'lvl-daily', x: dailyBtnX - 2, y: startY + 4, w: dailyBtnW + 4, h: 36, onTap: () => core.openDailyFeature() });
-
-    const edLocked = !core.isEditorUnlocked();
-    ctx.save();
-    if (edLocked) ctx.globalAlpha = 0.65;
-    this.fillRoundRect(ctx, edBtnX, startY + 6, edBtnW, 32, 12, edLocked ? '#f4f4f5' : '#fffbeb', edLocked ? '#d4d4d8' : '#f59e0b', 1.6);
-    ctx.fillStyle = edLocked ? '#71717a' : '#b45309';
-    ctx.font = `900 11px ${FONT_FAMILY}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(core.t('editorEntryLabel'), edBtnX + edBtnW / 2, startY + 22.5, edBtnW - 8);
-    ctx.restore();
-    core.addRegion({ id: 'lvl-editor', x: edBtnX - 2, y: startY + 4, w: edBtnW + 4, h: 36, onTap: () => core.openEditor() });
+    ctx.fillText(`${core.t('levels')} · ${LEVELS.length}`, 84, startY + 22.5, Math.max(92, this.vw - 110));
 
     const clipY = startY + 44;
     const clipH = this.vh - clipY;
@@ -5693,7 +5763,7 @@ export class CanvasRenderer {
       ctx.fillStyle = '#78350f';
       ctx.font = `700 10.5px ${FONT_FAMILY}`;
       ctx.fillText(core.t(ruleKeys[regionIdx]), 68, curY + 34, Math.max(220, this.vw - 90));
-      curY + 58;
+      curY += 60;
 
       const cols = 5;
       const cellW = Math.min(68, Math.floor((Math.min(this.vw - 24, 420) - 24) / cols));
@@ -10590,27 +10660,30 @@ export class CanvasRenderer {
     );
     const hasPower = preview.powerCount > 0;
     const hasBulb = preview.bulbCount > 0;
+    const leakCount = preview.circuit.pitLeaks?.size ?? 0;
     const statusInfo = !hasPower
       ? { dot: '#ef4444', fg: '#991b1b', label: core.t('editorStatusLineNeedPower', { role: sizeRole }) }
       : !hasBulb
         ? { dot: '#ef4444', fg: '#991b1b', label: core.t('editorStatusLineNeedBulb', { role: sizeRole }) }
-        : preview.allLit
-          ? { dot: '#10b981', fg: '#065f46', label: core.t('editorStatusLineSolved', { role: sizeRole }) }
-          : preview.circuit.lit.size > 0
-            ? {
-              dot: '#f59e0b',
-              fg: '#92400e',
-              label: core.t('editorStatusLineLit', {
-                role: sizeRole,
-                lit: preview.circuit.lit.size,
-                total: preview.bulbCount,
-              }),
-            }
-            : {
-              dot: '#d97706',
-              fg: '#78350f',
-              label: core.t('editorStatusLineWait', { role: sizeRole, bulbs: preview.bulbCount }),
-            };
+        : leakCount > 0
+          ? { dot: '#ef4444', fg: '#991b1b', label: core.t('editorStatusLinePitLeak', { role: sizeRole }) }
+          : preview.allLit
+            ? { dot: '#10b981', fg: '#065f46', label: core.t('editorStatusLineSolved', { role: sizeRole }) }
+            : preview.circuit.lit.size > 0
+              ? {
+                dot: '#f59e0b',
+                fg: '#92400e',
+                label: core.t('editorStatusLineLit', {
+                  role: sizeRole,
+                  lit: preview.circuit.lit.size,
+                  total: preview.bulbCount,
+                }),
+              }
+              : {
+                dot: '#d97706',
+                fg: '#78350f',
+                label: core.t('editorStatusLineWait', { role: sizeRole, bulbs: preview.bulbCount }),
+              };
     ctx.font = `700 11px ${FONT_FAMILY}`;
     const statusTextMaxW = contentW - 22;
     const statusTextW = Math.min(statusTextMaxW, ctx.measureText(statusInfo.label).width);
@@ -10734,13 +10807,13 @@ export class CanvasRenderer {
       core.addRegion({ id: ub.id, x: ub.x, y: stripY, w: ub.w, h: stripH, onTap: ub.onTap });
     });
 
-    // 5. Clean Palette Grid (2x5 Base Components OR 1x5 Smart Cycling Mechanics + Helper Line)
+    // 5. Clean Palette Grid (2x6 Base Components OR 1x5 Smart Cycling Mechanics + Helper Line)
     const palY = stripY + stripH + 8;
-    const palCols = 5;
-    const palGap = 6;
-    const palW = (contentW - palGap * (palCols - 1)) / palCols;
 
     if (!isAdv) {
+      const palCols = 6;
+      const palGap = 5;
+      const palW = (contentW - palGap * (palCols - 1)) / palCols;
       const baseEntries: { id: string; kind: EditorTool; label: string }[] = [
         { id: 'editor-tool-power', kind: 'power', label: core.t('editorToolPower') },
         { id: 'editor-tool-bulb', kind: 'bulb', label: core.t('editorToolBulb') },
@@ -10751,6 +10824,7 @@ export class CanvasRenderer {
         { id: 'editor-tool-bridge', kind: 'bridge', label: core.t('editorToolBridge') },
         { id: 'editor-tool-oneWay', kind: 'oneWay', label: core.t('editorToolOneWay') },
         { id: 'editor-tool-rock', kind: 'rock', label: core.t('editorToolRock') },
+        { id: 'editor-tool-pit', kind: 'pit', label: core.t('editorToolPit') },
         { id: 'editor-tool-empty', kind: 'empty', label: core.t('editorToolEmpty') },
       ];
       const palH = 38;
@@ -10758,7 +10832,7 @@ export class CanvasRenderer {
         const col = idx % palCols;
         const row = Math.floor(idx / palCols);
         const px = leftX + col * (palW + palGap);
-        const py = palY + row * (palH + palGap);
+        const py = palY + row * (palH + 6);
         const selected = core.editorTool === item.kind;
         if (selected) {
           this.fillRoundRect(ctx, px, py + 2, palW, palH, 9, 'rgba(217, 119, 6, 0.18)');
@@ -10784,6 +10858,9 @@ export class CanvasRenderer {
         });
       });
     } else {
+      const palCols = 5;
+      const palGap = 6;
+      const palW = (contentW - palGap * (palCols - 1)) / palCols;
       const advEntries: { id: string; kind: EditorTool; label: string }[] = [
         { id: 'editor-tool-lock', kind: 'lock', label: core.t('editorToolLock') },
         { id: 'editor-tool-link', kind: 'link', label: core.t('editorToolLink') },
@@ -10992,6 +11069,7 @@ export class CanvasRenderer {
       else if (tile.kind === 'bulb') ctx.globalAlpha = 0.92;
       else if (tile.kind === 'bridge') ctx.globalAlpha = 0.75;
       else if (tile.kind === 'rock') ctx.globalAlpha = 0.88;
+      else if (tile.kind === 'pit') ctx.globalAlpha = 0.72;
       ctx.rotate((angleDeg * Math.PI) / 180);
       if (tex) ctx.drawImage(tex, -drawDim / 2, -drawDim / 2, drawDim, drawDim);
       ctx.restore();
@@ -11029,6 +11107,9 @@ export class CanvasRenderer {
         this.drawBridgeLower(ctx, at.x, at.y, cellSize);
       } else if (tile.kind === 'rock') {
         this.drawRockTile(ctx, at.x, at.y, cellSize, false);
+      } else if (tile.kind === 'pit') {
+        const leaking = preview.circuit.pitLeaks?.has(idx) ?? false;
+        this.drawPitTile(ctx, at.x, at.y, cellSize, false, timeMs, leaking, core.t('pitLeakWarning'));
       }
 
       if (core.editorTool === 'rotate' && (tile.kind === 'straight' || tile.kind === 'elbow' || tile.kind === 'tee' || tile.kind === 'bridge' || tile.kind === 'oneWay')) {
@@ -11089,6 +11170,47 @@ export class CanvasRenderer {
       }
     }
 
+    // Live pit ground-fault leakage arcs on editor preview board
+    if (preview.circuit.leakEdges?.length) {
+      const leakPulse = 0.55 + 0.45 * Math.sin(timeMs / 95);
+      for (const [wireIdx, pitIdx] of preview.circuit.leakEdges) {
+        const pa = positions[wireIdx];
+        const pb = positions[pitIdx];
+        if (!pa || !pb) continue;
+        const dx = pb.x - pa.x;
+        const dy = pb.y - pa.y;
+        const len = Math.max(1, Math.hypot(dx, dy));
+        const nx = -dy / len;
+        const ny = dx / len;
+        const startX = pa.x + dx * 0.36;
+        const startY = pa.y + dy * 0.36;
+        const endX = pa.x + dx * 0.72;
+        const endY = pa.y + dy * 0.72;
+        const jitter = Math.sin(timeMs / 48 + wireIdx * 1.7) * Math.max(2.5, cellSize * 0.08);
+        const midX = (startX + endX) / 2 + nx * jitter;
+        const midY = (startY + endY) / 2 + ny * jitter;
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = `rgba(239, 68, 68, ${0.42 + 0.42 * leakPulse})`;
+        ctx.lineWidth = Math.max(4.5, cellSize * 0.11);
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(midX, midY);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = Math.max(1.8, cellSize * 0.042);
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(midX, midY);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // Bridge upper + oneWay gates + port arrows + v2 mechanic badges
     level.tiles.forEach((tile, idx) => {
       const at = positions[idx];
@@ -11116,7 +11238,7 @@ export class CanvasRenderer {
         this.drawLockedBadge(ctx, at.x, at.y, cellSize, false);
       }
       if (tile.linkGroup) {
-        this.drawLinkBadge(ctx, at.x, at.y, cellSize, tile.linkGroup);
+        this.drawLinkBadge(ctx, at.x, at.y, cellSize, tile.linkGroup, tile.linkDir === -1);
       }
     });
 
@@ -11135,7 +11257,8 @@ export class CanvasRenderer {
       for (const cIdx of groupCells) {
         const at = positions[cIdx];
         if (!at) continue;
-        ctx.strokeStyle = color;
+        const isReverse = level.tiles[cIdx]?.linkDir === -1;
+        ctx.strokeStyle = isReverse ? '#f472b6' : color;
         ctx.lineWidth = groupCells.length === 1 ? 1.8 : 2.1;
         ctx.globalAlpha = groupCells.length === 1 ? 0.6 : 0.78;
         if (groupCells.length === 1) ctx.setLineDash([4, 3]);
@@ -11342,6 +11465,16 @@ export class CanvasRenderer {
       ctx.lineTo(0, r * 0.85);
       ctx.closePath();
       ctx.fill();
+      ctx.stroke();
+    } else if (kind === 'pit') {
+      this.fillRoundRect(ctx, -r * 0.95, -r * 0.95, r * 1.9, r * 1.9, 3, '#0c1b29', '#38bdf8', 1.4);
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.42, -r * 0.25);
+      ctx.lineTo(r * 0.42, -r * 0.25);
+      ctx.moveTo(-r * 0.36, r * 0.28);
+      ctx.lineTo(r * 0.36, r * 0.28);
       ctx.stroke();
     } else if (kind === 'empty') {
       ctx.strokeStyle = '#94a3b8';

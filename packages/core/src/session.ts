@@ -277,7 +277,10 @@ export class GameSession {
     } else {
       this.moves++;
     }
-    for (const c of cells) this.rotations[c] = (this.rotations[c] + 1) % 4;
+    for (const c of cells) {
+      const dir = this.level.tiles[c].linkDir === -1 ? 3 : 1;
+      this.rotations[c] = (this.rotations[c] + dir) % 4;
+    }
     this.revision++;
     this.hint = null;
     this.hintBusy = false;
@@ -957,7 +960,8 @@ export class GameSession {
         const group = this.level.tiles[index].linkGroup;
         if (group) {
           if (!groupDeltas.has(group)) groupDeltas.set(group, Math.floor(Math.random() * 4));
-          next[index] = (next[index] + groupDeltas.get(group)!) % 4;
+          const dir = this.level.tiles[index].linkDir === -1 ? 3 : 1;
+          next[index] = (next[index] + groupDeltas.get(group)! * dir) % 4;
         } else {
           next[index] = Math.floor(Math.random() * 4);
         }
@@ -1152,6 +1156,7 @@ export class GameSession {
     } else if (tool === 'wrench') {
       tile.locked = false;
       tile.linkGroup = undefined;
+      tile.linkDir = undefined;
     }
     this.revision++;
     this.hint = null;
