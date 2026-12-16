@@ -5507,7 +5507,7 @@ export class CanvasRenderer {
 
     const switchTex = this.activeRes?.get('tile-switch');
     if (switchTex) {
-      const s = cellSize * 0.88;
+      const s = cellSize * 0.56;
       ctx.globalAlpha = lit ? 1 : 0.92;
       ctx.drawImage(switchTex, cx - s / 2, cy - s / 2, s, s);
       ctx.restore();

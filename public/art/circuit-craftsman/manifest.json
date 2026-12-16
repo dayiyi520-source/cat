@@ -1900,13 +1900,20 @@
       "file": "tiles/tile-rock.png",
       "width": 144,
       "height": 144,
-      "bytes": 29163,
-      "sha256": "e9e688562920ce9ea55b849d5a1a1caba5ae2f797dbc19dbc90513918d923af4",
+      "bytes": 37072,
+      "sha256": "ccbbf87af796eb734aee83c4c2fc47d7227dcf7fb3e2d683dd1d4ebc8180774d",
       "transparent": true,
       "compression": {
         "mode": "lossless",
+        "sourceBytes": 37072,
         "alphaChangedPixels": 0,
         "visibleRgbChangedPixels": 0
+      },
+      "checks": {
+        "visiblePixels": 19493,
+        "transparentPixels": 1243,
+        "partialAlphaPixels": 2147,
+        "edgeVisiblePixels": 0
       }
     }
   ]
