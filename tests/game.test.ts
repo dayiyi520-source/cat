@@ -129,9 +129,11 @@ test('star boundaries, hint cap, retained best result and unlocking', () => {
   finish(session);
   assert.equal(session.progress.stars[0], 3);
 
-  // First 10 campaign levels relax 3-star threshold to par + 2; level 11+ uses exact par
+  // First 3 campaign levels relax 3-star threshold to par + 2; level 4+ uses exact par
   assert.equal(threeStarPar(LEVELS[0].par, 1, true), LEVELS[0].par + 2);
-  assert.equal(threeStarPar(LEVELS[9].par, 10, true), LEVELS[9].par + 2);
+  assert.equal(threeStarPar(LEVELS[2].par, 3, true), LEVELS[2].par + 2);
+  assert.equal(threeStarPar(LEVELS[3].par, 4, true), LEVELS[3].par);
+  assert.equal(threeStarPar(LEVELS[9].par, 10, true), LEVELS[9].par);
   assert.equal(threeStarPar(LEVELS[10].par, 11, true), LEVELS[10].par);
   assert.equal(threeStarPar(LEVELS[0].par, 1, false), LEVELS[0].par);
   const relaxed = new GameSession(unlocked());
@@ -139,6 +141,9 @@ test('star boundaries, hint cap, retained best result and unlocking', () => {
   assert.equal(relaxed.threeStarTarget, relaxed.level.par + 2);
   assert.equal(score(relaxed.level.par + 2, relaxed.threeStarTarget, false), 3);
   assert.equal(score(relaxed.level.par + 3, relaxed.threeStarTarget, false), 2);
+  relaxed.load(3);
+  assert.equal(relaxed.threeStarTarget, relaxed.level.par);
+  assert.equal(score(relaxed.level.par + 1, relaxed.threeStarTarget, false), 2);
   relaxed.load(10);
   assert.equal(relaxed.threeStarTarget, relaxed.level.par);
   assert.equal(score(relaxed.level.par + 1, relaxed.threeStarTarget, false), 2);

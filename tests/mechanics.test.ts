@@ -133,21 +133,32 @@ test('campaign 1-80 global difficulty curve progresses continuously and L61-80 c
     assert.equal(LEVELS[i].tiles.some((t) => t.kind === 'oneWay'), false, `L${i + 1} has no oneWay`);
     assert.equal(LEVELS[i].tiles.some((t) => (t.linkGroup ?? 0) > 0), false, `L${i + 1} has no linkGroup`);
   }
-  // L11 introduces switches; L21 introduces oneWay + 5x5 cleanly (zero fake mechanics);
-  // L46 introduces dual-color + true insulated bridges; no fake monochrome bridges anywhere.
+  // L11 introduces switches; L16 introduces dual switches; L21 introduces oneWay + 5x5 cleanly (zero fake mechanics);
+  // L29-30 previews dual-color + true insulated bridges; L31-45 returns to monochrome mastery; L46-80 full dual-color + bridge; no fake monochrome bridges anywhere.
   assert(LEVELS[10].tiles.some((t) => t.switchId !== undefined), 'L11 introduces switch nodes');
+  for (let i = 15; i < 20; i++) {
+    assert(LEVELS[i].tiles.filter((t) => t.switchId !== undefined).length >= 2, `L${i + 1} has dual switches`);
+  }
   for (let i = 0; i < 20; i++) {
     assert.equal(LEVELS[i].tiles.some((t) => t.kind === 'oneWay'), false, `L${i + 1} has no oneWay yet`);
   }
   assert(LEVELS[20].tiles.some((t) => t.kind === 'oneWay'), 'L21 introduces oneWay');
   assert.equal(LEVELS[20].tiles.some((t) => t.locked), false, 'L21 stays clean without locked wires');
 
-  for (let i = 0; i < 45; i++) {
+  for (let i = 0; i < 28; i++) {
     assert.equal(LEVELS[i].sources, undefined, `L${i + 1} stays monochrome`);
     assert.equal(LEVELS[i].tiles.some((t) => t.kind === 'bridge'), false, `L${i + 1} has no monochrome fake bridge`);
   }
-  assert.equal(LEVELS[45].sources?.length ?? 0, 2, 'L46 introduces dual-color sources');
-  assert(LEVELS[45].tiles.some((t) => t.kind === 'bridge'), 'L46 introduces true dual-color bridge');
+  for (let i = 28; i <= 29; i++) {
+    assert.equal(LEVELS[i].sources?.length ?? 0, 2, `L${i + 1} introduces early dual-color climax`);
+    assert(LEVELS[i].tiles.some((t) => t.kind === 'bridge'), `L${i + 1} uses true dual-color bridge`);
+  }
+  for (let i = 30; i < 45; i++) {
+    assert.equal(LEVELS[i].sources, undefined, `L${i + 1} stays monochrome`);
+    assert.equal(LEVELS[i].tiles.some((t) => t.kind === 'bridge'), false, `L${i + 1} has no monochrome fake bridge`);
+  }
+  assert.equal(LEVELS[45].sources?.length ?? 0, 2, 'L46 resumes dual-color sources');
+  assert(LEVELS[45].tiles.some((t) => t.kind === 'bridge'), 'L46 resumes true dual-color bridge');
 
   // L46-80 combine dual-color + bridges + oneWay + switches + linkGroups cleanly
   for (let i = 45; i < 80; i++) {
@@ -731,4 +742,63 @@ test('假解度与 gap 门禁: 随手转不可通关、初始不预解、分支�
   // 100% of levels L4-80 (77 levels) contain genuine near-miss false solution states
   assert(falseSolutionCount >= 77, `All non-tutorial levels must feature deceptive near-miss states (${falseSolutionCount}/80)`);
 });
+
+test('Phase 2 pacing: L4-10 tight decisions, L11-20 smooth par + dual switches + story names, L26-30 real rock shortcuts, pit leaks & dual-color bridge climax', () => {
+  // 1. L4-L10 keep crisp optimal decisions (par <= 8, unique/tight solution count <= 2)
+  for (let i = 3; i <= 9; i++) {
+    const lv = LEVELS[i];
+    const sols = countSolutions(lv, 4, 250);
+    assert(sols.count <= 2, `L${lv.id} (${lv.name}) tight solution count (${sols.count} <= 2)`);
+    assert(lv.par >= 4 && lv.par <= 8, `L${lv.id} smooth par=${lv.par}`);
+  }
+
+  // 2. L11-L20 smooth par (no L12 par=13 spike), dual switches by L16-20, story-driven names
+  for (let i = 10; i <= 19; i++) {
+    const lv = LEVELS[i];
+    assert(!/^街角 \d+$/.test(lv.name), `L${lv.id} uses story name instead of generic Street index: ${lv.name}`);
+    assert(lv.par <= 11, `L${lv.id} smooth par (${lv.par} <= 11)`);
+    const swCount = lv.tiles.filter((t) => t.switchId !== undefined).length;
+    assert.equal(swCount, i >= 15 ? 2 : 1, `L${lv.id} switch count`);
+  }
+
+  // 3. L26, L28, L30 rocks form real spatial shortcuts when drilled
+  for (const idx of [25, 27, 29]) {
+    const lv = LEVELS[idx];
+    const rockCell = lv.tiles.findIndex((t) => t.kind === 'rock');
+    assert(rockCell >= 0, `L${lv.id} has interactive rock`);
+    const drilledLevel = {
+      ...lv,
+      tiles: lv.tiles.map((t, i) => (i === rockCell ? { kind: 'cross' as const, initial: 0, solution: 0, required: false } : { ...t })),
+    };
+    const optDrilled = solveOptimal(drilledLevel);
+    assert(optDrilled.moves < lv.par, `L${lv.id} drilling rock opens real shortcut (${optDrilled.moves} < ${lv.par})`);
+  }
+
+  // 4. L27-L30 pits sit adjacent to active paths and trigger real pitLeaks when mis-rotated
+  for (const idx of [26, 27, 28, 29]) {
+    const lv = LEVELS[idx];
+    const ref = referenceRotations(lv);
+    let leakCount = 0;
+    for (let c = 0; c < lv.tiles.length; c++) {
+      if (!canRotateTile(lv.tiles[c])) continue;
+      for (let r = 1; r <= 3; r++) {
+        const probe = [...ref];
+        probe[c] = (probe[c] + r) % 4;
+        if ((evaluate(lv, probe).pitLeaks?.size ?? 0) > 0) leakCount++;
+      }
+    }
+    assert(leakCount >= 1, `L${lv.id} pit triggers real leakage on mis-rotation (leakCount=${leakCount})`);
+  }
+
+  // 5. L29-30 deliver early dual-color + true insulated bridge climax cleanly
+  for (const idx of [28, 29]) {
+    const lv = LEVELS[idx];
+    assert.equal(lv.sources?.length, 2, `L${lv.id} has red + blue sources`);
+    assert(lv.tiles.some((t) => t.kind === 'bridge'), `L${lv.id} features true insulated bridge`);
+    const ev = evaluate(lv, referenceRotations(lv));
+    assert.equal(ev.solved, true);
+    assert.equal(ev.mixed?.size ?? 0, 0);
+  }
+});
+
 

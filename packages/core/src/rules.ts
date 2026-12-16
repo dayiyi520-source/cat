@@ -379,7 +379,7 @@ export function referenceRotations(level: Level): number[] {
 }
 
 export function threeStarPar(par: number, levelId?: number, isCampaign = true): number {
-  return isCampaign && levelId !== undefined && levelId >= 1 && levelId <= 10 ? par + 2 : par;
+  return isCampaign && levelId !== undefined && levelId >= 1 && levelId <= 3 ? par + 2 : par;
 }
 
 export function score(moves: number, par: number, usedHint: boolean, tutorialSlack = 0): number {

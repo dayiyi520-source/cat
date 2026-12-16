@@ -11,6 +11,7 @@ import {
   ECONOMY_CONFIG, HOUSE_EXPANSION, PRESTIGE, WEEKLY_ATTENDANCE_TARGET, calculateDailyStageReward,
 } from '@circuit/core/economy';
 import { calendarDayDiff } from '@circuit/core/save';
+import { CAMPAIGN_MILESTONES } from '@circuit/core/goals';
 import {
   CUSTOM_DRAFT_SLOT_COUNT, CUSTOM_GRID_SIZES, decodeCustomLevel, formatCustomShareCode,
   summarizeCustomDraft, tileHasAdvancedMechanic,
@@ -23,7 +24,7 @@ import type { ResourceManager } from './ResourceManager';
 import { drawVectorCat } from './CatVectorRenderer';
 import { drawUiIcon } from './UiIcons';
 import type { UiIconName } from './UiIcons';
-import type { CatToolActionState, CatWeatherMood } from './CatVectorRenderer';
+import type { CatShockKind, CatToolActionState, CatWeatherMood } from './CatVectorRenderer';
 
 const FONT_FAMILY = "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif";
 const LINK_COLORS = ['#3b82f6', '#ec4899', '#10b981', '#a855f7', '#f97316'];
@@ -933,6 +934,7 @@ export class CanvasRenderer {
     timeMs: number,
     toolAction?: CatToolActionState,
     weatherMood?: CatWeatherMood,
+    shockKind?: CatShockKind | null,
   ): void {
     drawVectorCat(ctx, {
       pose,
@@ -944,6 +946,7 @@ export class CanvasRenderer {
       timeMs,
       toolAction,
       weatherMood,
+      shockKind,
     });
   }
 
@@ -3243,9 +3246,25 @@ export class CanvasRenderer {
     const statusTop = headTop + 48;
 
     // 1. Level Header (y: 82..126)
+    const burstShock = core.getCatShockKind();
+    const hazardKind: CatShockKind | null = burstShock
+      ?? ((core.session.circuit.pitLeaks?.size ?? 0) > 0
+        ? 'leak'
+        : (core.session.circuit.mixed?.size ?? 0) > 0
+          ? 'mix'
+          : null);
+    const portraitBg = hazardKind === 'mix' ? '#f3e8ff' : hazardKind === 'leak' ? '#fee2e2' : '#fef3c7';
+    const portraitBorder = hazardKind === 'mix' ? '#9333ea' : hazardKind === 'leak' ? '#dc2626' : '#f59e0b';
     this.fillRoundRect(ctx, 12, headTop, 351, 44, 10, 'rgba(254, 252, 232, 0.94)', '#d9a42e', 1.6);
-    this.fillRoundRect(ctx, 17, headTop + 4, 36, 36, 8, '#fef3c7', '#f59e0b', 1.2);
-    this.drawCatSprite(ctx, core.catPose, p.catAccessory, p.catOutfit, 18, headTop + 5, 34, timeMs, core.getCatToolAction(), core.getCatWeatherMood());
+    this.fillRoundRect(ctx, 17, headTop + 4, 36, 36, 8, portraitBg, portraitBorder, hazardKind ? 1.9 : 1.2);
+    this.drawCatSprite(ctx, core.catPose, p.catAccessory, p.catOutfit, 18, headTop + 5, 34, timeMs, core.getCatToolAction(), core.getCatWeatherMood(), burstShock);
+    if (hazardKind) {
+      this.fillRoundRect(ctx, 35, headTop + 2, 20, 11, 5.5, hazardKind === 'mix' ? '#9333ea' : '#dc2626', '#ffffff', 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `900 7.5px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(hazardKind === 'mix' ? '混' : '漏', 45, headTop + 8);
+    }
     core.addRegion({ id: 'game-cat', x: 15, y: headTop + 2, w: 42, h: 42, onTap: () => core.petGameCat() });
 
     ctx.textAlign = 'left';
@@ -3460,8 +3479,16 @@ export class CanvasRenderer {
     // 4. Cat speech toast positioned strictly below board/weather chip and above action toolbar
     if (core.catBubbleText && core.catBubbleTtl > 0) {
       const bubbleY = this.vh - 150;
-      this.fillRoundRect(ctx, 18, bubbleY, this.vw - 36, 34, 15, 'rgba(255, 253, 242, 0.96)', '#dfb457', 1.5);
-      ctx.fillStyle = '#5b421f';
+      const speechShock = core.getCatShockKind();
+      const bBg = speechShock === 'mix'
+        ? 'rgba(250, 245, 255, 0.97)'
+        : speechShock === 'leak'
+          ? 'rgba(254, 242, 242, 0.97)'
+          : 'rgba(255, 253, 242, 0.96)';
+      const bStroke = speechShock === 'mix' ? '#9333ea' : speechShock === 'leak' ? '#dc2626' : '#dfb457';
+      const bText = speechShock === 'mix' ? '#581c87' : speechShock === 'leak' ? '#991b1b' : '#5b421f';
+      this.fillRoundRect(ctx, 18, bubbleY, this.vw - 36, 34, 15, bBg, bStroke, speechShock ? 1.9 : 1.5);
+      ctx.fillStyle = bText;
       ctx.textAlign = 'center';
       ctx.font = `700 10.5px ${FONT_FAMILY}`;
       if (ctx.measureText(core.catBubbleText).width > this.vw - 56) {
@@ -4442,6 +4469,54 @@ export class CanvasRenderer {
       }
     }
 
+    if (core.switchPulseArcs.length > 0) {
+      ctx.save();
+      for (const arc of core.switchPulseArcs) {
+        const pa = positions[arc.fromCell];
+        const pb = positions[arc.toCell];
+        if (!pa || !pb) continue;
+        const t = Math.max(0, Math.min(1, arc.elapsed / arc.duration));
+        const mx0 = (pa.x + pb.x) / 2;
+        const my0 = (pa.y + pb.y) / 2;
+        const dx0 = pb.x - pa.x;
+        const dy0 = pb.y - pa.y;
+        const len = Math.max(1, Math.hypot(dx0, dy0));
+        const arcLift = Math.min(34, len * 0.24);
+        const cx0 = mx0 + (-dy0 / len) * arcLift;
+        const cy0 = my0 + (dx0 / len) * arcLift;
+
+        const fade = t < 0.7 ? 1 : Math.max(0, 1 - (t - 0.7) / 0.3);
+        ctx.globalAlpha = fade;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.38)';
+        ctx.lineWidth = Math.max(8, cellSize * 0.18);
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.quadraticCurveTo(cx0, cy0, pb.x, pb.y);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.quadraticCurveTo(cx0, cy0, pb.x, pb.y);
+        ctx.stroke();
+
+        const inv = 1 - t;
+        const bxDot = inv * inv * pa.x + 2 * inv * t * cx0 + t * t * pb.x;
+        const byDot = inv * inv * pa.y + 2 * inv * t * cy0 + t * t * pb.y;
+        ctx.fillStyle = '#34d399';
+        ctx.beginPath();
+        ctx.arc(bxDot, byDot, Math.max(6, cellSize * 0.15), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(bxDot, byDot, Math.max(3, cellSize * 0.08), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // 5.8 Interactive Link-Group preview when pressing/holding or tapping a linked tile
     const activeLinkGroup = hoveredPairTile?.linkGroup ?? core.focusedLinkGroup?.group ?? null;
     if (activeLinkGroup !== null && activeLinkGroup > 0) {
@@ -4708,6 +4783,66 @@ export class CanvasRenderer {
           ctx.restore();
         }
       }
+    }
+
+    // 6b. Startled Orange Cat Shock Vignette right next to leaking pit or dual-color short cell
+    const boardShock = core.getCatShockKind();
+    if (!core.toolSequence && boardShock && core.catShockCell !== null && core.catShockTtl > 0.65) {
+      const sCol = core.catShockCell % size;
+      const sRow = Math.floor(core.catShockCell / size);
+      const sAtX = bx + sCol * stride + cellSize / 2;
+      const sAtY = by + sRow * stride + cellSize / 2;
+      const vigSize = 72;
+      const preferLeft = sAtX > bx + cellSize * 1.2;
+      const vx = preferLeft
+        ? Math.max(bx - 4, sAtX - vigSize * 0.85)
+        : Math.min(bx + boardSide - vigSize + 4, sAtX - vigSize * 0.2);
+      const vy = Math.max(by - 6, Math.min(by + boardSide - vigSize + 4, sAtY - vigSize * 0.56));
+      const fadeAlpha = Math.min(1, (core.catShockTtl - 0.65) / 0.35);
+
+      ctx.save();
+      ctx.globalAlpha = fadeAlpha;
+      const cx = vx + vigSize / 2;
+      const cy = vy + vigSize / 2;
+      const haloColor = boardShock === 'mix' ? 'rgba(126, 34, 206, 0.86)' : 'rgba(185, 28, 28, 0.86)';
+      const halo = ctx.createRadialGradient(cx, cy, 6, cx, cy, vigSize * 0.56);
+      halo.addColorStop(0, haloColor);
+      halo.addColorStop(0.75, boardShock === 'mix' ? 'rgba(88, 28, 135, 0.45)' : 'rgba(127, 29, 29, 0.45)');
+      halo.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, vigSize * 0.56, 0, Math.PI * 2);
+      ctx.fill();
+
+      this.drawCatSprite(
+        ctx,
+        'idle',
+        core.session.progress.catAccessory,
+        core.session.progress.catOutfit,
+        vx,
+        vy,
+        vigSize,
+        timeMs,
+        undefined,
+        undefined,
+        boardShock,
+      );
+      this.fillRoundRect(
+        ctx,
+        cx - 26,
+        vy + vigSize - 10,
+        52,
+        15,
+        7.5,
+        boardShock === 'mix' ? '#9333ea' : '#dc2626',
+        '#fef08a',
+        1.2,
+      );
+      ctx.fillStyle = '#fffbeb';
+      ctx.font = `900 8.5px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(core.t(boardShock === 'mix' ? 'colorMixAlertTag' : 'pitLeakAlertTag'), cx, vy + vigSize - 2);
+      ctx.restore();
     }
 
     // 7. Highlight Particles (rotation arcs, seam sparks, bulb starbursts, tool debris)
@@ -5862,6 +5997,10 @@ export class CanvasRenderer {
       this.drawLeaderboardModal(ctx, core);
     } else if (ov === 'result' || ov === 'fail') {
       this.drawResultModal(ctx, core, res, timeMs, ov === 'fail');
+    }
+
+    if (core.milestoneCardModal) {
+      this.drawMilestonePostcardModal(ctx, core, timeMs);
     }
   }
 
@@ -8448,7 +8587,115 @@ export class CanvasRenderer {
         cy += cardH + rowGap;
       }
 
-      const totalAlbumH = 8 + banH + 8 + sortedPool.length * (cardH + rowGap);
+      // Campaign Milestone Commemorative Stamps section
+      const unlockedList = core.getUnlockedCampaignMilestones();
+      const msHeaderH = 26;
+      const msCardH = 74;
+      this.fillRoundRect(ctx, cardX + 8, cy, rowW, msHeaderH, 8, '#eff6ff', '#93c5fd', 1.1);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#1d4ed8';
+      ctx.font = `900 9.5px ${FONT_FAMILY}`;
+      ctx.fillText(
+        `战役里程碑明信片 (${unlockedList.length}/${CAMPAIGN_MILESTONES.length}) · 通关指定关卡自动收集`,
+        cardX + cardW / 2,
+        cy + msHeaderH / 2 + 0.5,
+        rowW - 14,
+      );
+      cy += msHeaderH + 8;
+
+      const clearedCampaign = core.session.progress.stars.filter((s) => s > 0).length;
+      for (const ms of CAMPAIGN_MILESTONES) {
+        const unlockedMs = clearedCampaign >= ms.targetLevels;
+        const rx = cardX + 8;
+        this.fillRoundRect(
+          ctx,
+          rx,
+          cy,
+          rowW,
+          msCardH,
+          10,
+          unlockedMs ? '#fffbeb' : '#f8fafc',
+          unlockedMs ? '#f59e0b' : '#cbd5e1',
+          unlockedMs ? 1.4 : 1.0,
+        );
+        const avX = rx + 8;
+        const avY = cy + 9;
+        this.fillRoundRect(
+          ctx,
+          avX,
+          avY,
+          46,
+          56,
+          8,
+          unlockedMs ? '#fef3c7' : '#e2e8f0',
+          unlockedMs ? '#fbbf24' : '#cbd5e1',
+          1.0,
+        );
+        ctx.save();
+        if (!unlockedMs) ctx.globalAlpha = 0.4;
+        this.drawResidentCatSprite(ctx, avX + 23, avY + 48, 30, ms.residentId, timeMs, unlockedMs, reduced);
+        ctx.restore();
+        if (!unlockedMs) {
+          drawUiIcon(ctx, 'lock', avX + 36, avY + 11, 10);
+        }
+
+        const tx = avX + 56;
+        const pillW = 62;
+        this.fillRoundRect(
+          ctx,
+          rx + rowW - pillW - 8,
+          cy + 9,
+          pillW,
+          18,
+          9,
+          unlockedMs ? '#dcfce7' : '#e2e8f0',
+          unlockedMs ? '#22c55e' : '#94a3b8',
+          1.0,
+        );
+        ctx.textAlign = 'center';
+        ctx.fillStyle = unlockedMs ? '#166534' : '#475569';
+        ctx.font = `900 8.5px ${FONT_FAMILY}`;
+        ctx.fillText(unlockedMs ? '已收藏' : `L${ms.targetLevels}解锁`, rx + rowW - pillW / 2 - 8, cy + 18, pillW - 8);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = unlockedMs ? '#78350f' : '#475569';
+        ctx.font = `900 11px ${FONT_FAMILY}`;
+        ctx.fillText(`L${ms.targetLevels} · ${ms.cardTitle}`, tx, cy + 18, rowW - 140);
+
+        ctx.fillStyle = unlockedMs ? '#92400e' : '#64748b';
+        ctx.font = `700 8.8px ${FONT_FAMILY}`;
+        this.drawWrappedText(
+          ctx,
+          unlockedMs ? `${ms.residentName}：${ms.quote}` : `通关第 ${ms.targetLevels} 关「${ms.title}」即可收到 ${ms.residentName} 寄来的纪念明信片！`,
+          tx,
+          cy + 36,
+          rowW - 74,
+          12,
+          2,
+        );
+
+        core.addRegion({
+          id: `milestone-album-card-${ms.id}`,
+          x: rx,
+          y: cy,
+          w: rowW,
+          h: msCardH,
+          clipY: listY + 4,
+          clipH: listH - 8,
+          cursor: 'pointer',
+          onTap: () => {
+            if (unlockedMs) {
+              core.openSpecificMilestoneModal(ms);
+            } else {
+              core.showToast(`通关第 ${ms.targetLevels} 关即可解锁「${ms.cardTitle}」喵！`);
+            }
+          },
+        });
+
+        cy += msCardH + 8;
+      }
+
+      const totalAlbumH = 8 + banH + 8 + sortedPool.length * (cardH + rowGap) + msHeaderH + 8 + CAMPAIGN_MILESTONES.length * (msCardH + 8);
       core.dailyLogMaxScrollY = Math.max(0, totalAlbumH - listH + 4);
       ctx.restore();
 
@@ -10098,16 +10345,16 @@ export class CanvasRenderer {
 
     // Zone 3 geometry reserved at bottom so middle section can center/stack cleanly
     const bh = 46;
-    const btnY = my + mh - 16 - bh;
-    const midTop = statsY + statsH + 12;
-    const midBottom = btnY - 12;
+    const btnY = my + mh - 14 - bh;
+    const midTop = statsY + statsH + 8;
+    const midBottom = btnY - 8;
     const midH = Math.max(54, midBottom - midTop);
     const midCenterY = midTop + midH / 2;
 
     const isDoneDaily = !isFail && core.session.running && core.session.run?.kind === 'daily' && core.session.run.stage + 1 >= core.session.run.total;
     if (!isFail && core.session.running && core.session.run?.kind === 'daily') {
       if (isDoneDaily) {
-        const cardH = Math.min(midH, 76);
+        const cardH = Math.min(midH, 80);
         const cardY = Math.round(midCenterY - cardH / 2);
         this.fillRoundRect(ctx, statsX, cardY, statsW, cardH, 10, '#ecfdf5', '#86efac', 1.2);
         const lines: { text: string; color: string; bold: boolean }[] = [
@@ -10190,63 +10437,214 @@ export class CanvasRenderer {
         statsW - 20,
       );
     } else if (!isFail && !core.session.running) {
-      // Campaign Win: Clean Reward Card (with embedded x2 action) + Balanced Notes below
+      // Campaign Win: Compact Reward Card + Optional Tip + Live Milestone Progress / Postcard Bar
       const showDoubleBtn = core.canWatchDoubleCoins();
       const earned = core.session.earned || core.getAttemptStars();
       const stepsDelta = Math.max(0, core.session.moves - core.session.threeStarTarget);
       const showGap = earned < 3 && stepsDelta > 0;
-      const noteLines: { text: string; color: string; bold: boolean }[] = [];
-      if (showGap) {
-        noteLines.push({
+      let note: { text: string; color: string; bold: boolean } | null = null;
+      if (core.pendingStarterPowerBubble) {
+        note = {
+          text: '✨ 已解锁小镇来电与猫屋科技！启动资金 +30 电量',
+          color: '#047857',
+          bold: true,
+        };
+      } else if (showGap) {
+        note = {
           text: core.session.usedHint
             ? `${core.t('stepsToThreeStars', { count: stepsDelta })} · ${core.t('hintUsed')}`
             : core.t('stepsToThreeStars', { count: stepsDelta }),
           color: '#b45309',
           bold: true,
-        });
+        };
       } else if (core.session.usedHint) {
-        noteLines.push({ text: core.t('hintUsed'), color: '#7691a6', bold: false });
-      }
-      if (core.pendingStarterPowerBubble) {
-        noteLines.push({
-          text: '✨ 已解锁小镇来电与猫屋科技！启动资金 +30 电量',
-          color: '#047857',
-          bold: true,
-        });
+        note = { text: core.t('hintUsed'), color: '#7691a6', bold: false };
       }
 
-      const rewardH = 40;
-      const notesTotalH = noteLines.length === 0 ? 0 : noteLines.length * 16 + 8;
-      const blockY = Math.round(midCenterY - (rewardH + notesTotalH) / 2);
-      this.fillRoundRect(ctx, statsX, blockY, statsW, rewardH, 10, '#fffbeb', '#f59e0b', 1.2);
+      const rewardH = 34;
+      const rewardY = midTop;
+      const shardText = core.runShardsEarned > 0 ? ` · +${core.runShardsEarned} 碎片` : '';
+      const rewardText = `${core.t('coinsEarned', { count: core.runCoinsEarned })}${shardText}`;
+      this.fillRoundRect(ctx, statsX, rewardY, statsW, rewardH, 10, '#fffbeb', '#f59e0b', 1.2);
       if (showDoubleBtn) {
         const dblW = 114;
-        const dblH = 26;
-        const dblX = statsX + statsW - 8 - dblW;
-        const dblY = blockY + (rewardH - dblH) / 2;
+        const dblH = 24;
+        const dblX = statsX + statsW - 6 - dblW;
+        const dblY = rewardY + (rewardH - dblH) / 2;
         ctx.textAlign = 'left';
         ctx.fillStyle = '#8c5c19';
-        ctx.font = `900 12px ${FONT_FAMILY}`;
-        ctx.fillText(core.t('coinsEarned', { count: core.runCoinsEarned }), statsX + 12, blockY + rewardH / 2 + 0.5, statsW - dblW - 28);
-        this.fillRoundRect(ctx, dblX, dblY, dblW, dblH, 13, '#ffd65c', '#d49425', 1.4);
+        ctx.font = `900 11.5px ${FONT_FAMILY}`;
+        ctx.fillText(rewardText, statsX + 10, rewardY + rewardH / 2 + 0.5, statsW - dblW - 24);
+        this.fillRoundRect(ctx, dblX, dblY, dblW, dblH, 12, '#ffd65c', '#d49425', 1.4);
         ctx.fillStyle = '#71450f';
-        ctx.font = `800 10px ${FONT_FAMILY}`;
+        ctx.font = `800 9.8px ${FONT_FAMILY}`;
         ctx.textAlign = 'center';
         ctx.fillText(core.doubleClaimLabel(), dblX + dblW / 2, dblY + dblH / 2 + 0.5, dblW - 10);
         core.addRegion({ id: 'res-dbl', x: dblX - 2, y: dblY - 2, w: dblW + 4, h: dblH + 4, onTap: () => { void core.claimDoubleCoins(); } });
       } else {
         ctx.textAlign = 'center';
         ctx.fillStyle = '#8c5c19';
-        ctx.font = `900 12px ${FONT_FAMILY}`;
-        ctx.fillText(core.t('coinsEarned', { count: core.runCoinsEarned }), mx + mw / 2, blockY + rewardH / 2 + 0.5, statsW - 20);
+        ctx.font = `900 11.5px ${FONT_FAMILY}`;
+        ctx.fillText(rewardText, mx + mw / 2, rewardY + rewardH / 2 + 0.5, statsW - 20);
       }
 
-      noteLines.forEach((ln, idx) => {
-        ctx.fillStyle = ln.color;
-        ctx.font = `${ln.bold ? 800 : 700} 10.8px ${FONT_FAMILY}`;
+      if (note) {
+        ctx.fillStyle = note.color;
+        ctx.font = `${note.bold ? 800 : 700} 10px ${FONT_FAMILY}`;
         ctx.textAlign = 'center';
-        ctx.fillText(ln.text, mx + mw / 2, blockY + rewardH + 15 + idx * 16, statsW - 8);
-      });
+        ctx.fillText(note.text, mx + mw / 2, rewardY + rewardH + 11, statsW - 8);
+      }
+
+      const msTop = rewardY + rewardH + (note ? 20 : 8);
+      const msH = Math.max(44, midBottom - msTop);
+      const ms = core.unlockedMilestoneCard;
+      const reduced = core.session.progress.reducedMotion;
+      if (ms) {
+        this.fillRoundRect(ctx, statsX, msTop, statsW, msH, 10, '#fef3c7', '#f59e0b', 1.6);
+        const avSize = Math.min(36, msH - 10);
+        const avX = statsX + 7;
+        const avY = msTop + Math.round((msH - avSize) / 2);
+        this.fillRoundRect(ctx, avX, avY, avSize, avSize, 8, '#fffbeb', '#fbbf24', 1.1);
+        this.drawResidentCatSprite(ctx, avX + avSize / 2, avY + avSize - 5, Math.max(20, avSize - 10), ms.residentId, timeMs, true, reduced);
+
+        const textX = avX + avSize + 9;
+        const textMaxW = statsW - (avSize + 72);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#92400e';
+        ctx.font = `900 11px ${FONT_FAMILY}`;
+        ctx.fillText(`🎉 L${ms.targetLevels} 里程碑 · ${ms.cardTitle}`, textX, msTop + 14, textMaxW);
+
+        ctx.fillStyle = '#b45309';
+        ctx.font = `700 9.5px ${FONT_FAMILY}`;
+        ctx.fillText(`${ms.residentName} 寄来纪念明信片`, textX, msTop + 28, textMaxW);
+
+        const ctaW = 54;
+        const ctaX = statsX + statsW - ctaW - 7;
+        const ctaY = msTop + 7;
+        this.fillRoundRect(ctx, ctaX, ctaY, ctaW, 20, 10, '#f59e0b', '#b45309', 1.2);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `900 9.5px ${FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('查收 ›', ctaX + ctaW / 2, ctaY + 10.5, ctaW - 8);
+
+        const barY = msTop + msH - 11;
+        const barW = statsW - avSize - 24;
+        this.fillRoundRect(ctx, textX, barY, barW, 5, 2.5, '#fde68a');
+        this.fillRoundRect(ctx, textX, barY, barW, 5, 2.5, '#10b981');
+        core.addRegion({
+          id: 'res-milestone',
+          x: statsX,
+          y: msTop,
+          w: statsW,
+          h: msH,
+          cursor: 'pointer',
+          onTap: () => core.openMilestonePostcardModal(),
+        });
+      } else {
+        const mp = core.getCampaignMilestoneProgress();
+        this.fillRoundRect(ctx, statsX, msTop, statsW, msH, 10, '#eef6ff', '#93c5fd', 1.2);
+        const topRowY = msTop + Math.round(msH * 0.34);
+        const barY = msTop + Math.round(msH * 0.68);
+        const titleLabel = mp.isComplete
+          ? '🏆 80 关全城光辉已全部点亮！'
+          : `🚩 下一里程碑 · ${mp.nextMilestone!.title} (L${mp.nextTarget})`;
+        const remainPill = mp.isComplete ? '全通' : `还差 ${mp.remaining} 关`;
+        const pillW = 60;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#1e3a5f';
+        ctx.font = `900 10.5px ${FONT_FAMILY}`;
+        ctx.fillText(titleLabel, statsX + 10, topRowY, statsW - pillW - 24);
+
+        this.fillRoundRect(ctx, statsX + statsW - pillW - 8, topRowY - 9, pillW, 18, 9, '#dbeafe', '#60a5fa', 1.0);
+        ctx.fillStyle = '#0369a1';
+        ctx.font = `900 9px ${FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(remainPill, statsX + statsW - pillW / 2 - 8, topRowY + 0.5, pillW - 8);
+
+        const barW = statsW - 70;
+        const barH = 7;
+        this.fillRoundRect(ctx, statsX + 10, barY - barH / 2, barW, barH, 3.5, '#dbeafe');
+        if (mp.ratio > 0) {
+          const fillW = Math.max(8, barW * mp.ratio);
+          const grad = ctx.createLinearGradient(statsX + 10, barY, statsX + 10 + barW, barY);
+          grad.addColorStop(0, '#38bdf8');
+          grad.addColorStop(1, '#10b981');
+          ctx.fillStyle = grad;
+          this.roundRectPath(ctx, statsX + 10, barY - barH / 2, fillW, barH, 3.5);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#0369a1';
+        ctx.font = `800 9.5px ${FONT_FAMILY}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(`${mp.currentCleared}/${mp.nextTarget}`, statsX + statsW - 10, barY + 0.5);
+
+        core.addRegion({
+          id: 'res-milestone',
+          x: statsX,
+          y: msTop,
+          w: statsW,
+          h: msH,
+          cursor: 'pointer',
+          onTap: () => {
+            if (mp.nextMilestone) {
+              core.showToast(`再通关 ${mp.remaining} 关即可解锁「${mp.nextMilestone.cardTitle}」纪念明信片！`);
+            } else {
+              core.openAlbumFromMilestone();
+            }
+          },
+        });
+      }
+    }
+
+    // Live Floating Postcard Unlock Pop-Out Banner above Result Modal when a milestone or new resident card unlocks!
+    if (!isFail && !core.milestoneCardModal && (core.unlockedMilestoneCard || core.unlockedDailyResidentCard)) {
+      const popH = 42;
+      const popY = my - popH - 20;
+      if (popY >= this.vt + 4) {
+        const popW = Math.min(mw - 8, 336);
+        const popX = Math.round((this.vw - popW) / 2);
+        const bounceY = core.session.progress.reducedMotion ? 0 : Math.sin(timeMs / 240) * 1.6;
+        const ms = core.unlockedMilestoneCard;
+        const req = core.unlockedDailyResidentCard;
+        const cardTitle = ms ? `📬 解锁里程碑明信片：${ms.cardTitle}` : `📬 新邻里明信片：${req!.resident}`;
+        const cardSub = ms ? `${ms.residentName} · ${ms.unlockLabel}` : `${req!.title} · 点击拆信查看感谢卡`;
+        const residentId = ms ? ms.residentId : req!.id;
+        this.fillRoundRect(ctx, popX, popY + bounceY, popW, popH, 12, '#fffbeb', '#f59e0b', 1.8);
+        this.fillRoundRect(ctx, popX + 7, popY + bounceY + 5, 32, 32, 7, '#fef3c7', '#fbbf24', 1.1);
+        this.drawResidentCatSprite(
+          ctx,
+          popX + 23,
+          popY + bounceY + 34,
+          20,
+          residentId,
+          timeMs,
+          true,
+          core.session.progress.reducedMotion,
+        );
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#92400e';
+        ctx.font = `900 10.5px ${FONT_FAMILY}`;
+        ctx.fillText(cardTitle, popX + 46, popY + bounceY + 15, popW - 114);
+        ctx.fillStyle = '#b45309';
+        ctx.font = `700 9px ${FONT_FAMILY}`;
+        ctx.fillText(cardSub, popX + 46, popY + bounceY + 29, popW - 114);
+
+        this.fillRoundRect(ctx, popX + popW - 62, popY + bounceY + 10, 54, 22, 11, '#f59e0b', '#b45309', 1.2);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `900 9.5px ${FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('拆信 ›', popX + popW - 35, popY + bounceY + 21.5, 48);
+
+        core.addRegion({
+          id: 'res-postcard-pop',
+          x: popX,
+          y: popY,
+          w: popW,
+          h: popH,
+          cursor: 'pointer',
+          onTap: () => core.openMilestonePostcardModal(),
+        });
+      }
     }
 
     // Zone 3: Responsive 2-Button Bottom Footer
@@ -10256,9 +10654,12 @@ export class CanvasRenderer {
     const leftX = mx + btnMargin;
     const rightX = mx + mw - btnMargin - bw;
 
+    const showStarterWorkshopBtn = core.pendingStarterPowerBubble && !isFail && !core.session.running;
     const leftAction = isFail || core.session.running
       ? { label: core.t('endRun'), onTap: () => core.openHome() }
-      : { label: core.t('tryAgain'), onTap: () => { core.play('select'); core.session.restart(); } };
+      : showStarterWorkshopBtn
+        ? { label: core.t('workshopGoBtn'), onTap: () => { core.pendingStarterPowerBubble = false; core.openWorkshop('house'); } }
+        : { label: core.t('tryAgain'), onTap: () => { core.play('select'); core.session.restart(); } };
     const rightAction = isFail
       ? (() => {
           if (core.session.lostReason === 'steps') {
@@ -10296,6 +10697,113 @@ export class CanvasRenderer {
     ctx.fillStyle = rightClaimed ? '#ffffff' : '#6f460d';
     ctx.fillText(rightAction.label, rightX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
     core.addRegion({ id: 'res-right', x: rightX, y: btnY, w: bw, h: bh, onTap: rightAction.onTap });
+  }
+
+  private drawMilestonePostcardModal(ctx: CanvasRenderingContext2D, core: GameCore, timeMs: number): void {
+    const card = core.milestoneCardModal;
+    if (!card) return;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.fillRect(0, 0, this.vw, this.vh);
+    core.addRegion({ id: 'milestone-backdrop', x: 0, y: 0, w: this.vw, h: this.vh, onTap: () => core.closeMilestoneModal() });
+
+    const mw = Math.min(340, this.vw - 28);
+    const mh = Math.min(340, this.vh - this.vt - 40);
+    const mx = Math.round((this.vw - mw) / 2);
+    const my = Math.max(this.vt + 20, Math.round((this.vh + this.vt - mh) / 2));
+
+    this.fillRoundRect(ctx, mx, my + 6, mw, mh, 16, '#92400e');
+    this.fillRoundRect(ctx, mx, my, mw, mh, 16, '#fffdf4', '#f59e0b', 2.2);
+
+    // Classic airmail diagonal trim accent along top bar
+    ctx.save();
+    for (let sx = mx + 16; sx < mx + mw - 20; sx += 22) {
+      ctx.fillStyle = ((sx - mx) / 22) % 2 === 0 ? '#ef4444' : '#3b82f6';
+      ctx.fillRect(sx, my + 6, 12, 4);
+    }
+    ctx.restore();
+
+    // Badge header pill
+    const badgeW = Math.min(mw - 48, 232);
+    this.fillRoundRect(ctx, mx + (mw - badgeW) / 2, my + 18, badgeW, 24, 12, '#fef3c7', '#d97706', 1.3);
+    ctx.fillStyle = '#92400e';
+    ctx.font = `900 10.5px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(card.badge, mx + mw / 2, my + 30.5, badgeW - 14);
+
+    // Resident stamp portrait + circular postmark
+    const avW = 74;
+    const avH = 82;
+    const avX = mx + 20;
+    const avY = my + 54;
+    this.fillRoundRect(ctx, avX, avY, avW, avH, 12, '#ecfdf5', '#34d399', 1.6);
+    this.drawResidentCatSprite(
+      ctx,
+      avX + avW / 2,
+      avY + avH - 10,
+      46,
+      card.residentId,
+      timeMs,
+      true,
+      core.session.progress.reducedMotion,
+    );
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(220, 38, 38, 0.45)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(avX + avW - 4, avY + 12, 16, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.78)';
+    ctx.font = `900 7.5px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('猫镇邮戳', avX + avW - 4, avY + 12.5);
+    ctx.restore();
+
+    // Title & Resident Sender
+    const textX = avX + avW + 14;
+    const textW = mx + mw - 18 - textX;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#78350f';
+    ctx.font = `900 15px ${FONT_FAMILY}`;
+    ctx.fillText(card.title, textX, avY + 24, textW);
+
+    ctx.fillStyle = '#0369a1';
+    ctx.font = `800 11px ${FONT_FAMILY}`;
+    ctx.fillText(`来自：${core.districtName(card.district)} · ${card.residentName}`, textX, avY + 46, textW);
+
+    this.fillRoundRect(ctx, textX, avY + 58, Math.min(textW, 180), 22, 11, '#ecfdf5', '#10b981', 1.1);
+    ctx.fillStyle = '#047857';
+    ctx.font = `800 9.5px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(card.footer, textX + Math.min(textW, 180) / 2, avY + 69.5, Math.min(textW, 180) - 12);
+
+    // Heartfelt Message Box
+    const qY = avY + avH + 16;
+    const qH = 92;
+    this.fillRoundRect(ctx, mx + 18, qY, mw - 36, qH, 12, '#fefce8', '#fde68a', 1.3);
+    ctx.fillStyle = '#5b421f';
+    ctx.font = `700 12px ${FONT_FAMILY}`;
+    ctx.textAlign = 'left';
+    this.drawWrappedText(ctx, card.quote, mx + 30, qY + 26, mw - 60, 19, 3);
+
+    // Bottom Actions
+    const bh = 44;
+    const btnY = my + mh - 16 - bh;
+    const bw = Math.floor((mw - 48) / 2);
+    const leftX = mx + 18;
+    const rightX = mx + mw - 18 - bw;
+
+    this.fillRoundRect(ctx, leftX, btnY, bw, bh, 11, '#2d80c7', '#1a5284', 1.6);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 13px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('去镇民图鉴', leftX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
+    core.addRegion({ id: 'milestone-album', x: leftX, y: btnY, w: bw, h: bh, onTap: () => core.openAlbumFromMilestone() });
+
+    this.fillRoundRect(ctx, rightX, btnY, bw, bh, 11, '#ffd452', '#bd8619', 1.8);
+    ctx.fillStyle = '#6f460d';
+    ctx.fillText('收下明信片', rightX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
+    core.addRegion({ id: 'milestone-close', x: rightX, y: btnY, w: bw, h: bh, onTap: () => core.closeMilestoneModal() });
   }
 
   private drawArenaResultModal(

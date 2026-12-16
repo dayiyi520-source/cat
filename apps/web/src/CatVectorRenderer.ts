@@ -18,6 +18,8 @@ export interface CatWeatherMood {
   warmingByLamp?: boolean;
 }
 
+export type CatShockKind = 'leak' | 'mix';
+
 export interface VectorCatOptions {
   pose: CatPoseId;
   accessory: string;
@@ -28,6 +30,7 @@ export interface VectorCatOptions {
   timeMs: number;
   toolAction?: CatToolActionState;
   weatherMood?: CatWeatherMood;
+  shockKind?: CatShockKind | null;
 }
 
 export type CatLayerCategory = 'body' | 'clothing' | 'accessory' | 'prop' | 'fx';
@@ -143,6 +146,7 @@ interface CatKinematics {
   warmingByLamp: boolean;
   weather: WeatherKind;
   timeOfDay: TimeOfDay;
+  shockKind: CatShockKind | null;
 }
 
 function computeKinematics(
@@ -150,12 +154,14 @@ function computeKinematics(
   timeMs: number,
   toolAction?: CatToolActionState,
   weatherMood?: CatWeatherMood,
+  shockKind?: CatShockKind | null,
 ): CatKinematics {
   const t = timeMs / 1000;
   const breath = Math.sin(t * 2.4);
   const weather: WeatherKind = weatherMood?.weather ?? 'clear';
   const timeOfDay: TimeOfDay = weatherMood?.timeOfDay ?? 'day';
-  const warmingByLamp = Boolean(weatherMood?.warmingByLamp && !toolAction);
+  const activeShock: CatShockKind | null = !toolAction && shockKind ? shockKind : null;
+  const warmingByLamp = Boolean(weatherMood?.warmingByLamp && !toolAction && !activeShock);
 
   const p = toolAction ? clamp01(toolAction.progress) : 0;
   const isGrab = Boolean(toolAction && p < GRAB_SPLIT);
@@ -168,54 +174,68 @@ function computeKinematics(
   const toolboxAlpha = isGrab ? Math.min(1, grabT * 5) : isOperate ? Math.max(0, 1 - opProgress * 3.8) : 0;
   const toolboxOpen = isGrab ? easeOutBack(Math.min(1, grabT * 2.4)) : isOperate ? Math.max(0, 1 - opProgress * 2.5) : 0;
 
-  let bodyBob = pose === 'celebrate'
-    ? -Math.abs(Math.sin(t * 6.5)) * 5.0
-    : pose === 'wave'
-      ? Math.sin(t * 4.2) * 1.8
-      : pose === 'salute'
-        ? -1.2
+  let bodyBob = activeShock
+    ? -2.8 + Math.sin(t * 40) * 1.7
+    : pose === 'celebrate'
+      ? -Math.abs(Math.sin(t * 6.5)) * 5.0
+      : pose === 'wave'
+        ? Math.sin(t * 4.2) * 1.8
+        : pose === 'salute'
+          ? -1.2
+          : warmingByLamp
+            ? Math.sin(t * 3.0) * 1.5
+            : breath * 1.1;
+
+  const isChilly = (weather === 'snow' || weather === 'rain') && !warmingByLamp && !toolAction && !activeShock && pose === 'idle';
+  const shiverX = activeShock
+    ? Math.sin(t * 54) * 3.6
+    : isChilly
+      ? Math.sin(t * 22) * (weather === 'snow' ? 1.2 : 0.7)
+      : 0;
+
+  let headTilt = activeShock
+    ? Math.sin(t * 34) * 0.085
+    : pose === 'celebrate'
+      ? Math.sin(t * 5.0) * 0.055
+      : pose === 'wave'
+        ? Math.sin(t * 3.6) * 0.048
+        : pose === 'salute'
+          ? -0.025
+          : warmingByLamp
+            ? -0.055 + Math.sin(t * 2.1) * 0.025
+            : timeOfDay === 'night' && weather === 'clear'
+              ? -0.04 + Math.sin(t * 1.1) * 0.03
+              : Math.sin(t * 1.3) * 0.018 + (isChilly ? Math.sin(t * 19) * 0.016 : 0);
+
+  const tailWag = activeShock
+    ? 0.34 + Math.sin(t * 28) * 0.32
+    : pose === 'celebrate'
+      ? Math.sin(t * 9.0) * 0.26
+      : pose === 'wave'
+        ? Math.sin(t * 5.5) * 0.18
         : warmingByLamp
-          ? Math.sin(t * 3.0) * 1.5
-          : breath * 1.1;
-
-  const isChilly = (weather === 'snow' || weather === 'rain') && !warmingByLamp && !toolAction && pose === 'idle';
-  const shiverX = isChilly ? Math.sin(t * 22) * (weather === 'snow' ? 1.2 : 0.7) : 0;
-
-  let headTilt = pose === 'celebrate'
-    ? Math.sin(t * 5.0) * 0.055
-    : pose === 'wave'
-      ? Math.sin(t * 3.6) * 0.048
-      : pose === 'salute'
-        ? -0.025
-        : warmingByLamp
-          ? -0.055 + Math.sin(t * 2.1) * 0.025
-          : timeOfDay === 'night' && weather === 'clear'
-            ? -0.04 + Math.sin(t * 1.1) * 0.03
-            : Math.sin(t * 1.3) * 0.018 + (isChilly ? Math.sin(t * 19) * 0.016 : 0);
-
-  const tailWag = pose === 'celebrate'
-    ? Math.sin(t * 9.0) * 0.26
-    : pose === 'wave'
-      ? Math.sin(t * 5.5) * 0.18
-      : warmingByLamp
-        ? Math.sin(t * 3.4) * 0.14
-        : Math.sin(t * 2.2) * 0.09;
+          ? Math.sin(t * 3.4) * 0.14
+          : Math.sin(t * 2.2) * 0.09;
 
   // Arms extend down along +Y before rotation:
   //   x' = -len * sin(angle), y' = len * cos(angle)
-  let leftAngle = pose === 'celebrate'
-    ? 2.44 + Math.sin(t * 7.5) * 0.14
-    : pose === 'wave'
-      ? 2.34 + Math.sin(t * 6.5) * 0.22
-      : warmingByLamp && pose === 'idle'
-        ? 1.14 + Math.sin(t * 4.2) * 0.13
-        : 0.36 + Math.sin(t * 2.2) * 0.04;
+  let leftAngle = activeShock
+    ? 1.96 + Math.sin(t * 36) * 0.2
+    : pose === 'celebrate'
+      ? 2.44 + Math.sin(t * 7.5) * 0.14
+      : pose === 'wave'
+        ? 2.34 + Math.sin(t * 6.5) * 0.22
+        : warmingByLamp && pose === 'idle'
+          ? 1.14 + Math.sin(t * 4.2) * 0.13
+          : 0.36 + Math.sin(t * 2.2) * 0.04;
 
-  let rightAngle = pose === 'celebrate'
-    ? -2.44 - Math.sin(t * 7.5) * 0.14
-    : warmingByLamp && pose === 'idle'
-      ? 0.42 + Math.cos(t * 4.2) * 0.12
-      : -0.36 - Math.sin(t * 2.2) * 0.04;
+  let rightAngle = activeShock
+    ? -1.96 - Math.sin(t * 36) * 0.2
+    : pose === 'celebrate'
+      ? -2.44 - Math.sin(t * 7.5) * 0.14
+      : warmingByLamp && pose === 'idle'
+        ? 0.42 + Math.cos(t * 4.2) * 0.12
+        : -0.36 - Math.sin(t * 2.2) * 0.04;
 
   if (isGrab && toolAction) {
     // Reach arm down into open toolbox at right hip, then lift tool smoothly
@@ -251,9 +271,9 @@ function computeKinematics(
     leftAngle = 0.62 * liftIn + 0.36;
   }
 
-  const leftShoulderX = pose === 'wave' || pose === 'celebrate' ? 60 : 63;
-  const rightShoulderX = pose === 'celebrate' || isOperate ? 140 : 137;
-  const shoulderY = pose === 'wave' || pose === 'celebrate' || isOperate ? 100 : 98;
+  const leftShoulderX = pose === 'wave' || pose === 'celebrate' || activeShock ? 60 : 63;
+  const rightShoulderX = pose === 'celebrate' || isOperate || activeShock ? 140 : 137;
+  const shoulderY = pose === 'wave' || pose === 'celebrate' || isOperate || activeShock ? 100 : 98;
 
   return {
     t,
@@ -276,6 +296,7 @@ function computeKinematics(
     warmingByLamp,
     weather,
     timeOfDay,
+    shockKind: activeShock,
   };
 }
 
@@ -287,16 +308,17 @@ function computeKinematics(
  * - Raised limbs (wave / celebrate / tool operate) and saluting forearm promote dynamically above head/helmet.
  */
 export function buildCatRenderPipeline(opts: VectorCatOptions): CatRenderLayer[] {
-  const { pose, accessory, outfit, timeMs, toolAction, weatherMood } = opts;
-  const k = computeKinematics(pose, timeMs, toolAction, weatherMood);
+  const { pose, accessory, outfit, timeMs, toolAction, weatherMood, shockKind } = opts;
+  const k = computeKinematics(pose, timeMs, toolAction, weatherMood, shockKind);
   const layers: CatRenderLayer[] = [];
 
   const isOperate = k.toolPhase === 'operate';
   const isGrab = k.toolPhase === 'grab';
+  const isShocked = Boolean(k.shockKind);
   const hasRaincoat = k.weather === 'rain';
 
-  const leftRaised = !isOperate && !isGrab && (pose === 'wave' || pose === 'celebrate');
-  const rightRaised = (!isGrab && pose === 'celebrate') || isOperate;
+  const leftRaised = !isOperate && !isGrab && (pose === 'wave' || pose === 'celebrate' || isShocked);
+  const rightRaised = (!isGrab && (pose === 'celebrate' || isShocked)) || isOperate;
 
   const leftArmZ = leftRaised ? 68 : 42;
   // Operating/celebrating right limb promotes above head (60) and helmet (64)
@@ -317,7 +339,7 @@ export function buildCatRenderPipeline(opts: VectorCatOptions): CatRenderLayer[]
     id: 'body:tail',
     category: 'body',
     zIndex: 20,
-    draw: (ctx) => drawTail(ctx, k.tailWag),
+    draw: (ctx) => drawTail(ctx, k.tailWag, k.shockKind),
   });
 
   layers.push({
@@ -355,8 +377,8 @@ export function buildCatRenderPipeline(opts: VectorCatOptions): CatRenderLayer[]
     });
   }
 
-  // 4. Left Arm Assembly (relaxed, waving, saluting, warming, or celebrating)
-  if (!isGrab && !isOperate && pose === 'salute') {
+  // 4. Left Arm Assembly (relaxed, waving, saluting, warming, shocked, or celebrating)
+  if (!isGrab && !isOperate && !isShocked && pose === 'salute') {
     layers.push({
       id: 'body:salute-upper-arm',
       category: 'body',
@@ -546,14 +568,24 @@ export function buildCatRenderPipeline(opts: VectorCatOptions): CatRenderLayer[]
     });
   }
 
+  // 12. Electric Shock / Short-Circuit Fried-Fur Arc FX
+  if (k.shockKind) {
+    layers.push({
+      id: 'fx:shock',
+      category: 'fx',
+      zIndex: 94,
+      draw: (ctx) => drawShockArcFx(ctx, k),
+    });
+  }
+
   layers.sort((a, b) => a.zIndex - b.zIndex);
   return layers;
 }
 
 export function drawVectorCat(ctx: CanvasRenderingContext2D, opts: VectorCatOptions): void {
-  const { pose, x, y, size, timeMs, toolAction, weatherMood } = opts;
+  const { pose, x, y, size, timeMs, toolAction, weatherMood, shockKind } = opts;
   const s = size / 200;
-  const k = computeKinematics(pose, timeMs, toolAction, weatherMood);
+  const k = computeKinematics(pose, timeMs, toolAction, weatherMood, shockKind);
   const pipeline = buildCatRenderPipeline(opts);
 
   ctx.save();
@@ -613,12 +645,34 @@ function drawBackCape(ctx: CanvasRenderingContext2D, t: number, headTilt: number
   ctx.restore();
 }
 
-function drawTail(ctx: CanvasRenderingContext2D, tailWag: number): void {
+function drawTail(ctx: CanvasRenderingContext2D, tailWag: number, shockKind: CatShockKind | null = null): void {
   ctx.save();
   ctx.translate(128, 152);
   ctx.rotate(tailWag);
+  if (shockKind) {
+    // Puffed-up bottlebrush fur spikes when startled by electric shock!
+    ctx.fillStyle = '#c68a53';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 2.0;
+    const spikes: readonly [number, number, number, number, number, number][] = [
+      [10, -7, 16, -20, 22, -6],
+      [20, -10, 32, -26, 32, -10],
+      [29, -15, 48, -28, 38, -16],
+      [35, -24, 52, -35, 36, -32],
+      [24, 6, 38, 12, 34, -2],
+    ];
+    for (const [x0, y0, tx, ty, x1, y1] of spikes) {
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(tx, ty);
+      ctx.lineTo(x1, y1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
   ctx.strokeStyle = OUTLINE;
-  ctx.lineWidth = 17;
+  ctx.lineWidth = shockKind ? 21 : 17;
   ctx.beginPath();
   ctx.moveTo(0, 0);
   ctx.bezierCurveTo(22, 6, 40, -6, 36, -24);
@@ -629,7 +683,7 @@ function drawTail(ctx: CanvasRenderingContext2D, tailWag: number): void {
   tailGrad.addColorStop(0.65, '#b67d4c');
   tailGrad.addColorStop(1, '#633c20');
   ctx.strokeStyle = tailGrad;
-  ctx.lineWidth = 12.2;
+  ctx.lineWidth = shockKind ? 16 : 12.2;
   ctx.beginPath();
   ctx.moveTo(0, 0);
   ctx.bezierCurveTo(22, 6, 40, -6, 36, -24);
@@ -786,6 +840,26 @@ function drawCatHead(
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
+  if (k.shockKind) {
+    // Spiked fried-fur cheek & side tufts flaring outward
+    ctx.fillStyle = '#c68a53';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 2.4;
+    for (const dir of [-1, 1] as const) {
+      ctx.beginPath();
+      ctx.moveTo(dir * 32, -10);
+      ctx.lineTo(dir * 52, -14);
+      ctx.lineTo(dir * 39, -2);
+      ctx.lineTo(dir * 54, 4);
+      ctx.lineTo(dir * 38, 12);
+      ctx.lineTo(dir * 49, 20);
+      ctx.lineTo(dir * 30, 18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
   const headGrad = ctx.createRadialGradient(0, -4, 6, 0, 2, 43);
   headGrad.addColorStop(0, '#c68a53');
   headGrad.addColorStop(0.68, '#9f683b');
@@ -819,22 +893,54 @@ function drawCatHead(
     ctx.stroke();
   }
 
-  const blushAlpha = pose === 'celebrate' || pose === 'wave' || k.toolPhase === 'operate' || k.warmingByLamp
-    ? 0.54
-    : k.weather === 'snow'
-      ? 0.46
-      : 0.32;
-  ctx.fillStyle = `rgba(251, 113, 133, ${blushAlpha})`;
+  const blushAlpha = k.shockKind
+    ? 0.62
+    : pose === 'celebrate' || pose === 'wave' || k.toolPhase === 'operate' || k.warmingByLamp
+      ? 0.54
+      : k.weather === 'snow'
+        ? 0.46
+        : 0.32;
+  ctx.fillStyle = k.shockKind
+    ? `rgba(239, 68, 68, ${blushAlpha})`
+    : `rgba(251, 113, 133, ${blushAlpha})`;
   ctx.beginPath();
   ctx.ellipse(-22, 10, 6.2, 3.6, 0, 0, Math.PI * 2);
   ctx.ellipse(22, 10, 6.2, 3.6, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  const isBlinking = (timeMs % 3800) < 130 && pose !== 'celebrate' && !k.toolPhase;
+  const isBlinking = !k.shockKind && (timeMs % 3800) < 130 && pose !== 'celebrate' && !k.toolPhase;
   for (const dir of [-1, 1]) {
     const ex = dir * 15;
     const ey = 0;
-    if ((pose === 'celebrate' && !k.toolPhase) || (k.warmingByLamp && !k.toolPhase) || isBlinking) {
+    if (k.shockKind) {
+      // Wide startled white sclera + alert hazard ring + pinprick trembling pupils
+      const ringColor = k.shockKind === 'mix' ? '#a855f7' : '#ef4444';
+      const jitterX = Math.sin(k.t * 58 + dir) * 0.9;
+      const jitterY = Math.cos(k.t * 47 + dir) * 0.7;
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(ex, ey - 1, 8.2, 9.0, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = ringColor;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(ex + jitterX, ey - 1 + jitterY, 4.8, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#1e120a';
+      ctx.beginPath();
+      ctx.arc(ex + jitterX, ey - 1 + jitterY, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(ex - 2.3, ey - 3.6, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if ((pose === 'celebrate' && !k.toolPhase) || (k.warmingByLamp && !k.toolPhase) || isBlinking) {
       ctx.strokeStyle = OUTLINE;
       ctx.lineWidth = 3.2;
       ctx.beginPath();
@@ -885,7 +991,33 @@ function drawCatHead(
   ctx.fill();
   ctx.stroke();
 
-  if (pose === 'celebrate' || pose === 'wave' || (k.toolPhase === 'operate' && k.opProgress > 0.45)) {
+  if (k.shockKind) {
+    // Comic electric-shocked jagged open mouth
+    ctx.fillStyle = '#7f1d1d';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.moveTo(-8, 16);
+    ctx.lineTo(-4, 14);
+    ctx.lineTo(0, 17);
+    ctx.lineTo(4, 14);
+    ctx.lineTo(8, 16);
+    ctx.quadraticCurveTo(7.5, 25.5, 0, 25.5);
+    ctx.quadraticCurveTo(-7.5, 25.5, -8, 16);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    for (const fx of [-4.2, 4.2]) {
+      ctx.beginPath();
+      ctx.moveTo(fx - 1.6, 15.5);
+      ctx.lineTo(fx, 18.8);
+      ctx.lineTo(fx + 1.6, 15.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (pose === 'celebrate' || pose === 'wave' || (k.toolPhase === 'operate' && k.opProgress > 0.45)) {
     ctx.fillStyle = '#7f1d1d';
     ctx.strokeStyle = OUTLINE;
     ctx.lineWidth = 1.8;
@@ -923,13 +1055,24 @@ function drawCatHead(
     ctx.stroke();
   }
 
-  ctx.strokeStyle = 'rgba(255, 251, 240, 0.9)';
-  ctx.lineWidth = 1.3;
+  ctx.strokeStyle = k.shockKind ? '#fef08a' : 'rgba(255, 251, 240, 0.9)';
+  ctx.lineWidth = k.shockKind ? 1.8 : 1.3;
   for (const dir of [-1, 1]) {
     ctx.beginPath();
-    ctx.moveTo(dir * 19, 10); ctx.lineTo(dir * 38, 7);
-    ctx.moveTo(dir * 20, 13.5); ctx.lineTo(dir * 39, 14.5);
-    ctx.moveTo(dir * 18, 17); ctx.lineTo(dir * 36, 21);
+    if (k.shockKind) {
+      ctx.moveTo(dir * 19, 9);
+      ctx.lineTo(dir * 29, 4);
+      ctx.lineTo(dir * 34, 8);
+      ctx.lineTo(dir * 43, 3);
+      ctx.moveTo(dir * 20, 15);
+      ctx.lineTo(dir * 31, 18);
+      ctx.lineTo(dir * 36, 13);
+      ctx.lineTo(dir * 44, 17);
+    } else {
+      ctx.moveTo(dir * 19, 10); ctx.lineTo(dir * 38, 7);
+      ctx.moveTo(dir * 20, 13.5); ctx.lineTo(dir * 39, 14.5);
+      ctx.moveTo(dir * 18, 17); ctx.lineTo(dir * 36, 21);
+    }
     ctx.stroke();
   }
   ctx.restore();
@@ -1122,6 +1265,7 @@ function drawHelmetCrown(ctx: CanvasRenderingContext2D, headTilt: number): void 
 }
 
 function drawPoseSparks(ctx: CanvasRenderingContext2D, pose: CatPoseId, k: CatKinematics): void {
+  if (k.shockKind) return;
   if (k.toolPhase === 'operate') {
     const colorA = k.activeTool === 'drill' ? '#fb923c' : k.activeTool === 'wrench' ? '#38bdf8' : '#34d399';
     const pulse = 0.55 + 0.45 * Math.sin(k.t * 14);
@@ -1143,6 +1287,43 @@ function drawPoseSparks(ctx: CanvasRenderingContext2D, pose: CatPoseId, k: CatKi
     const p1 = 0.45 + 0.45 * Math.sin(k.t * 4.5);
     drawSparkStar(ctx, 28, 52, 5.0, '#38e8d8', p1);
   }
+}
+
+function drawShockArcFx(ctx: CanvasRenderingContext2D, k: CatKinematics): void {
+  const accent = k.shockKind === 'mix' ? '#c084fc' : '#ef4444';
+  const pulse = 0.65 + 0.35 * Math.sin(k.t * 28);
+  ctx.save();
+  // Flashing electric aura behind helmet & arms
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 3.2;
+  ctx.globalAlpha = pulse;
+  const bolts: readonly [number, number, number][] = [
+    [22, 48, 0.85],
+    [176, 46, 0.85],
+    [100, 8, 0.72],
+  ];
+  for (const [bx, by, sc] of bolts) {
+    drawLightningBolt(ctx, bx, by, sc, '#fde047', accent);
+  }
+
+  // Crackling static arcs across cheeks & helmet rim
+  ctx.strokeStyle = '#fde047';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(48, 36);
+  ctx.lineTo(36, 28);
+  ctx.lineTo(42, 18);
+  ctx.lineTo(29, 10);
+  ctx.moveTo(152, 36);
+  ctx.lineTo(164, 28);
+  ctx.lineTo(158, 18);
+  ctx.lineTo(171, 10);
+  ctx.stroke();
+
+  // Sharp crimson/violet shock spark stars
+  drawSparkStar(ctx, 32, 92, 6.2, accent, pulse);
+  drawSparkStar(ctx, 168, 92, 6.2, '#38bdf8', 1 - pulse * 0.35);
+  ctx.restore();
 }
 
 // ============================================================================

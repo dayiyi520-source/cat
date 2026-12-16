@@ -42,19 +42,14 @@ function makeCore(options: { rewarded?: boolean } = {}) {
   return { game, events, advanceClock: (ms: number) => { clock += ms; }, now: () => clock };
 }
 
-test('first launch walks through three onboarding pages and starts level one', () => {
+test('first launch skips intro modal and enters level one directly with coach mark', () => {
   const { game } = makeCore();
-  assert.equal(game.session.overlay, 'intro');
-  assert.equal(game.introPage, 0);
-  game.advanceIntro();
-  assert.equal(game.introPage, 1);
-  game.advanceIntro();
-  assert.equal(game.introPage, 2);
-  game.advanceIntro();
   assert.equal(game.session.overlay, null);
   assert.equal(game.session.screen, 'game');
   assert.equal(game.session.levelIndex, 0);
   assert.equal(game.session.progress.onboarded, true);
+  assert.notEqual(game.coachCell, null);
+  assert(game.coachTtl > 0);
 });
 
 test('first level coach mark clears on the first rotate and persists its flag', () => {
@@ -93,7 +88,7 @@ test('local dashboard counters follow level and hint events', () => {
   const { game } = makeCore();
   game.loadLevel(0);
   assert(game.session.progress.statOpens >= 1);
-  assert.equal(game.session.progress.statLevelStarts, 1);
+  assert.equal(game.session.progress.statLevelStarts, 2);
   game.session.progress.dailyHints = 3;
   game.requestHint();
   assert.equal(game.session.progress.statHintUses, 1);

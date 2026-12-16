@@ -11,10 +11,23 @@ export const AUTHORED_PER_REGION = 10;
 const PAR_MAP: Record<string, number> = parData;
 
 const VETTED_CAMPAIGN_SEEDS: Readonly<Record<number, number>> = {
-  10: 30000, 11: 30500, 12: 31000, 13: 31500, 14: 32000, 15: 32500, 16: 33000, 17: 33500, 18: 34000, 19: 34500,
+  10: 30000, 11: 30504, 12: 31000, 13: 31500, 14: 32000, 15: 32501, 16: 33000, 17: 33500, 18: 34000, 19: 34500,
   30: 31000, 31: 31501, 32: 32000, 33: 32500, 34: 33000, 35: 33500, 36: 34000, 37: 34500, 38: 35000, 39: 35500,
   50: 32004, 51: 32504, 52: 33000, 53: 33500, 54: 34000, 55: 34500, 56: 35000, 57: 35502, 58: 36003, 59: 36507,
   70: 33003, 71: 33502, 72: 34001, 73: 34501, 74: 35003, 75: 35517, 76: 36020, 77: 36500, 78: 37002, 79: 37507,
+};
+
+const GENERATED_LEVEL_NAMES: Readonly<Record<number, string>> = {
+  10: '旧闸初试',
+  11: '巷口拉闸',
+  12: '路灯信号',
+  13: '转角回电',
+  14: '晚风接线',
+  15: '双闸并起',
+  16: '先开后通',
+  17: '两段接力',
+  18: '错位联锁',
+  19: '街区总闸',
 };
 
 export function difficultyScore(level: Level): number {
@@ -79,9 +92,19 @@ function globalProfile(levelNum: number): {
   oneWay: number;
   switches: number;
   color: boolean;
+  minReference?: number;
+  maxReference?: number;
 } {
   if (levelNum <= 15) {
-    // 11-15: 4x4, introduce switches cleanly with zero fake blockers
+    // 11-15: 4x4, introduce single switch smoothly (par 6..9, no L12 spike)
+    const bounds: Readonly<Record<number, [number, number]>> = {
+      11: [6, 6],
+      12: [7, 7],
+      13: [7, 8],
+      14: [8, 8],
+      15: [9, 9],
+    };
+    const [minReference, maxReference] = bounds[levelNum] ?? [6, 9];
     return {
       size: 4,
       bulbs: 2,
@@ -94,22 +117,34 @@ function globalProfile(levelNum: number): {
       oneWay: 0,
       switches: 1,
       color: false,
+      minReference,
+      maxReference,
     };
   }
   if (levelNum <= 20) {
-    // 16-20: 4x4, switches + light spatial constraint (no rocks/pits/locked)
+    // 16-20: 4x4, introduce dual switches cleanly (par 7..10, no rocks/pits/locked)
+    const bounds: Readonly<Record<number, [number, number]>> = {
+      16: [7, 7],
+      17: [8, 8],
+      18: [8, 9],
+      19: [9, 10],
+      20: [10, 11],
+    };
+    const [minReference, maxReference] = bounds[levelNum] ?? [7, 10];
     return {
       size: 4,
       bulbs: 2,
-      obstacles: 1,
+      obstacles: 0,
       rocks: 0,
       pits: 0,
       bridges: 0,
       locked: 0,
       links: 0,
       oneWay: 0,
-      switches: 1,
+      switches: 2,
       color: false,
+      minReference,
+      maxReference,
     };
   }
     if (levelNum <= 35) {
@@ -221,7 +256,7 @@ function generated(region: number, slot: number): Level {
   const seed = VETTED_CAMPAIGN_SEEDS[id0] ?? (0x51ed + region * 1000 + slot);
   return generateLevel(seed, {
     id: id0,
-    name: `${REGIONS[region].name} ${slot + 1}`,
+    name: GENERATED_LEVEL_NAMES[id0] ?? `${REGIONS[region].name} ${slot + 1}`,
     region,
     size: tuned.size,
     bulbs: tuned.bulbs,
@@ -235,6 +270,9 @@ function generated(region: number, slot: number): Level {
     oneWay: tuned.oneWay,
     switches: tuned.switches,
     color: tuned.color,
+    ...(tuned.minReference !== undefined ? { minReference: tuned.minReference } : {}),
+    ...(tuned.maxReference !== undefined ? { maxReference: tuned.maxReference } : {}),
+    ...(levelNum <= 20 ? { qualityGate: true } : {}),
     skipPar: true,
   });
 }

@@ -905,10 +905,13 @@ export function generateLevel(seed: number, options: GenerateOptions): Level {
       + (hasWantedColor ? 8 : 0)
       + refScore;
 
+    const minRefOk = options.minReference === undefined || level.reference >= options.minReference;
+    const maxRefOk = options.maxReference === undefined || level.reference <= options.maxReference;
     candidates.push({ level, fit: scoreFit });
     if (options.skipPar && !options.qualityGate && candidates.length >= 1
       && level.goals.length >= options.bulbs && hasWantedBridge && hasWantedLinks
-      && hasWantedLocked && hasWantedRocks && hasWantedOneWay && hasWantedSwitch && hasWantedColor) {
+      && hasWantedLocked && hasWantedRocks && hasWantedOneWay && hasWantedSwitch && hasWantedColor
+      && minRefOk && maxRefOk) {
       const built = attachGeneratedPar(level, seed, options);
       generatedLevelCache.set(cacheKey, cloneLevel(built));
       return built;

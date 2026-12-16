@@ -343,6 +343,7 @@ test('Dynamic weather equips raincoat, activates lamp warming mood, scales tool 
 
   const game = new GameCore(mockAdapter);
   game.ready = true;
+  game.openHome();
   game.session.addCoins(1000);
   // Build feeder -> post -> lamp so Warm Floor Lamp is lit
   game.session.buyHouseItem('feeder');
@@ -1355,6 +1356,7 @@ test('Home Town Status Bar reports electrification pct, 4 district lights, curre
   const res = new ResourceManager(mockAdapter);
   res.loaded = true;
 
+  game.openHome();
   game.session.setReducedMotion(true);
   uiRenderer.render(ctx, game, res, 1500);
   assert(drawnText.some((t) => t.includes('全城亮灯率 100%')), 'Home displays town electrification percentage');
@@ -1389,6 +1391,7 @@ test('Home CTA prioritizes Campaign in early game (<5 cleared) and Daily Work Or
   };
   const game = new GameCore(mockAdapter);
   game.ready = true;
+  game.openHome();
   game.session.setOverlay(null);
 
   const regions = new Map<string, { x: number; y: number; w: number; h: number }>();
@@ -1538,6 +1541,7 @@ test('Cat House Feed buffs render only when owned on Home and display active sta
   };
   const game = new GameCore(mockAdapter);
   game.ready = true;
+  game.openHome();
   game.session.setOverlay(null);
 
   const drawnText: string[] = [];
@@ -1579,16 +1583,17 @@ test('Cat House Feed buffs render only when owned on Home and display active sta
 
 
 
-  // Campaign level 2 (sunny daytime, first clear): excludes steps/obstacles/weather shield, includes tools/power/3-star shard
+  // Campaign level 2 (sunny daytime, first clear): includes feeder campaign power bonus, tools, power pct, and 3-star shard
   clock = new Date(2026, 6, 4, 14, 0, 0).getTime();
   game.session.progress.unlocked = 10;
   game.loadLevel(1);
   assert.deepEqual(game.getActiveLevelTechBuffLabels(), [
+    '猫窝馈电 +5⚡',
     '每关道具 +1',
     '关卡电量 +15%',
     '首次三星齿轮碎片 +1',
   ]);
-  assert(game.catBubbleText.includes('猫窝加持：每关道具 +1 · 关卡电量 +15% · 首次三星齿轮碎片 +1'));
+  assert(game.catBubbleText.includes('猫窝加持：猫窝馈电 +5⚡ · 每关道具 +1 · 关卡电量 +15% · 首次三星齿轮碎片 +1'));
 
   // Daily stage during rain night: includes extraSteps, extraTools, powerPct, weatherShieldPct, obstacleReduction; excludes 3-star shard
   clock = new Date(2026, 6, 4, 22, 0, 0).getTime();
@@ -2649,7 +2654,7 @@ test('locked and snow-frozen tiles render crisp padlock badge and show matching 
   assert.equal(emptyFillTexts.length, 0, 'locked tile does not render blank fillText("")');
 });
 
-test('first 10 campaign levels relax 3-star target to par+2 in HUD and result modal shows 还差 X 步得三星', () => {
+test('first 3 campaign levels relax 3-star target to par+2 while L4+ enforces strict par in HUD and result modal', () => {
   const store = new Map<string, string>();
   const mockAdapter: PlatformAdapter = {
     getCanvas: () => ({} as never),
@@ -2893,10 +2898,10 @@ test('first-appearance mechanic weak-glow guides, conduction micro-juice/haptics
   assert(g2.pairs.length >= 1, 'link guide maps coupled cells');
   uiRenderer.render(mockCtx, game, mockRes, 120);
 
-  // 4. Dual-color guide on L46 (index 45)
-  game.loadLevel(45);
+  // 4. Dual-color guide on L29 (index 28, early dual-color + bridge climax)
+  game.loadLevel(28);
   const g4 = getGuide();
-  assert(g4 !== null && g4.kind === 'color', 'L46 activates dual-color weak-glow guide');
+  assert(g4 !== null && g4.kind === 'color', 'L29 activates dual-color weak-glow guide');
   assert(g4.pairs.some((p) => p.color === 'red') && g4.pairs.some((p) => p.color === 'blue'), 'color guide maps red and blue pairs');
   uiRenderer.render(mockCtx, game, mockRes, 120);
 
@@ -3555,6 +3560,311 @@ test('Batch 3 optimizations: Resident Postcard Album, Weekly Loop Goals tab, and
     b2Reloaded.addRegion = orig;
   }
 });
+
+test('Phase 1 flow upgrades: L4 strict par, L5 workshop CTA + feeder campaign power, and Switch S -> Gate G pulse arcs', () => {
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_700_000_000_000,
+    getDayKey: () => '2026-12-15',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+    shareChallenge: async () => false,
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+  const drawnText: string[] = [];
+  const regions = new Map<string, HitRegion>();
+  const origAdd = game.addRegion.bind(game);
+  game.addRegion = (r) => { regions.set(r.id, r); origAdd(r); };
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (key === 'measureText') return () => ({ width: 28 });
+      if (key === 'fillText' || key === 'strokeText') return (t: string) => { drawnText.push(t); };
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+
+  // 1. Fresh boot enters Level 1 directly with coach mark pointing to a required rotatable tile
+  assert.equal(game.session.screen, 'game');
+  assert.equal(game.session.overlay, null);
+  assert.equal(game.session.levelIndex, 0);
+  assert(game.coachCell !== null);
+  assert.equal(game.session.level.tiles[game.coachCell].required, true);
+
+  // 2. Solve L1..L5, verify L4 uses strict par and L5 result modal offers direct Workshop CTA
+  const solveActive = () => {
+    game.session.level.tiles.forEach((tile, idx) => {
+      if (!tile.required) return;
+      let guard = 0;
+      while (game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+        game.session.rotate(idx);
+      }
+    });
+  };
+
+  for (let i = 0; i < 5; i++) {
+    if (i > 0) game.loadLevel(i);
+    if (i === 3) {
+      assert.equal(game.session.threeStarTarget, game.session.level.par, 'L4 enforces strict optimal par');
+    }
+    solveActive();
+  }
+  game.update(1.0);
+  assert.equal(game.session.overlay, 'result');
+  drawnText.length = 0;
+  regions.clear();
+  uiRenderer.render(ctx, game, res, 100);
+  assert(drawnText.includes('去猫窝工坊'), 'L5 result modal highlights direct 去猫窝工坊 action');
+  regions.get('res-left')!.onTap();
+  assert.equal(game.session.overlay, 'skins');
+  assert.equal(game.workshopTab, 'house');
+
+  // 3. Buying feeder grants immediate campaign HUD pill + +5 campaign clear bonus on L6
+  game.buyHouseItem('feeder');
+  assert.equal(game.session.progress.house.includes('feeder'), true);
+  game.loadLevel(5);
+  assert(game.getActiveLevelTechBuffLabels().includes('猫窝馈电 +5⚡'), 'L6 displays feeder campaign buff');
+  const coinsBeforeL6 = game.session.progress.coins;
+  solveActive();
+  assert.equal(game.session.progress.coins, coinsBeforeL6 + game.runCoinsEarned);
+  assert(game.runCoinsEarned >= 9, 'L6 reward includes +5 feeder campaign bonus');
+
+  // 4. Switch S -> Gate G causal pulse arc triggers when upstream wire powers S on L11
+  game.session.progress.unlocked = 20;
+  game.loadLevel(10); // L11 introduces Switch S1 -> Gate G1
+  const sIdx = game.session.level.tiles.findIndex((t) => t.switchId !== undefined);
+  assert(sIdx >= 0);
+  const swId = game.session.level.tiles[sIdx].switchId!;
+  // Rotate all required tiles except those needed to light S until S lights up via solve
+  assert.equal(game.switchPulseArcs.length, 0);
+  solveActive();
+  assert(game.session.circuit.litSwitches?.has(swId), 'S1 lit during L11 solve');
+  assert(game.switchPulseArcs.some((arc) => arc.pairId === swId && arc.opened), 'Powering S emits electric pulse arc to G');
+  assert(game.toastText.includes(`S${swId}`) && game.toastText.includes(`G${swId}`), 'Opening switch displays causal S -> G toast');
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 250));
+  game.update(0.7);
+  assert.equal(game.switchPulseArcs.length, 0, 'Pulse arc decays cleanly after 0.55s');
+});
+
+test('Phase 3 delivers cat electric-shock / color-mix animations, live milestone postcards and result progress bars', () => {
+  for (const shockKind of ['leak', 'mix'] as const) {
+    const layers = buildCatRenderPipeline({
+      pose: 'idle',
+      outfit: 'engineer',
+      accessory: 'goggles',
+      x: 0,
+      y: 0,
+      size: 160,
+      timeMs: 900,
+      shockKind,
+    });
+    const z = new Map(layers.map((l) => [l.id, l.zIndex]));
+    assert(z.has('fx:shock'), `shockKind=${shockKind} includes fx:shock layer`);
+    assert(z.get('prop:tool-drill')! > z.get('body:right-paw')!, 'Shocked arms preserve tool Z-order invariant');
+  }
+
+  const store = new Map<string, string>();
+  const mockAdapter: PlatformAdapter = {
+    getCanvas: () => ({} as never),
+    onTouchStart: () => () => {},
+    onTouchMove: () => () => {},
+    onTouchEnd: () => () => {},
+    onScroll: () => () => {},
+    onKeyDown: () => () => {},
+    saveData: (k, v) => { store.set(k, v); return true; },
+    loadData: (k) => store.get(k) ?? null,
+    playSound: () => {},
+    setMuted: () => {},
+    requestFrame: () => 0,
+    loadImage: async () => ({} as never),
+    createOffscreenCanvas: () => null,
+    now: () => 1_750_000_000_000,
+    getDayKey: () => '2026-12-15',
+    setTitle: () => {},
+    setCursor: () => {},
+    track: () => {},
+    rewardedAvailable: () => false,
+    showRewardedAd: async () => false,
+    onShow: () => () => {},
+    shareScoreCard: async () => false,
+    shareChallenge: async () => false,
+    vibrateLight: () => {},
+  };
+
+  const game = new GameCore(mockAdapter);
+  game.ready = true;
+  const uiRenderer = new CanvasRenderer();
+  const res = new ResourceManager(mockAdapter);
+  res.loaded = true;
+  const drawnText: string[] = [];
+  const regions = new Map<string, HitRegion>();
+  const origAdd = game.addRegion.bind(game);
+  game.addRegion = (r) => { regions.set(r.id, r); origAdd(r); };
+  const ctx = new Proxy({}, {
+    get: (_target, key) => {
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (key === 'measureText') return () => ({ width: 28 });
+      if (key === 'fillText' || key === 'strokeText') return (t: string) => { drawnText.push(t); };
+      return () => undefined;
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+
+  const solveActive = () => {
+    game.session.level.tiles.forEach((tile, idx) => {
+      if (!tile.required) return;
+      let guard = 0;
+      while (game.session.rotations[idx] !== tile.solution && guard++ < 4) {
+        game.session.rotate(idx);
+      }
+    });
+  };
+
+  // 1. Solve L1..L4: L4 Result modal displays milestone progress bar (4/5 -> 还差 1 关) with non-overlapping regions
+  for (let i = 0; i < 4; i++) {
+    if (i > 0) game.loadLevel(i);
+    solveActive();
+  }
+  game.update(0.6);
+  assert.equal(game.session.overlay, 'result');
+  const getUnlockedMs = () => game.unlockedMilestoneCard;
+  assert.equal(getUnlockedMs(), null);
+  drawnText.length = 0;
+  regions.clear();
+  uiRenderer.render(ctx, game, res, 400);
+  assert(drawnText.some((t) => t.includes('下一里程碑')), 'Non-milestone win renders next milestone title');
+  assert(drawnText.some((t) => t.includes('还差 1 关')), 'L4 win renders remaining levels to L5 milestone');
+  assert(drawnText.includes('4/5'), 'L4 win renders 4/5 milestone ratio');
+  assert(regions.has('res-milestone'));
+
+  // 2. Solve L5: unlocks ms_05 postcard banner + clickable showcase modal -> jumps to album
+  game.loadLevel(4);
+  solveActive();
+  game.update(0.6);
+  assert.equal(game.session.overlay, 'result');
+  assert.equal(getUnlockedMs()?.id, 'ms_05');
+  drawnText.length = 0;
+  regions.clear();
+  uiRenderer.render(ctx, game, res, 600);
+  assert(drawnText.some((t) => t.includes('解锁里程碑明信片：小巷第一束暖光')), 'L5 win floats live postcard unlock banner');
+  assert(regions.has('res-postcard-pop'), 'Floating postcard popup region registered');
+  assert(regions.has('res-milestone'), 'Milestone card region registered inside Result modal');
+  assert(regions.has('res-left') && regions.has('res-right'), 'Bottom action buttons remain clickable');
+  const pop = regions.get('res-postcard-pop')!;
+  const resHome = regions.get('res-home')!;
+  const resRight = regions.get('res-right')!;
+  const resMs = regions.get('res-milestone')!;
+  assert(pop.y + pop.h < resHome.y, 'Floating postcard banner clears Result top corner controls');
+  assert(resMs.y + resMs.h < resRight.y, 'Milestone card clears Result footer buttons');
+
+  pop.onTap();
+  assert.equal(game.milestoneCardModal?.residentId, 'alley-lamp');
+  drawnText.length = 0;
+  regions.clear();
+  uiRenderer.render(ctx, game, res, 650);
+  assert(drawnText.includes('去镇民图鉴') && drawnText.includes('收下明信片'));
+  regions.get('milestone-album')!.onTap();
+  assert.equal(game.milestoneCardModal, null);
+  assert.equal(game.session.overlay, 'daily');
+  assert.equal(game.dailyLogSubTab, 'album');
+  drawnText.length = 0;
+  uiRenderer.render(ctx, game, res, 700);
+  assert(drawnText.some((t) => t.includes('战役里程碑明信片 (1/')), 'Album shows Campaign Milestone collection count');
+
+  const triggerLiveHazard = (check: () => boolean): boolean => {
+    const tiles = game.session.level.tiles;
+    const reqIndices = tiles
+      .map((t, i) => (t.required && isRotatable(t.kind) ? i : -1))
+      .filter((i) => i >= 0);
+    const holdOut = reqIndices[reqIndices.length - 1] ?? -1;
+    // Align upstream tiles toward solution (skipping holdOut so level stays unsolved)
+    for (let pass = 0; pass < 2; pass++) {
+      for (const idx of reqIndices) {
+        if (idx === holdOut) continue;
+        let guard = 0;
+        while (game.session.rotations[idx] !== tiles[idx].solution && guard++ < 4) {
+          game.session.rotate(idx);
+          if (check()) return true;
+        }
+      }
+    }
+    // Probe every rotatable tile across orientations with live upstream power present
+    for (let idx = 0; idx < tiles.length; idx++) {
+      if (!isRotatable(tiles[idx].kind)) continue;
+      for (let t = 0; t < 4; t++) {
+        game.session.rotate(idx);
+        if (check()) return true;
+      }
+    }
+    return false;
+  };
+
+  // 3. Real Pit Leak triggers catShockKind='leak' & fried-fur HUD/vignette, clears on solve
+  game.session.progress.unlocked = 35;
+  game.loadLevel(26); // L27 has pit ground-fault hazard
+  const triggeredLeak = triggerLiveHazard(() => (game.session.circuit.pitLeaks?.size ?? 0) > 0);
+  assert(triggeredLeak, 'L27 pit leak can be triggered cleanly by live rotation');
+  assert.equal(game.getCatShockKind(), 'leak');
+  assert(game.catShockTtl > 0);
+  assert(game.toastText.includes('漏电'));
+  drawnText.length = 0;
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 800));
+  assert(drawnText.includes('漏电炸毛'), 'Board renders Orange Cat fried-fur shock vignette');
+
+  // 4. Dual-color short circuit on L59 triggers catShockKind='mix'
+  game.session.progress.unlocked = 80;
+  game.loadLevel(58); // L59 dual-color campaign board with intersecting paths
+  const mixTargets = new Map<number, number>([[14, 2], [15, 1], [21, 3], [27, 2], [35, 3]]);
+  let triggeredMix = false;
+  for (let pass = 0; pass < 3 && !triggeredMix; pass++) {
+    const tiles = game.session.level.tiles;
+    for (let idx = 0; idx < tiles.length && !triggeredMix; idx++) {
+      const tile = tiles[idx];
+      if (!isRotatable(tile.kind) || tile.locked) continue;
+      const want = mixTargets.get(idx) ?? tile.solution;
+      let guard = 0;
+      while (game.session.rotations[idx] !== want && guard++ < 4) {
+        game.session.rotate(idx);
+        if ((game.session.circuit.mixed?.size ?? 0) > 0) {
+          triggeredMix = true;
+          break;
+        }
+      }
+    }
+  }
+  assert(triggeredMix, 'L59 dual-color short circuit can be triggered');
+  assert.equal(game.getCatShockKind(), 'mix');
+  assert(game.toastText.includes('混接'));
+  drawnText.length = 0;
+  assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 900));
+  assert(drawnText.includes('混接短路'), 'Board renders Orange Cat dual-color shock vignette');
+});
+
+
 
 
 

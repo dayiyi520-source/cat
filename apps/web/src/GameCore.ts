@@ -6,7 +6,7 @@ import {
 } from '@circuit/core/i18n';
 import type { TextKey } from '@circuit/core/i18n';
 import { REGIONS } from '@circuit/core/levels';
-import { canRotateTile, evaluate, isRotatable, score } from '@circuit/core/rules';
+import { canRotateTile, DIRECTIONS, evaluate, isRotatable, score, tilePorts } from '@circuit/core/rules';
 import type { Level, ToolKind } from '@circuit/core/rules';
 import {
   CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, DAILY_HINTS, calendarDayDiff, isItemUnlocked, isSkinUnlocked, loadProgress, SAVE_KEY,
@@ -40,8 +40,12 @@ import {
   applyRunUpgrade, createRunUpgradeState, maxedRunUpgrades, rollRunUpgrades, upgradeDefinition,
 } from '@circuit/core/upgrades';
 import type { RunUpgradeId, RunUpgradeState } from '@circuit/core/upgrades';
-import { ACHIEVEMENTS, FIRST_WEEK_QUESTS, WEEKLY_LOOP_GOALS, claimableGoals, goalState, weeklyGoalState } from '@circuit/core/goals';
-import type { GoalReward } from '@circuit/core/goals';
+import {
+  ACHIEVEMENTS, FIRST_WEEK_QUESTS, WEEKLY_LOOP_GOALS, campaignClearedCount,
+  campaignMilestoneProgress, claimableGoals, crossedCampaignMilestone, goalState, unlockedCampaignMilestones,
+  weeklyGoalState,
+} from '@circuit/core/goals';
+import type { CampaignMilestoneDef, CampaignMilestoneProgress, GoalReward } from '@circuit/core/goals';
 import { drawArenaShareCard, drawCustomShareCard, drawShareCard } from './ShareCard';
 import {
   calculateArenaStageReward, calculateCampaignStageReward, calculateDailyStageReward, calculateEndlessStageReward, ECONOMY_WEIGHTS,
@@ -66,7 +70,7 @@ import type {
   ChallengeSharePayload, FeedbackRequest, LaunchChallengeQuery, PlatformAdapter, SoundName, TouchPoint,
   UgcSecurityRejectReason,
 } from './PlatformAdapter';
-import type { CatToolActionState, CatToolId, CatWeatherMood } from './CatVectorRenderer';
+import type { CatShockKind, CatToolActionState, CatToolId, CatWeatherMood } from './CatVectorRenderer';
 
 export type EditorTool =
   | CustomPaletteKind
@@ -201,6 +205,15 @@ export interface MechanicGuideState {
   pairs: MechanicGuidePair[];
   ttl: number;
   maxTtl: number;
+}
+
+export interface SwitchPulseArc {
+  fromCell: number;
+  toCell: number;
+  pairId: number;
+  elapsed: number;
+  duration: number;
+  opened: boolean;
 }
 
 export interface OrderEnergyParticle {
@@ -391,7 +404,24 @@ export class GameCore {
   readonly winSurgeDuration = 0.45;
   focusedSwitchPair: { id: number; originCell: number; ttl: number; maxTtl: number } | null = null;
   focusedLinkGroup: { group: number; originCell: number; ttl: number; maxTtl: number } | null = null;
+  switchPulseArcs: SwitchPulseArc[] = [];
   private prevPitLeaks = new Set<number>();
+  private prevMixedCells = new Set<number>();
+  private prevLitSwitches = new Set<number>();
+  catShockKind: CatShockKind | null = null;
+  catShockTtl = 0;
+  catShockCell: number | null = null;
+  unlockedMilestoneCard: CampaignMilestoneDef | null = null;
+  unlockedDailyResidentCard: TownRequest | null = null;
+  milestoneCardModal: {
+    title: string;
+    badge: string;
+    district: TownDistrictId;
+    residentId: string;
+    residentName: string;
+    quote: string;
+    footer: string;
+  } | null = null;
   lastLightPitchScale = 1;
   comboCount = 0;
   comboTtl = 0;
@@ -590,10 +620,6 @@ export class GameCore {
     this.session.refreshDailyBox(today);
     this.session.syncHouseProduction(this.adapter.now(), this.getWeatherEffects().efficiencyMultiplier, today);
     this.session.openHome();
-    if (!this.session.progress.onboarded) {
-      this.introPage = 0;
-      this.session.setOverlay('intro');
-    }
     this.adapter.setMuted(this.session.progress.muted);
     this.soundSwitchPos = this.session.progress.muted ? 0 : 1;
     this.motionSwitchPos = this.session.progress.reducedMotion ? 1 : 0;
@@ -609,6 +635,11 @@ export class GameCore {
     this.adapter.setPassiveShareProvider?.(() => this.buildPassiveSharePayload());
     this.applyLaunchChallenge();
     this.applyLaunchCustomCode();
+    if (!this.session.progress.onboarded && this.session.mode === 'campaign') {
+      this.session.progress.onboarded = true;
+      this.session.load(0);
+      this.trackLevelStart();
+    }
   }
 
   advanceIntro(): void {
@@ -752,7 +783,12 @@ export class GameCore {
     if (this.session.running) return;
     const progress = this.session.progress;
     if (this.session.level.id === 1 && !progress.stars[0] && !this.session.hasTutorial(TUTORIAL_FLAGS.rotate)) {
-      const first = this.session.level.tiles.findIndex((tile) => canRotateTile(tile));
+      const needed = this.session.level.tiles.findIndex(
+        (tile) => tile.required && canRotateTile(tile) && tile.initial !== tile.solution,
+      );
+      const first = needed >= 0
+        ? needed
+        : this.session.level.tiles.findIndex((tile) => canRotateTile(tile));
       if (first >= 0) {
         this.coachCell = first;
         this.coachTtl = 20;
@@ -1028,7 +1064,16 @@ export class GameCore {
       this.mechanicGuide = null;
       this.focusedSwitchPair = null;
       this.focusedLinkGroup = null;
+      this.switchPulseArcs = [];
       this.prevPitLeaks = new Set(this.session.circuit.pitLeaks ?? []);
+      this.prevMixedCells = new Set(this.session.circuit.mixed ?? []);
+      this.prevLitSwitches = new Set(this.session.circuit.litSwitches ?? []);
+      this.catShockKind = null;
+      this.catShockTtl = 0;
+      this.catShockCell = null;
+      this.unlockedMilestoneCard = null;
+      this.unlockedDailyResidentCard = null;
+      this.milestoneCardModal = null;
       this.winSurgeTtl = 0;
       this.pulseToolHint = null;
       this.pulseToolHintTtl = 0;
@@ -1151,9 +1196,11 @@ export class GameCore {
       const leaks = this.session.circuit.pitLeaks;
       if (leaks && leaks.size > 0) {
         let newlyLeaked = false;
+        let firstLeakCell: number | null = null;
         for (const pitIdx of leaks) {
           if (!this.prevPitLeaks.has(pitIdx)) {
             newlyLeaked = true;
+            if (firstLeakCell === null) firstLeakCell = pitIdx;
             this.spawnRing(pitIdx, '#ef4444', 0.44);
             this.spawnCellBurst(pitIdx, 8, ['#ef4444', '#fde047', '#38bdf8'], 'spark', 2.0);
           }
@@ -1162,15 +1209,129 @@ export class GameCore {
           this.spawnSeamSparks(wireIdx, pitIdx, 4);
         }
         if (newlyLeaked) {
+          this.catShockKind = 'leak';
+          this.catShockTtl = 2.4;
+          this.catShockCell = firstLeakCell;
+          this.catPose = 'idle';
+          this.catPoseTtl = 0;
+          if (!this.session.progress.reducedMotion) {
+            this.shakeTtl = Math.max(this.shakeTtl, 0.22);
+          }
+          this.adapter.vibrateLight?.();
           this.play('locked');
           this.showToast(this.t('pitLeakToast'));
-          if (this.catBubbleTtl <= 0.3) {
-            this.showCatSpeech(this.t('pitLeakSpeech'), 'salute', 3.6);
-          }
+          this.showCatSpeech(this.t('pitLeakSpeech'), 'idle', 3.8);
         }
         this.prevPitLeaks = new Set(leaks);
       } else {
         this.prevPitLeaks.clear();
+      }
+
+      const mixed = this.session.circuit.mixed;
+      if (mixed && mixed.size > 0) {
+        let newlyMixed = false;
+        let firstMixedCell: number | null = null;
+        for (const mixIdx of mixed) {
+          if (!this.prevMixedCells.has(mixIdx)) {
+            newlyMixed = true;
+            if (firstMixedCell === null) firstMixedCell = mixIdx;
+            this.spawnRing(mixIdx, '#c084fc', 0.46);
+            this.spawnCellBurst(mixIdx, 10, ['#c084fc', '#f43f5e', '#fde047'], 'spark', 2.2);
+          }
+        }
+        if (newlyMixed) {
+          this.catShockKind = 'mix';
+          this.catShockTtl = 2.4;
+          this.catShockCell = firstMixedCell;
+          this.catPose = 'idle';
+          this.catPoseTtl = 0;
+          if (!this.session.progress.reducedMotion) {
+            this.shakeTtl = Math.max(this.shakeTtl, 0.22);
+          }
+          this.adapter.vibrateLight?.();
+          this.play('locked');
+          this.showToast(this.t('colorMixToast'));
+          this.showCatSpeech(this.t('colorMixSpeech'), 'idle', 3.8);
+        }
+        this.prevMixedCells = new Set(mixed);
+      } else {
+        this.prevMixedCells.clear();
+      }
+
+      if ((!leaks || leaks.size === 0) && (!mixed || mixed.size === 0)) {
+        this.catShockKind = null;
+        this.catShockTtl = 0;
+        this.catShockCell = null;
+      }
+
+      const litSw = this.session.circuit.litSwitches ?? new Set<number>();
+      const tiles = this.session.level.tiles;
+      const hasSwitchMechanism = tiles.some((t) => t.switchId !== undefined || t.gateId !== undefined);
+      if (hasSwitchMechanism) {
+        let newlyOpenedPair = false;
+        for (const id of litSw) {
+          if (this.prevLitSwitches.has(id)) continue;
+          newlyOpenedPair = true;
+          const switchCells: number[] = [];
+          const gateCells: number[] = [];
+          tiles.forEach((t, idx) => {
+            if (t.switchId === id) switchCells.push(idx);
+            if (t.gateId === id) gateCells.push(idx);
+          });
+          if (switchCells.length > 0 && gateCells.length > 0) {
+            this.focusedSwitchPair = { id, originCell: switchCells[0], ttl: 2.2, maxTtl: 2.2 };
+            for (const sCell of switchCells) {
+              this.spawnRing(sCell, '#fde047', 0.36);
+              for (const gCell of gateCells) {
+                this.switchPulseArcs.push({
+                  fromCell: sCell,
+                  toCell: gCell,
+                  pairId: id,
+                  elapsed: 0,
+                  duration: 0.55,
+                  opened: true,
+                });
+                this.flashes.push({ cell: gCell, color: '#34d399', ttl: 0.48, maxTtl: 0.48 });
+                this.tilePopAt[gCell] = this.clockMs;
+                this.spawnRing(gCell, '#34d399', 0.5);
+                this.spawnCellBurst(gCell, 10, ['#34d399', '#fde047', '#ffffff'], 'spark', 2.2);
+              }
+            }
+            if (!change.newlyLit?.length) {
+              this.play('spark');
+            }
+            this.adapter.vibrateLight?.();
+            this.showToast(this.t('switchOpenedToast', { id }));
+          }
+        }
+        if (!newlyOpenedPair && change.type === 'rotate' && change.cell !== undefined) {
+          const rotCell = change.cell;
+          const size = this.session.level.size;
+          const rotTile = tiles[rotCell];
+          if (rotTile && this.session.circuit.powered.has(rotCell)) {
+            const { outMask } = tilePorts(rotTile, this.session.rotations[rotCell]);
+            const rx = rotCell % size;
+            const ry = Math.floor(rotCell / size);
+            for (const dir of DIRECTIONS) {
+              if ((outMask & dir.bit) === 0) continue;
+              const nx = rx + dir.dx;
+              const ny = ry + dir.dy;
+              if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+              const gIdx = ny * size + nx;
+              const gTile = tiles[gIdx];
+              if (gTile?.gateId !== undefined && !litSw.has(gTile.gateId)) {
+                this.focusedSwitchPair = { id: gTile.gateId, originCell: gIdx, ttl: 2.4, maxTtl: 2.4 };
+                this.flashes.push({ cell: gIdx, color: '#f59e0b', ttl: 0.42, maxTtl: 0.42 });
+                this.spawnRing(gIdx, '#f59e0b', 0.36);
+                this.showToast(this.t('switchBlockedToast', { id: gTile.gateId }));
+                break;
+              }
+            }
+          }
+        }
+        this.prevLitSwitches = new Set(litSw);
+      } else {
+        this.prevLitSwitches.clear();
       }
     }
 
@@ -1218,6 +1379,10 @@ export class GameCore {
     }
 
     if (change.type === 'win') {
+      this.catShockKind = null;
+      this.catShockTtl = 0;
+      this.catShockCell = null;
+      this.prevMixedCells.clear();
       this.focusedSwitchPair = null;
       this.focusedLinkGroup = null;
       if (!this.session.progress.reducedMotion) {
@@ -1330,6 +1495,7 @@ export class GameCore {
           const reqs = this.getDailyTownRequests();
           const req = reqs[stageIdx];
           if (req) {
+            const hadResidentBefore = this.session.progress.townOrderLog.some((item) => item.requestId === req.id);
             const logged = this.session.recordTownOrderLog({
               day: today,
               stage: stageIdx,
@@ -1338,6 +1504,9 @@ export class GameCore {
               shards: stage3Shards,
               weather: this.getWeatherState().weather,
             });
+            if (!hadResidentBefore && logged) {
+              this.unlockedDailyResidentCard = req;
+            }
             if (logged) {
               this.pendingOrderEnergyTransfer = true;
               this.triggerLightShake(0.15, true);
@@ -1417,7 +1586,8 @@ export class GameCore {
           powerReward: calculateCampaignStageReward(this.session.earned, this.firstClearBeforeWin, weatherBonusPct),
           firstClear3Star: this.firstClearBeforeWin && this.session.earned === 3,
         });
-        this.runCoinsEarned = Math.round(mods.powerReward * this.prestigePowerMultiplier());
+        const feederBonus = this.session.progress.house.includes('feeder') ? 5 : 0;
+        this.runCoinsEarned = Math.round(mods.powerReward * this.prestigePowerMultiplier()) + feederBonus;
         this.session.addCoins(this.runCoinsEarned);
         if (this.firstClearBeforeWin && this.session.earned === 3) {
           const milestoneShard = (this.session.levelIndex + 1) % 3 === 0 ? 1 : 0;
@@ -1428,6 +1598,11 @@ export class GameCore {
           }
         }
         this.checkStarterPowerGrant();
+        if (this.firstClearBeforeWin) {
+          const nextCleared = campaignClearedCount(this.session.progress.stars);
+          const prevCleared = Math.max(0, nextCleared - 1);
+          this.unlockedMilestoneCard = crossedCampaignMilestone(prevCleared, nextCleared);
+        }
       }
       if (this.session.mode !== 'custom') {
         this.session.recordWeeklyWin(this.session.mode, this.adapter.getDayKey());
@@ -1448,6 +1623,10 @@ export class GameCore {
     }
 
     if (change.type === 'lose') {
+      this.catShockKind = null;
+      this.catShockTtl = 0;
+      this.catShockCell = null;
+      this.prevMixedCells.clear();
       this.focusedSwitchPair = null;
       this.focusedLinkGroup = null;
       this.play('locked');
@@ -1641,6 +1820,78 @@ export class GameCore {
         request: getTownRequestById(entry.requestId),
       })),
     };
+  }
+
+  getCatShockKind(): CatShockKind | null {
+    return this.catShockTtl > 0 ? this.catShockKind : null;
+  }
+
+  getCampaignMilestoneProgress(): CampaignMilestoneProgress {
+    return campaignMilestoneProgress(this.session.progress.stars);
+  }
+
+  getUnlockedCampaignMilestones(): CampaignMilestoneDef[] {
+    return unlockedCampaignMilestones(this.session.progress.stars);
+  }
+
+  openMilestonePostcardModal(): void {
+    const ms = this.unlockedMilestoneCard;
+    if (ms) {
+      this.openSpecificMilestoneModal(ms);
+      return;
+    }
+    const req = this.unlockedDailyResidentCard;
+    if (req) {
+      this.play('select');
+      this.milestoneCardModal = {
+        title: `新邻里明信片 · ${req.title}`,
+        badge: '今日首发援助感谢卡',
+        district: req.district,
+        residentId: req.id,
+        residentName: req.resident,
+        quote: req.thankYou,
+        footer: `已收录至【小镇来电 › 镇民图鉴】`,
+      };
+    }
+  }
+
+  openSpecificMilestoneModal(ms: CampaignMilestoneDef): void {
+    this.play('select');
+    this.milestoneCardModal = {
+      title: ms.cardTitle,
+      badge: `L${ms.targetLevels} 里程碑 · ${ms.title}`,
+      district: ms.district,
+      residentId: ms.residentId,
+      residentName: ms.residentName,
+      quote: ms.quote,
+      footer: ms.unlockLabel,
+    };
+  }
+
+  closeMilestoneModal(): void {
+    this.play('select');
+    this.milestoneCardModal = null;
+  }
+
+  openAlbumFromMilestone(): void {
+    const targetResidentId = this.milestoneCardModal?.residentId ?? null;
+    this.milestoneCardModal = null;
+    const cleared = campaignClearedCount(this.session.progress.stars);
+    if (cleared >= WORKSHOP_UNLOCK_LEVEL) {
+      this.play('select');
+      this.markDisclosureSeen('daily');
+      const today = this.adapter.getDayKey();
+      this.session.refreshDailyChallenge(today);
+      this.session.refreshDailyBox(today);
+      this.dailySection = 'log';
+      this.dailyOrderTab = 'log';
+      this.dailyLogSubTab = 'album';
+      this.selectedResidentId = targetResidentId;
+      this.dailyLogScrollY = 0;
+      this.session.setOverlay('daily');
+      return;
+    }
+    this.openProgress('achievements');
   }
 
   triggerWeeklyProgressAnimation(): void {
@@ -2758,6 +3009,9 @@ export class GameCore {
     if (b.extraSteps > 0 && (mode === 'daily' || mode === 'endless')) {
       labels.push(this.t('feedExtraSteps', { n: b.extraSteps }));
     }
+    if (this.session.progress.house.includes('feeder') && mode === 'campaign') {
+      labels.push(this.t('feedCampaignBonus', { n: 5 }));
+    }
     if (b.extraTools > 0 && (mode === 'campaign' || mode === 'daily' || mode === 'endless')) {
       labels.push(this.t('feedExtraTools', { n: b.extraTools }));
     }
@@ -3056,6 +3310,11 @@ export class GameCore {
       this.focusedSwitchPair.ttl = Math.max(0, this.focusedSwitchPair.ttl - dt);
       if (this.focusedSwitchPair.ttl === 0) this.focusedSwitchPair = null;
     }
+    if (this.switchPulseArcs.length > 0) {
+      this.switchPulseArcs = this.switchPulseArcs
+        .map((arc) => ({ ...arc, elapsed: arc.elapsed + dt }))
+        .filter((arc) => arc.elapsed < arc.duration);
+    }
     if (this.focusedLinkGroup) {
       this.focusedLinkGroup.ttl = Math.max(0, this.focusedLinkGroup.ttl - dt);
       if (this.focusedLinkGroup.ttl === 0) this.focusedLinkGroup = null;
@@ -3322,6 +3581,13 @@ export class GameCore {
       this.catBubbleTtl = Math.max(0, this.catBubbleTtl - dt);
       if (this.catBubbleTtl === 0) {
         this.dismissCatSpeech();
+      }
+    }
+    if (this.catShockTtl > 0) {
+      this.catShockTtl = Math.max(0, this.catShockTtl - dt);
+      if (this.catShockTtl === 0) {
+        this.catShockKind = null;
+        this.catShockCell = null;
       }
     }
     if (this.catPoseTtl > 0) {
