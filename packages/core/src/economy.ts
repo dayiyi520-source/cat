@@ -154,10 +154,10 @@ export const ECONOMY_COSTS = {
     wave: exponentialCost(ECONOMY_CURVES.poses.base, ECONOMY_CURVES.poses.growthRate, 2, ECONOMY_CURVES.poses.step),
   },
   bulbs: {
-    sunlight: { costCoins: 0, starThreshold: 0 },
-    mint: { costCoins: exponentialCost(ECONOMY_CURVES.bulbs.base, ECONOMY_CURVES.bulbs.growthRate, 1, ECONOMY_CURVES.bulbs.step), starThreshold: 15 },
-    ocean: { costCoins: exponentialCost(ECONOMY_CURVES.bulbs.base, ECONOMY_CURVES.bulbs.growthRate, 2, ECONOMY_CURVES.bulbs.step), starThreshold: 25 },
-    rose: { costCoins: exponentialCost(ECONOMY_CURVES.bulbs.base, ECONOMY_CURVES.bulbs.growthRate, 3, ECONOMY_CURVES.bulbs.step), starThreshold: 40 },
+    sunlight: { costCoins: 0, unlockLevel: 0 },
+    mint: { costCoins: exponentialCost(ECONOMY_CURVES.bulbs.base, ECONOMY_CURVES.bulbs.growthRate, 1, ECONOMY_CURVES.bulbs.step), unlockLevel: 15 },
+    ocean: { costCoins: exponentialCost(ECONOMY_CURVES.bulbs.base, ECONOMY_CURVES.bulbs.growthRate, 2, ECONOMY_CURVES.bulbs.step), unlockLevel: 25 },
+    rose: { costCoins: exponentialCost(ECONOMY_CURVES.bulbs.base, ECONOMY_CURVES.bulbs.growthRate, 3, ECONOMY_CURVES.bulbs.step), unlockLevel: 40 },
   },
   tools: {
     drill: 80,

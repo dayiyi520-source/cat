@@ -9353,17 +9353,33 @@ export class CanvasRenderer {
         ctx.textAlign = 'center';
         ctx.fillText(`${core.skinName(skin.id)}`, cx + cw / 2, cy + 106);
 
-        ctx.fillStyle = selected ? '#d97706' : unlocked ? '#2563eb' : canBuy ? '#8c5c19' : '#94a3b8';
-        ctx.font = `800 11px ${FONT_FAMILY}`;
+        ctx.fillStyle = selected ? '#d97706' : unlocked ? '#2563eb' : canBuy ? '#8c5c19' : '#64748b';
+        ctx.font = `800 10.5px ${FONT_FAMILY}`;
         ctx.fillText(
           unlocked
             ? (selected ? `${core.t('selected')}` : core.t('equip'))
-            : `${skin.costCoins} · ${skin.cost}`,
-          cx + cw / 2, cy + 129, cw - 14,
+            : core.t('skinUnlockTag', { count: skin.unlockLevel, coins: skin.costCoins }),
+          cx + cw / 2, cy + 129, cw - 12,
         );
-        if (canBuy) {
-          core.addRegion({ id: `ws-skin-${skin.id}`, x: cx, y: cy, w: cw, h: ch, clipY: bodyY, clipH: bodyH, cursor: 'pointer', onTap: () => { core.play('select'); core.session.buyOrEquipSkin(skin.id); } });
-        }
+        core.addRegion({
+          id: `ws-skin-${skin.id}`,
+          x: cx,
+          y: cy,
+          w: cw,
+          h: ch,
+          clipY: bodyY,
+          clipH: bodyH,
+          cursor: 'pointer',
+          onTap: () => {
+            if (!canBuy) {
+              core.play('select');
+              core.showToast(core.t('skinLockedToast', { count: skin.unlockLevel, coins: skin.costCoins }));
+              return;
+            }
+            core.play('select');
+            core.session.buyOrEquipSkin(skin.id);
+          },
+        });
       });
       totalH = 2 * (ch + 10);
     } else if (core.workshopTab === 'gear') {

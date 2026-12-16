@@ -8,10 +8,10 @@ import type { WeatherPreset } from './weather';
 
 export const SAVE_KEY = 'circuit-craftsman-save-v1';
 export const SKINS = [
-  { id: 'sunlight', name: '暖阳', cost: ECONOMY_COSTS.bulbs.sunlight.starThreshold, costCoins: ECONOMY_COSTS.bulbs.sunlight.costCoins, color: '#ffd968', hue: 0 },
-  { id: 'mint', name: '薄荷', cost: ECONOMY_COSTS.bulbs.mint.starThreshold, costCoins: ECONOMY_COSTS.bulbs.mint.costCoins, color: '#8be3b7', hue: 110 },
-  { id: 'ocean', name: '海蓝', cost: ECONOMY_COSTS.bulbs.ocean.starThreshold, costCoins: ECONOMY_COSTS.bulbs.ocean.costCoins, color: '#7ddcf4', hue: 160 },
-  { id: 'rose', name: '玫瑰', cost: ECONOMY_COSTS.bulbs.rose.starThreshold, costCoins: ECONOMY_COSTS.bulbs.rose.costCoins, color: '#f5a3be', hue: 300 },
+  { id: 'sunlight', name: '暖阳', unlockLevel: ECONOMY_COSTS.bulbs.sunlight.unlockLevel, costCoins: ECONOMY_COSTS.bulbs.sunlight.costCoins, color: '#ffd968', hue: 0 },
+  { id: 'mint', name: '薄荷', unlockLevel: ECONOMY_COSTS.bulbs.mint.unlockLevel, costCoins: ECONOMY_COSTS.bulbs.mint.costCoins, color: '#8be3b7', hue: 110 },
+  { id: 'ocean', name: '海蓝', unlockLevel: ECONOMY_COSTS.bulbs.ocean.unlockLevel, costCoins: ECONOMY_COSTS.bulbs.ocean.costCoins, color: '#7ddcf4', hue: 160 },
+  { id: 'rose', name: '玫瑰', unlockLevel: ECONOMY_COSTS.bulbs.rose.unlockLevel, costCoins: ECONOMY_COSTS.bulbs.rose.costCoins, color: '#f5a3be', hue: 300 },
 ] as const;
 
 export const TOOLS: readonly { id: ToolKind; costCoins: number }[] = [
@@ -233,7 +233,10 @@ export function isItemUnlocked(progress: Progress, key: string, costCoins: numbe
 }
 
 export function isSkinUnlocked(progress: Progress, skin: (typeof SKINS)[number]): boolean {
-  return skin.cost === 0 || progress.unlockedItems.includes(`skin:${skin.id}`) || progress.unlocked > skin.cost;
+  return skin.unlockLevel === 0
+    || progress.unlockedItems.includes(`skin:${skin.id}`)
+    || progress.unlocked > skin.unlockLevel
+    || progress.stars.filter((stars) => stars > 0).length >= skin.unlockLevel;
 }
 
 export function calendarDayDiff(fromDay: string, toDay: string): number {
@@ -597,7 +600,7 @@ export function parseProgress(raw: string | null): Progress {
         ...CAT_ACCESSORIES.filter((a) => a.costCoins > 0).map((a) => `acc:${a.id}`),
         ...CAT_OUTFITS.filter((o) => o.costCoins > 0 || Boolean(o.exclusive)).map((o) => `outfit:${o.id}`),
         ...CAT_POSES.filter((p) => p.costCoins > 0).map((p) => `pose:${p.id}`),
-        ...SKINS.filter((s) => s.cost > 0).map((s) => `skin:${s.id}`),
+        ...SKINS.filter((s) => s.unlockLevel > 0).map((s) => `skin:${s.id}`),
       ]);
       const filtered = (data.unlockedItems as unknown[]).filter((item): item is string => typeof item === 'string' && validIds.has(item));
       base.unlockedItems = Array.from(new Set<string>(filtered));

@@ -3862,6 +3862,30 @@ test('Phase 3 delivers cat electric-shock / color-mix animations, live milestone
   drawnText.length = 0;
   assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 900));
   assert(drawnText.includes('混接短路'), 'Board renders Orange Cat dual-color shock vignette');
+
+  // 5. Bulb skins unlock cleanly on unified campaign level milestones (15/25/40) rather than star thresholds
+  const skinGame = new GameCore(mockAdapter);
+  skinGame.ready = true;
+  skinGame.session.progress.unlocked = 6;
+  skinGame.session.progress.stars = Array.from({ length: 80 }, () => 0);
+  for (let i = 0; i < 6; i++) skinGame.session.progress.stars[i] = 3; // 18 stars >= 15, only 6 levels cleared
+  assert.equal(skinGame.hasUnlockedSkin('mint'), false, '18 stars at L6 does not unlock mint early; progression follows level nodes');
+  skinGame.openWorkshop('bulbs');
+  drawnText.length = 0;
+  regions.clear();
+  const origAdd2 = skinGame.addRegion.bind(skinGame);
+  skinGame.addRegion = (r) => { regions.set(r.id, r); origAdd2(r); };
+  uiRenderer.render(ctx, skinGame, res, 950);
+  assert(drawnText.some((t) => t.includes('第15关 · ')), 'Workshop bulb card displays campaign level unlock requirement');
+  regions.get('ws-skin-mint')?.onTap();
+  assert(skinGame.toastText.includes('通关第 15 关'), 'Tapping locked bulb card without enough coins explains level unlock');
+
+  for (let i = 0; i < 15; i++) skinGame.session.progress.stars[i] = 1; // 15 levels cleared with only 15 stars
+  assert.equal(skinGame.hasUnlockedSkin('mint'), true, 'Clearing L15 unlocks mint bulb skin');
+  for (let i = 0; i < 25; i++) skinGame.session.progress.stars[i] = 1;
+  assert.equal(skinGame.hasUnlockedSkin('ocean'), true, 'Clearing L25 unlocks ocean bulb skin');
+  for (let i = 0; i < 40; i++) skinGame.session.progress.stars[i] = 1;
+  assert.equal(skinGame.hasUnlockedSkin('rose'), true, 'Clearing L40 unlocks rose bulb skin');
 });
 
 

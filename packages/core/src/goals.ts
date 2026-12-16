@@ -244,7 +244,7 @@ export const CAMPAIGN_MILESTONES: readonly CampaignMilestoneDef[] = [
     residentId: 'bakery-oven',
     residentName: '面包坊三花猫',
     quote: '“叮！顺着流向稳定供电，黄油可颂香飘满街，街区总闸就在眼前啦！”',
-    unlockLabel: '冲刺街区总闸 L20 倒计时',
+    unlockLabel: '解锁「翡翠棱镜泡」灯效 · 冲刺总闸 L20',
   },
   {
     id: 'ms_20',
@@ -266,7 +266,7 @@ export const CAMPAIGN_MILESTONES: readonly CampaignMilestoneDef[] = [
     residentId: 'bookshop-desk',
     residentName: '旧书店暹罗猫',
     quote: '“翻开电工道具箱真是太爽快啦！岩层、水坑和锁块都成了最趁手的解题机关～”',
-    unlockLabel: '道具连携熟手 · 前方双色合流',
+    unlockLabel: '解锁「深海星灯泡」灯效 · 前方双色合流',
   },
   {
     id: 'ms_30',
@@ -288,7 +288,7 @@ export const CAMPAIGN_MILESTONES: readonly CampaignMilestoneDef[] = [
     residentId: 'rooftop-stars',
     residentName: '天台奶牛猫',
     quote: '“校园 40 站全部完工！海风车站的末班猫猫列车已经在鸣笛招手啦～”',
-    unlockLabel: '校园全亮 · 奔赴海风车站',
+    unlockLabel: '解锁「樱落心霓虹」灯效 · 奔赴海风车站',
   },
   {
     id: 'ms_50',

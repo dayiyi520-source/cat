@@ -231,15 +231,15 @@ test('each authored board also produces a hint from a different current orientat
   }
 });
 
-test('cosmetic thresholds survive serialization and cannot spend unavailable stars', () => {
+test('bulb skin level unlock thresholds survive serialization and enforce campaign progress', () => {
   for (const skin of SKINS) {
-    for (const points of skin.cost === 0 ? [0] : [skin.cost - 1, skin.cost]) {
+    for (const levels of skin.unlockLevel === 0 ? [0] : [skin.unlockLevel - 1, skin.unlockLevel]) {
       const progress = unlocked();
-      progress.unlocked = points + 1;
+      progress.unlocked = levels + 1;
       const session = new GameSession(progress);
-      assert.equal(session.setSkin(skin.id), points >= skin.cost);
+      assert.equal(session.setSkin(skin.id), levels >= skin.unlockLevel);
       const restored = parseProgress(JSON.stringify(session.progress));
-      assert.equal(restored.skin, points >= skin.cost ? skin.id : 'sunlight');
+      assert.equal(restored.skin, levels >= skin.unlockLevel ? skin.id : 'sunlight');
     }
   }
 });
