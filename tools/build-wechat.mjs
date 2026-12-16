@@ -153,9 +153,19 @@ for (const pkg of Object.keys(subpackages)) {
 }
 const mainTotal = totalAll - subTotal;
 const mb = (n) => `${(n / 1024 / 1024).toFixed(2)} MB`;
+const warnLimit = 3.5 * 1024 * 1024;
+const hardLimit = 4 * 1024 * 1024;
 console.log(`game.js   ${mb(jsSize)}`);
 console.log(`assets    ${mb(mainTotal - jsSize)} (main)`);
 console.log(`subpkgs   ${mb(subTotal)}`);
-console.log(`main      ${mb(mainTotal)}${mainTotal > 4 * 1024 * 1024 ? '  ⚠ over 4 MB main package' : '  ok (<= 4 MB)'}`);
+console.log(
+  `main      ${mb(mainTotal)}${
+    mainTotal > hardLimit
+      ? '  ⚠ over 4 MB main package'
+      : mainTotal > warnLimit
+        ? '  ⚠ approaching 4 MB limit (> 3.50 MB)'
+        : '  ok (<= 3.50 MB)'
+  }`,
+);
 console.log(`output    ${path.relative(root, out)}/`);
-if (mainTotal > 4 * 1024 * 1024) process.exitCode = 1;
+if (mainTotal > hardLimit) process.exitCode = 1;

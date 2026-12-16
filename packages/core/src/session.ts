@@ -3,7 +3,7 @@ import { canRotateTile, evaluate, linkedCells, score, threeStarPar, tilePorts } 
 import type { Circuit, Level, ToolKind } from './rules';
 import {
   calendarDayDiff, CAT_ACCESSORIES, CAT_OUTFITS, CAT_POSES, isItemUnlocked, isSkinUnlocked, refreshDaily,
-  refreshDailyChallenge, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, totalStars, weekStartKey,
+  refreshDailyChallenge, SKINS, SMELTER_FALLBACK_SHARD_COST, SMELTER_RECIPES, TOOLS, weekStartKey,
 } from './save';
 import type { ArenaRecordEntry, CatPoseId, FriendChallengeRecord, Progress, SmelterRecipe, TownOrderLogEntry } from './save';
 import type { Hint } from './hint';

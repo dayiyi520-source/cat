@@ -198,7 +198,6 @@ function computeKinematics(
   const perkBell = !reducedMotion && pose === 'idle' && !toolAction && !activeShock ? smoothBell(cycle, 1.8, 3.8) : 0;
   const bounceBell = !reducedMotion && pose === 'idle' && !toolAction && !activeShock ? smoothBell(cycle, 4.9, 6.5) : 0;
   const glanceBell = !reducedMotion && pose === 'idle' && !toolAction && !activeShock ? smoothBell(cycle, 7.8, 9.8) : 0;
-  const doubleBounce = bounceBell * (0.5 - 0.5 * Math.cos(((cycle - 4.9) / 1.6) * Math.PI * 4));
   const glanceWave = glanceBell * Math.sin(((cycle - 7.8) / 2.0) * Math.PI * 2);
 
   let bodyBob = activeShock
