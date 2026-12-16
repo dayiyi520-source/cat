@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { ART_FILES } from '../apps/web/src/art-files';
-import { artBytes, webpInfo } from './image';
+import { artBytes, jpegInfo, pngInfo, webpInfo } from './image';
 
 const manifest = JSON.parse(readFileSync(new URL('../public/art/circuit-craftsman/manifest.json', import.meta.url), 'utf8'));
 
@@ -24,18 +24,25 @@ test('all runtime artwork has matching dimensions and hashes', () => {
           assert(width > 0 && height > 0, id);
           return { width, height };
         })()
-      : webpInfo(bytes);
+      : file.endsWith('.png')
+        ? pngInfo(bytes)
+        : /\.(jpe?g)$/i.test(file)
+          ? jpegInfo(bytes)
+          : webpInfo(bytes);
     const entry = manifest.assets.find((asset: any) => asset.id === id);
     assert(entry, id);
     assert.equal(entry.file, file, id);
     assert.deepEqual([info.width, info.height], [entry.width, entry.height], id);
     assert.equal(entry.bytes, bytes.length, id);
     assert.equal(createHash('sha256').update(bytes).digest('hex'), entry.sha256, id);
-    if (!file.endsWith('.svg') && !id.startsWith('background-')) {
+    if (file.endsWith('.webp') && !id.startsWith('background-')) {
       assert.equal(info.mode, 'lossless', id);
       assert.equal(entry.compression.mode, 'lossless', id);
       assert.equal(entry.compression.alphaChangedPixels, 0, id);
       assert.equal(entry.compression.visibleRgbChangedPixels, 0, id);
+    } else if (file.endsWith('.png')) {
+      assert.equal(info.mode, 'lossless', id);
+      assert.equal(entry.compression.mode, 'lossless', id);
     }
   }
 });

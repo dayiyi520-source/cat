@@ -32,6 +32,44 @@ export function webpInfo(bytes: Buffer): { width: number; height: number; mode: 
   throw new Error('WebP pixel stream is missing');
 }
 
+export function pngInfo(bytes: Buffer): { width: number; height: number; mode: 'lossless' } {
+  assert.deepEqual([...bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'PNG signature');
+  assert.equal(bytes.subarray(12, 16).toString(), 'IHDR', 'PNG IHDR chunk');
+  return {
+    width: bytes.readUInt32BE(16),
+    height: bytes.readUInt32BE(20),
+    mode: 'lossless',
+  };
+}
+
+export function jpegInfo(bytes: Buffer): { width: number; height: number; mode: 'lossy' } {
+  assert.equal(bytes[0], 0xff, 'JPEG SOI byte 0');
+  assert.equal(bytes[1], 0xd8, 'JPEG SOI byte 1');
+  let offset = 2;
+  while (offset + 4 <= bytes.length) {
+    if (bytes[offset] !== 0xff) {
+      offset++;
+      continue;
+    }
+    const marker = bytes[offset + 1];
+    if (marker === 0xd9 || marker === 0xda) break;
+    if (marker === 0x00 || (marker >= 0xd0 && marker <= 0xd8)) {
+      offset += 2;
+      continue;
+    }
+    const len = bytes.readUInt16BE(offset + 2);
+    if (marker >= 0xc0 && marker <= 0xc3) {
+      return {
+        height: bytes.readUInt16BE(offset + 5),
+        width: bytes.readUInt16BE(offset + 7),
+        mode: 'lossy',
+      };
+    }
+    offset += 2 + len;
+  }
+  throw new Error('JPEG SOF frame dimensions missing');
+}
+
 export const pixelTestOptions = {
   skip: spawnSync('ffmpeg', ['-version']).status === 0 ? false : 'ffmpeg is required for decoded-pixel regression; header and hash tests always run',
 };

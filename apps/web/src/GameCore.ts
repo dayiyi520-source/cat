@@ -2470,15 +2470,15 @@ export class GameCore {
 
   getHouseAtticAnchor(id: string): { x: number; y: number } {
     switch (id) {
-      case 'feeder': return { x: 312, y: 432 };
-      case 'post': return { x: 64, y: 422 };
-      case 'lamp': return { x: 66, y: 324 };
-      case 'pinwheel': return { x: 314, y: 304 };
-      case 'cushion': return { x: 187, y: 440 };
-      case 'shelf': return { x: 46, y: 246 };
-      case 'flywheel': return { x: 112, y: 292 };
-      case 'collector': return { x: 256, y: 292 };
-      default: return { x: 187, y: 380 };
+      case 'feeder': return { x: 321, y: 406 };
+      case 'post': return { x: 76, y: 402 };
+      case 'lamp': return { x: 38, y: 318 };
+      case 'pinwheel': return { x: 331, y: 320 };
+      case 'cushion': return { x: 255, y: 428 };
+      case 'shelf': return { x: 44, y: 210 };
+      case 'flywheel': return { x: 96, y: 252 };
+      case 'collector': return { x: 244, y: 252 };
+      default: return { x: 187, y: 372 };
     }
   }
 
@@ -3232,7 +3232,9 @@ export class GameCore {
   }
 
   currentHomePose(): CatPoseId {
-    if (this.session.screen === 'home' && this.catPoseTtl > 0) return this.catPose;
+    if (this.session.screen === 'home') {
+      return this.catPoseTtl > 0 ? this.catPose : 'idle';
+    }
     const poses = this.getUnlockedHomePoses();
     return poses[this.homePoseIndex % poses.length] ?? 'idle';
   }
@@ -3592,8 +3594,12 @@ export class GameCore {
     }
     if (this.catPoseTtl > 0) {
       this.catPoseTtl = Math.max(0, this.catPoseTtl - dt);
-      if (this.catPoseTtl === 0 && this.session.phase === 'playing') {
-        this.catPose = this.session.hint ? 'salute' : 'idle';
+      if (this.catPoseTtl === 0) {
+        if (this.session.phase === 'playing') {
+          this.catPose = this.session.hint ? 'salute' : 'idle';
+        } else if (this.session.screen === 'home') {
+          this.catPose = 'idle';
+        }
       }
     }
 

@@ -44,11 +44,13 @@ export class CanvasRenderer {
   private vw = LOGICAL_WIDTH;
   private vh = LOGICAL_HEIGHT;
   private vt = SAFE_TOP;
+  private activeRes?: ResourceManager;
 
   render(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number, viewport?: { width: number; height: number; safeTop?: number }): void {
     this.vw = viewport?.width ?? this.vw;
     this.vh = viewport?.height ?? this.vh;
     this.vt = viewport?.safeTop ?? this.vt;
+    this.activeRes = res;
     core.syncViewport(this.vw, this.vh, this.vt);
     core.clearRegions();
     ctx.save();
@@ -64,13 +66,13 @@ export class CanvasRenderer {
       return;
     }
 
-    // 1. Background sky/district art (Home renders its own zero-DOM indoor attic)
+    // 1. Background sky/district art (Home renders its own zero-DOM cream wool-felt room)
     if (core.session.screen !== 'home') {
       this.drawBackdrop(ctx, core, res, timeMs);
     }
 
     // 2. Safe top status clearance (protects against phone bezel / WeChat capsule)
-    this.drawSafeTopBar(ctx);
+    this.drawSafeTopBar(ctx, core.session.screen === 'home');
 
     // 3. Persistent Header on Game / Levels screens (Home uses floating cartoon buttons)
     if (core.session.screen !== 'home') {
@@ -128,11 +130,16 @@ export class CanvasRenderer {
     ctx.fillStyle = '#7dd3fc';
     ctx.font = `900 15px ${FONT_FAMILY}`;
     ctx.fillText(' 本地数据看板（开发）', mx + 16, my + 24);
-    this.fillRoundRect(ctx, mx + mw - 38, my + 10, 26, 26, 13, '#1e40af', '#93c5fd', 1.2);
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `900 13px ${FONT_FAMILY}`;
-    drawUiIcon(ctx, 'close', mx + mw - 25, my + 23.5, 14);
+    const dashCloseTex = this.activeRes?.get('icon-close');
+    if (dashCloseTex) {
+      this.drawAspectImage(ctx, dashCloseTex, mx + mw - 25, my + 22, 26, 26, 111, 112);
+    } else {
+      this.fillRoundRect(ctx, mx + mw - 38, my + 10, 26, 26, 13, '#1e40af', '#93c5fd', 1.2);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `900 13px ${FONT_FAMILY}`;
+      drawUiIcon(ctx, 'close', mx + mw - 25, my + 23.5, 14);
+    }
     core.addRegion({ id: 'dashboard-close', x: mx + mw - 42, y: my + 6, w: 34, h: 34, onTap: () => core.toggleDashboard() });
 
     const install = p.installDay || '-';
@@ -175,14 +182,22 @@ export class CanvasRenderer {
     height = 46,
   ): void {
     const x = centerX - width / 2;
-    this.fillRoundRect(ctx, x, y + 5, width, height, height / 2, '#a33905');
-    const grad = ctx.createLinearGradient(0, y, 0, y + height + 8);
-    grad.addColorStop(0, '#ffa933');
-    grad.addColorStop(1, '#e86610');
-    this.fillRoundRect(ctx, x, y, width, height, height / 2, grad, '#ffffff', 2.2);
-    ctx.textAlign = 'center';
-    ctx.font = `900 15px ${FONT_FAMILY}`;
-    this.drawOutlinedText(ctx, core.t('close'), centerX, y + height / 2 + 1, '#ffffff', '#7d2902', 3);
+    const mintTex = this.activeRes?.get('btn-secondary-mint');
+    if (mintTex) {
+      this.drawNineSlice(ctx, mintTex, 320, 131, x, y - 2, width, height + 5, 64, 34, 64, 36);
+      ctx.textAlign = 'center';
+      ctx.font = `900 15px ${FONT_FAMILY}`;
+      this.drawOutlinedText(ctx, core.t('close'), centerX, y + height / 2 + 1, '#1b4d38', '#f2fbf5', 2.4);
+    } else {
+      this.fillRoundRect(ctx, x, y + 5, width, height, height / 2, '#a33905');
+      const grad = ctx.createLinearGradient(0, y, 0, y + height + 8);
+      grad.addColorStop(0, '#ffa933');
+      grad.addColorStop(1, '#e86610');
+      this.fillRoundRect(ctx, x, y, width, height, height / 2, grad, '#ffffff', 2.2);
+      ctx.textAlign = 'center';
+      ctx.font = `900 15px ${FONT_FAMILY}`;
+      this.drawOutlinedText(ctx, core.t('close'), centerX, y + height / 2 + 1, '#ffffff', '#7d2902', 3);
+    }
     core.addRegion({ id, x: x - 2, y: y - 2, w: width + 4, h: height + 4, onTap: () => core.closeOverlay() });
   }
 
@@ -923,6 +938,150 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
+  private drawTiledPattern(
+    ctx: CanvasRenderingContext2D,
+    tex: CanvasImageSource,
+    tileW: number,
+    tileH: number,
+  ): void {
+    if (tileW <= 0 || tileH <= 0) return;
+    ctx.save();
+    for (let y = 0; y < this.vh; y += tileH) {
+      for (let x = 0; x < this.vw; x += tileW) {
+        ctx.drawImage(tex, x, y, tileW, tileH);
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawNineSlice(
+    ctx: CanvasRenderingContext2D,
+    tex: CanvasImageSource,
+    srcW: number,
+    srcH: number,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    sl: number,
+    st: number,
+    sr: number,
+    sb: number,
+  ): void {
+    const cornerScale = Math.min(1, w / (sl + sr + 16), (h / Math.max(1, srcH)) * 1.15, h / (st + sb + 12));
+    const dl = sl * cornerScale;
+    const dt = st * cornerScale;
+    const dr = sr * cornerScale;
+    const db = sb * cornerScale;
+    const swMid = Math.max(1, srcW - sl - sr);
+    const shMid = Math.max(1, srcH - st - sb);
+    const dwMid = Math.max(0, w - dl - dr);
+    const dhMid = Math.max(0, h - dt - db);
+
+    // Top row
+    ctx.drawImage(tex, 0, 0, sl, st, x, y, dl, dt);
+    if (dwMid > 0) ctx.drawImage(tex, sl, 0, swMid, st, x + dl, y, dwMid, dt);
+    ctx.drawImage(tex, srcW - sr, 0, sr, st, x + w - dr, y, dr, dt);
+    // Middle row
+    if (dhMid > 0) {
+      ctx.drawImage(tex, 0, st, sl, shMid, x, y + dt, dl, dhMid);
+      if (dwMid > 0) ctx.drawImage(tex, sl, st, swMid, shMid, x + dl, y + dt, dwMid, dhMid);
+      ctx.drawImage(tex, srcW - sr, st, sr, shMid, x + w - dr, y + dt, dr, dhMid);
+    }
+    // Bottom row
+    ctx.drawImage(tex, 0, srcH - sb, sl, sb, x, y + h - db, dl, db);
+    if (dwMid > 0) ctx.drawImage(tex, sl, srcH - sb, swMid, sb, x + dl, y + h - db, dwMid, db);
+    ctx.drawImage(tex, srcW - sr, srcH - sb, sr, sb, x + w - dr, y + h - db, dr, db);
+  }
+
+  private drawAspectImage(
+    ctx: CanvasRenderingContext2D,
+    tex: CanvasImageSource,
+    cx: number,
+    cy: number,
+    maxW: number,
+    maxH: number,
+    naturalW: number,
+    naturalH: number,
+  ): void {
+    const scale = Math.min(maxW / Math.max(1, naturalW), maxH / Math.max(1, naturalH));
+    const dw = naturalW * scale;
+    const dh = naturalH * scale;
+    ctx.drawImage(tex, cx - dw / 2, cy - dh / 2, dw, dh);
+  }
+
+  private drawShardBadgeIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number): void {
+    const tex = this.activeRes?.get('icon-shard');
+    if (tex) {
+      this.drawAspectImage(ctx, tex, cx, cy, size + 2, size + 2, 112, 95);
+    } else {
+      drawUiIcon(ctx, 'shard', cx, cy, size);
+    }
+  }
+
+  private drawToolBadgeIcon(
+    ctx: CanvasRenderingContext2D,
+    kind: string,
+    fallbackIcon: UiIconName,
+    cx: number,
+    cy: number,
+    texSize: number,
+    fallbackSize: number,
+  ): void {
+    const spec = kind === 'drill'
+      ? { key: 'icon-tool-drill', nw: 107, nh: 128 }
+      : kind === 'wrench'
+        ? { key: 'icon-tool-wrench', nw: 128, nh: 128 }
+        : kind === 'patch'
+          ? { key: 'icon-tool-patch', nw: 105, nh: 128 }
+          : null;
+    const tex = spec ? this.activeRes?.get(spec.key) : undefined;
+    if (tex && spec) {
+      this.drawAspectImage(ctx, tex, cx, cy, texSize, texSize, spec.nw, spec.nh);
+    } else {
+      drawUiIcon(ctx, fallbackIcon, cx, cy, fallbackSize);
+    }
+  }
+
+  private drawLockBadgeIcon(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    size: number,
+    fallbackOpts?: { fill?: string; stroke?: string; accent?: string },
+  ): void {
+    const tex = this.activeRes?.get('icon-lock');
+    if (tex) {
+      this.drawAspectImage(ctx, tex, cx, cy, size + 2, size + 2, 114, 128);
+    } else {
+      drawUiIcon(ctx, 'lock', cx, cy, size, fallbackOpts);
+    }
+  }
+
+  private drawFeltPillBg(
+    ctx: CanvasRenderingContext2D,
+    key: 'btn-secondary-mint' | 'btn-secondary-blue' | 'btn-disabled-grey',
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+  ): boolean {
+    const tex = this.activeRes?.get(key);
+    if (!tex) return false;
+    this.drawNineSlice(ctx, tex, 320, 131, x - 1, y - 2, w + 2, h + 5, 64, 34, 64, 36);
+    return true;
+  }
+
+  private drawFeltCloseCornerIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, size = 24): void {
+    const tex = this.activeRes?.get('icon-close');
+    if (tex) {
+      this.drawAspectImage(ctx, tex, cx, cy, size, size, 111, 112);
+    } else {
+      this.fillRoundRect(ctx, cx - 13, cy - 13, 26, 26, 8, '#fee2e2', '#ef4444', 1.3);
+      drawUiIcon(ctx, 'close', cx, cy, 13);
+    }
+  }
+
   private drawCatSprite(
     ctx: CanvasRenderingContext2D,
     pose: CatPoseId,
@@ -935,6 +1094,9 @@ export class CanvasRenderer {
     toolAction?: CatToolActionState,
     weatherMood?: CatWeatherMood,
     shockKind?: CatShockKind | null,
+    preferPose = false,
+    animId?: string,
+    reducedMotion = false,
   ): void {
     drawVectorCat(ctx, {
       pose,
@@ -947,180 +1109,151 @@ export class CanvasRenderer {
       toolAction,
       weatherMood,
       shockKind,
+      preferPose,
+      animId,
+      reducedMotion,
+      getTexture: this.activeRes ? (key: string) => this.activeRes!.get(key) : undefined,
     });
   }
 
   private drawLoading(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
     const cx = this.vw / 2;
-    const cy = this.vh * 0.42;
+    const cy = this.vh * 0.40;
     const t = timeMs / 1000;
     const reduced = core.session.progress.reducedMotion;
 
-    // 1. Deep nocturnal twilight sky backdrop matching town power-up theme
-    const sky = ctx.createLinearGradient(0, 0, 0, this.vh);
-    sky.addColorStop(0, '#09172a');
-    sky.addColorStop(0.54, '#132d4e');
-    sky.addColorStop(1, '#1d406b');
-    ctx.fillStyle = sky;
+    // 1. Warm cream wool-felt backdrop (bg-pattern-cream.jpg tiled, solid cream fallback)
+    const cream = ctx.createLinearGradient(0, 0, 0, this.vh);
+    cream.addColorStop(0, '#fdf9ef');
+    cream.addColorStop(0.55, '#faf2df');
+    cream.addColorStop(1, '#f4e6cb');
+    ctx.fillStyle = cream;
     ctx.fillRect(0, 0, this.vw, this.vh);
 
-    // 2. Subtle PCB circuit trace lines & pulsing nodes across the upper sky
-    ctx.save();
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
-    ctx.lineWidth = 1.6;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    const traces: [number, number][][] = [
-      [[18, this.vt + 56], [74, this.vt + 56], [96, this.vt + 82], [96, this.vt + 148]],
-      [[this.vw - 18, this.vt + 72], [this.vw - 76, this.vt + 72], [this.vw - 100, this.vt + 102], [this.vw - 100, this.vt + 168]],
-      [[26, this.vh * 0.52], [68, this.vh * 0.52], [88, this.vh * 0.56]],
-      [[this.vw - 26, this.vh * 0.50], [this.vw - 72, this.vh * 0.50], [this.vw - 92, this.vh * 0.55]],
-    ];
-    for (let i = 0; i < traces.length; i++) {
-      const pts = traces[i];
+    const bgTex = res.get('bg-pattern-cream');
+    if (bgTex) {
+      this.drawTiledPattern(ctx, bgTex, 256, 256);
+      const veil = ctx.createLinearGradient(0, 0, 0, this.vh);
+      veil.addColorStop(0, 'rgba(255, 251, 240, 0.28)');
+      veil.addColorStop(0.6, 'rgba(255, 248, 232, 0.08)');
+      veil.addColorStop(1, 'rgba(245, 226, 192, 0.34)');
+      ctx.fillStyle = veil;
+      ctx.fillRect(0, 0, this.vw, this.vh);
+    }
+
+    // Soft floating warm felt sparkles
+    for (let s = 0; s < 12; s++) {
+      const sx = 24 + ((s * 67) % Math.max(80, this.vw - 48));
+      const sy = this.vt + 36 + ((s * 49) % Math.max(80, Math.floor(this.vh * 0.42)));
+      const alpha = reduced ? 0.5 : 0.25 + 0.45 * Math.abs(Math.sin(t * 1.8 + s * 1.1));
+      ctx.fillStyle = s % 2 === 0 ? `rgba(245, 158, 11, ${alpha.toFixed(2)})` : `rgba(234, 88, 12, ${(alpha * 0.7).toFixed(2)})`;
       ctx.beginPath();
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]);
-      ctx.stroke();
-      const end = pts[pts.length - 1];
-      const pulse = reduced ? 0.8 : 0.45 + 0.55 * Math.abs(Math.sin(t * 2.4 + i * 1.3));
-      ctx.fillStyle = `rgba(253, 224, 71, ${pulse.toFixed(2)})`;
-      ctx.beginPath();
-      ctx.arc(end[0], end[1], 3.2, 0, Math.PI * 2);
+      ctx.arc(sx, sy, s % 3 === 0 ? 2.4 : 1.5, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Twinkling stars in upper sky
-    for (let s = 0; s < 16; s++) {
-      const sx = 20 + ((s * 61) % (this.vw - 40));
-      const sy = this.vt + 24 + ((s * 43) % Math.max(80, Math.floor(this.vh * 0.34)));
-      const alpha = reduced ? 0.65 : 0.35 + 0.65 * Math.abs(Math.sin(t * 1.9 + s * 1.1));
-      ctx.fillStyle = s % 3 === 0 ? `rgba(254, 240, 138, ${alpha.toFixed(2)})` : `rgba(186, 230, 253, ${alpha.toFixed(2)})`;
-      ctx.beginPath();
-      ctx.arc(sx, sy, s % 4 === 0 ? 2.1 : 1.3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-
-    // 3. Illuminated town rooftop silhouette along bottom edge
-    const townBaseY = this.vh;
-    const roofs = [
-      { x: -6, w: 58, h: 96, cols: 2, rows: 3 },
-      { x: 48, w: 54, h: 124, cols: 2, rows: 4 },
-      { x: 98, w: 66, h: 88, cols: 3, rows: 2 },
-      { x: 160, w: 58, h: 112, cols: 2, rows: 3 },
-      { x: 214, w: 64, h: 94, cols: 3, rows: 2 },
-      { x: 274, w: 54, h: 128, cols: 2, rows: 4 },
-      { x: 324, w: 60, h: 100, cols: 2, rows: 3 },
-    ];
-    for (let b = 0; b < roofs.length; b++) {
-      const rf = roofs[b];
-      const rx = (rf.x / 375) * this.vw;
-      const rw = (rf.w / 375) * this.vw;
-      const by = townBaseY - rf.h;
-      ctx.fillStyle = b % 2 === 0 ? '#0b1b30' : '#0f233e';
-      ctx.fillRect(rx, by, rw, rf.h);
-      const padX = Math.max(6, rw * 0.2);
-      const stepX = (rw - padX * 2) / rf.cols;
-      for (let r = 0; r < rf.rows; r++) {
-        for (let c = 0; c < rf.cols; c++) {
-          const lit = ((b + r * 2 + c) % 3) !== 1;
-          ctx.fillStyle = lit ? '#fde68a' : 'rgba(51, 65, 85, 0.45)';
-          ctx.fillRect(rx + padX + c * stepX + 1, by + 14 + r * 18, Math.max(5, stepX - 6), 8);
-        }
-      }
-    }
-
-    // 4. Warm golden spotlight halo & circuit medallion behind Orange the Cat
-    const aura = ctx.createRadialGradient(cx, cy - 16, 12, cx, cy - 16, 128);
-    aura.addColorStop(0, 'rgba(253, 224, 71, 0.38)');
-    aura.addColorStop(0.55, 'rgba(245, 158, 11, 0.14)');
+    // 2. Warm felt halo + knitted cat-bed stage under Orange the Cat
+    const stageY = cy + 44;
+    const aura = ctx.createRadialGradient(cx, cy - 10, 12, cx, cy - 10, 134);
+    aura.addColorStop(0, 'rgba(253, 224, 71, 0.46)');
+    aura.addColorStop(0.55, 'rgba(245, 158, 11, 0.16)');
     aura.addColorStop(1, 'rgba(245, 158, 11, 0)');
     ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.arc(cx, cy - 16, 128, 0, Math.PI * 2);
+    ctx.arc(cx, cy - 10, 134, 0, Math.PI * 2);
     ctx.fill();
 
-    // Glowing ring frame
-    ctx.save();
-    ctx.strokeStyle = 'rgba(253, 224, 71, 0.58)';
-    ctx.lineWidth = 2.4;
-    ctx.setLineDash([10, 6]);
-    ctx.beginPath();
-    ctx.arc(cx, cy - 20, 74, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
+    const bedTex = res.get('cat-bed');
+    if (bedTex) {
+      const bedW = 148;
+      const bedH = Math.round(bedW * (217 / 360));
+      ctx.drawImage(bedTex, cx - bedW / 2, stageY - bedH * 0.56 + 10, bedW, bedH);
+    } else {
+      ctx.fillStyle = '#d9b589';
+      ctx.beginPath();
+      ctx.ellipse(cx, stageY + 5, 62, 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      this.fillRoundRect(ctx, cx - 58, stageY - 12, 116, 26, 13, '#fffaf0', '#dfb56b', 2);
+    }
 
-    // Golden pedestal cushion under Orange
-    const stageY = cy + 44;
-    ctx.fillStyle = '#92400e';
-    ctx.beginPath();
-    ctx.ellipse(cx, stageY + 5, 62, 15, 0, 0, Math.PI * 2);
-    ctx.fill();
-    const pedGrad = ctx.createLinearGradient(cx - 62, stageY - 14, cx + 62, stageY + 14);
-    pedGrad.addColorStop(0, '#ffe885');
-    pedGrad.addColorStop(0.5, '#fbbf24');
-    pedGrad.addColorStop(1, '#d97706');
-    ctx.fillStyle = pedGrad;
-    ctx.strokeStyle = '#fffbeb';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(cx, stageY, 62, 14, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Vector Hero Orange Cat (available immediately on frame 1 before PNGs load)
-    const floatY = reduced ? 0 : Math.sin(t * 3.4) * 3;
+    // Hero Orange Cat (paws grounded on cat-bed, organic breathing from sole pivot)
     const p = core.session.progress;
-    this.drawCatSprite(ctx, 'wave', p.catAccessory, p.catOutfit, cx - 64, stageY - 124 + floatY, 128, timeMs);
+    this.drawCatSprite(
+      ctx,
+      'wave',
+      p.catAccessory,
+      p.catOutfit,
+      cx - 64,
+      stageY - 122,
+      128,
+      timeMs,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      'loading-cat',
+      reduced,
+    );
 
-    // Floating corner star sparks
-    this.drawStarShape(ctx, cx - 68, cy - 58 + floatY * 0.6, 8.5, 3.6, '#fef08a', '#d97706');
-    this.drawStarShape(ctx, cx + 70, cy - 42 - floatY * 0.6, 7, 3, '#38bdf8', '#0284c7');
+    const starBob = reduced ? 0 : Math.sin(t * 2.2) * 2.2;
+    this.drawStarShape(ctx, cx - 68, cy - 52 + starBob, 8, 3.4, '#fef08a', '#d97706');
+    this.drawStarShape(ctx, cx + 70, cy - 38 - starBob, 6.5, 2.8, '#fdba74', '#ea580c');
 
-    // 5. Bold Hero Title Banner & Tagline
-    const titleY = stageY + 46;
-    ctx.textAlign = 'center';
-    ctx.font = `900 28px ${FONT_FAMILY}`;
-    this.drawOutlinedText(ctx, core.t('gameTitle'), cx, titleY, '#fffdf5', '#0b223d', 5);
+    // 3. Handcrafted Wool-Felt Main Logo (logo-main.png with warm outlined title fallback)
+    const logoTex = res.get('logo-main');
+    const titleY = stageY + 56;
+    if (logoTex) {
+      const logoW = Math.min(246, this.vw - 64);
+      const logoH = Math.round(logoW * (199 / 520));
+      ctx.drawImage(logoTex, cx - logoW / 2, stageY + 18, logoW, logoH);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.font = `900 28px ${FONT_FAMILY}`;
+      this.drawOutlinedText(ctx, core.t('gameTitle'), cx, titleY, '#78350f', '#fffbeb', 4.5);
+    }
 
-    this.fillRoundRect(ctx, cx - 114, titleY + 20, 228, 24, 12, 'rgba(15, 34, 58, 0.85)', '#fbbf24', 1.3);
-    drawUiIcon(ctx, 'bolt', cx - 96, titleY + 32, 12);
-    ctx.fillStyle = '#fde68a';
+    const subY = logoTex ? stageY + 18 + Math.round(Math.min(246, this.vw - 64) * (199 / 520)) + 10 : titleY + 24;
+    this.fillRoundRect(ctx, cx - 118, subY, 236, 25, 12.5, 'rgba(255, 250, 238, 0.94)', '#dfb56b', 1.4);
+    const boltTex = res.get('icon-bolt');
+    if (boltTex) {
+      this.drawAspectImage(ctx, boltTex, cx - 98, subY + 12.5, 14, 14, 60, 88);
+    } else {
+      drawUiIcon(ctx, 'bolt', cx - 98, subY + 12.5, 12);
+    }
+    ctx.fillStyle = '#78350f';
     ctx.font = `800 11.5px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
-    ctx.fillText(core.t('splashSubtitle'), cx + 6, titleY + 32.5, 198);
+    ctx.fillText(core.t('splashSubtitle'), cx + 6, subY + 13, 200);
 
-    // 6. Sleek Circuit Loading Progress Bar + Spark Tip
+    // 4. Warm Caramel-Orange Loading Progress Bar + Spark Tip
     const barW = Math.min(236, this.vw - 72);
     const barH = 12;
     const barX = (this.vw - barW) / 2;
-    const barY = titleY + 62;
+    const barY = subY + 42;
     const timePct = core.splashActive
       ? Math.min(1, core.splashElapsedSec / Math.max(0.1, core.splashDurationSec))
       : res.progress;
     const pct = Math.max(0.06, Math.min(1, Math.max(res.progress * 0.45, timePct)));
 
-    this.fillRoundRect(ctx, barX, barY, barW, barH, 6, 'rgba(8, 20, 38, 0.92)', '#38bdf8', 1.4);
+    this.fillRoundRect(ctx, barX, barY, barW, barH, 6, 'rgba(255, 250, 238, 0.96)', '#d9a42e', 1.5);
     const fillW = Math.max(14, (barW - 4) * pct);
     const fillGrad = ctx.createLinearGradient(barX, barY, barX + fillW, barY);
-    fillGrad.addColorStop(0, '#fde047');
-    fillGrad.addColorStop(1, '#f59e0b');
+    fillGrad.addColorStop(0, '#fbbf24');
+    fillGrad.addColorStop(1, '#f97316');
     this.fillRoundRect(ctx, barX + 2, barY + 2, fillW, barH - 4, 4, fillGrad);
 
-    // Glowing electric spark at the progress tip
     const tipX = barX + 2 + fillW;
     const tipY = barY + barH / 2;
-    ctx.fillStyle = 'rgba(254, 240, 138, 0.72)';
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.48)';
     ctx.beginPath();
-    ctx.arc(tipX, tipY, 7, 0, Math.PI * 2);
+    ctx.arc(tipX, tipY, 6.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = '#fffbeb';
     ctx.beginPath();
-    ctx.arc(tipX, tipY, 3, 0, Math.PI * 2);
+    ctx.arc(tipX, tipY, 2.8, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = core.loadError ? '#fca5a5' : '#bae6fd';
+    ctx.fillStyle = core.loadError ? '#b91c1c' : '#854d0e';
     ctx.font = `700 12px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
     const statusText = core.loadError
@@ -1128,15 +1261,15 @@ export class CanvasRenderer {
       : `${core.t('splashLoading')} ${Math.round(pct * 100)}%`;
     ctx.fillText(statusText, cx, barY + 28);
 
-    // 7. Top-right Skip pill button unlocked after 0.6s on first boot
+    // 5. Top-right Skip pill button unlocked after 0.6s on first boot
     if (core.canSkipSplash()) {
       const skipW = 70;
       const skipH = 28;
       const skipX = this.vw - skipW - 16;
       const skipY = this.vt + 12;
-      this.fillRoundRect(ctx, skipX, skipY, skipW, skipH, 14, 'rgba(15, 34, 58, 0.9)', '#fde047', 1.6);
+      this.fillRoundRect(ctx, skipX, skipY, skipW, skipH, 14, 'rgba(255, 250, 238, 0.95)', '#d97706', 1.6);
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#fef08a';
+      ctx.fillStyle = '#92400e';
       ctx.font = `900 12px ${FONT_FAMILY}`;
       ctx.fillText(core.t('splashSkip'), skipX + skipW / 2, skipY + skipH / 2 + 0.5);
       core.addRegion({
@@ -1252,29 +1385,58 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawSafeTopBar(ctx: CanvasRenderingContext2D): void {
+  private drawSafeTopBar(ctx: CanvasRenderingContext2D, lightTheme = false): void {
     // Reserves this.vt (34px) at top of 375x667 so no header text/button ever hits mobile chrome or WeChat capsule
-    ctx.fillStyle = 'rgba(19, 44, 70, 0.28)';
+    ctx.fillStyle = lightTheme ? 'rgba(247, 239, 222, 0.56)' : 'rgba(19, 44, 70, 0.28)';
     ctx.fillRect(0, 0, this.vw, this.vt);
     // Subtle decorative safe-area status line
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-    this.fillRoundRect(ctx, 16, 12, 36, 10, 5, 'rgba(255,255,255,0.22)');
+    this.fillRoundRect(
+      ctx,
+      16,
+      12,
+      36,
+      10,
+      5,
+      lightTheme ? 'rgba(146, 64, 14, 0.14)' : 'rgba(255,255,255,0.22)',
+    );
     // WeChat right capsule outline hint (subtle, non-intrusive)
-    this.fillRoundRect(ctx, this.vw - 84, 7, 72, 22, 11, 'rgba(15, 34, 54, 0.24)', 'rgba(255,255,255,0.28)', 1);
+    this.fillRoundRect(
+      ctx,
+      this.vw - 84,
+      7,
+      72,
+      22,
+      11,
+      lightTheme ? 'rgba(146, 64, 14, 0.10)' : 'rgba(15, 34, 54, 0.24)',
+      lightTheme ? 'rgba(146, 64, 14, 0.22)' : 'rgba(255,255,255,0.28)',
+      1,
+    );
   }
 
-  private drawSupplyChestIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, isOpen: boolean, timeMs: number): void {
+  private drawSupplyChestIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, isOpen: boolean, timeMs: number, size = 24): void {
     ctx.save();
     ctx.translate(cx, cy);
     if (isOpen) {
       const pulse = 0.75 + 0.25 * Math.sin(timeMs / 240);
-      const glow = ctx.createRadialGradient(0, -3, 2, 0, -3, 15);
+      const glowR = Math.max(15, size * 0.65);
+      const glow = ctx.createRadialGradient(0, -2, 2, 0, -2, glowR);
       glow.addColorStop(0, `rgba(254, 240, 138, ${0.85 * pulse})`);
       glow.addColorStop(1, 'rgba(250, 204, 21, 0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(0, -3, 15, 0, Math.PI * 2);
+      ctx.arc(0, -2, glowR, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    const chestTex = this.activeRes?.get('icon-chest');
+    if (chestTex) {
+      this.drawAspectImage(ctx, chestTex, 0, 0, size, size, 116, 128);
+      if (isOpen) {
+        const sparkOff = Math.sin(timeMs / 220) * 1.5;
+        this.drawStarShape(ctx, size * 0.34, -size * 0.32 + sparkOff, 3.6, 1.4, '#fef08a', '#d97706');
+      }
+      ctx.restore();
+      return;
     }
 
     // Chest base box
@@ -1358,7 +1520,7 @@ export class CanvasRenderer {
       ctx.fillText(String(meta.coins), 36, y + 22.5, 42);
 
       this.fillRoundRect(ctx, 88, y + 9, 58, 26, 13, '#fef3c7', '#e5a432', 1.4);
-      drawUiIcon(ctx, 'shard', 101, y + 22, 14);
+      this.drawShardBadgeIcon(ctx, 101, y + 22, 14);
       ctx.font = `800 12px ${FONT_FAMILY}`;
       ctx.fillStyle = '#92400e';
       ctx.textAlign = 'left';
@@ -1402,7 +1564,14 @@ export class CanvasRenderer {
     core.addRegion({ id: 'top-home', x: hx - 4, y: y + 2, w: 38, h: 40, onTap: () => core.openHome() });
   }
 
-  private drawHomeAtticScene(ctx: CanvasRenderingContext2D, core: GameCore, timeMs: number, stageCy: number): void {
+  private drawHomeAtticScene(
+    ctx: CanvasRenderingContext2D,
+    core: GameCore,
+    res: ResourceManager,
+    timeMs: number,
+    stageCy: number,
+    cardBottom = 165,
+  ): void {
     const owned = core.session.progress.house;
     const hasFeeder = owned.includes('feeder');
     const hasPost = owned.includes('post');
@@ -1421,55 +1590,54 @@ export class CanvasRenderer {
 
     ctx.save();
 
-    // 0. Full-viewport Zero-DOM Indoor Attic Wall modulated by Time-of-Day & Weather
-    const wallGrad = ctx.createLinearGradient(0, 0, 0, this.vh);
-    if (!isNight) {
-      // Bright warm sunlit attic
-      wallGrad.addColorStop(0, '#36271d');
-      wallGrad.addColorStop(0.45, hasLamp ? '#593b29' : '#4a3325');
-      wallGrad.addColorStop(1, '#261a12');
-    } else if (hasLamp) {
-      wallGrad.addColorStop(0, isSnow ? '#211c26' : '#2a1d17');
-      wallGrad.addColorStop(0.45, isRain ? '#3d2820' : '#462c1e');
-      wallGrad.addColorStop(1, '#22150e');
-    } else if (isRain) {
-      wallGrad.addColorStop(0, '#0c1526');
-      wallGrad.addColorStop(0.5, '#17233a');
-      wallGrad.addColorStop(1, '#0b111f');
-    } else if (isSnow) {
-      wallGrad.addColorStop(0, '#0f1c33');
-      wallGrad.addColorStop(0.5, '#1a2c4a');
-      wallGrad.addColorStop(1, '#0e1729');
-    } else if (litCount > 0) {
-      wallGrad.addColorStop(0, '#171d2c');
-      wallGrad.addColorStop(0.5, '#25293d');
-      wallGrad.addColorStop(1, '#151926');
-    } else {
-      wallGrad.addColorStop(0, '#101521');
-      wallGrad.addColorStop(0.5, '#192030');
-      wallGrad.addColorStop(1, '#0d121d');
-    }
-    ctx.fillStyle = wallGrad;
+    // 0. Full-viewport Zero-DOM Warm Cream Wool-Felt Backdrop (with Weather & Time-of-Day tint)
+    ctx.fillStyle = '#f6efe2';
     ctx.fillRect(0, 0, this.vw, this.vh);
-
-    // Subtle vertical timber wallboard seams
-    ctx.strokeStyle = !isNight || hasLamp ? 'rgba(155, 102, 62, 0.28)' : 'rgba(140, 168, 204, 0.09)';
-    ctx.lineWidth = 1.2;
-    for (let x = 28; x < this.vw; x += 36) {
-      ctx.beginPath();
-      ctx.moveTo(x, this.vt);
-      ctx.lineTo(x, stageCy - 20);
-      ctx.stroke();
+    const bgTex = res.get('bg-pattern-cream');
+    if (bgTex) {
+      this.drawTiledPattern(ctx, bgTex, 256, 256);
     }
 
-    // Wainscoting chair-rail molding
-    const wainscotY = stageCy - 96;
-    ctx.fillStyle = !isNight || hasLamp ? 'rgba(68, 44, 26, 0.72)' : 'rgba(20, 26, 40, 0.72)';
-    ctx.fillRect(0, wainscotY, this.vw, stageCy - 20 - wainscotY);
-    ctx.fillStyle = !isNight || hasLamp ? '#7c4d2b' : '#2a3449';
-    ctx.fillRect(0, wainscotY, this.vw, 4);
+    if (isNight && !hasLamp) {
+      ctx.fillStyle = isRain ? 'rgba(30, 41, 59, 0.16)' : isSnow ? 'rgba(30, 58, 138, 0.14)' : 'rgba(49, 46, 129, 0.12)';
+      ctx.fillRect(0, 0, this.vw, this.vh);
+    } else if (isNight && hasLamp) {
+      ctx.fillStyle = 'rgba(254, 243, 199, 0.20)';
+      ctx.fillRect(0, 0, this.vw, this.vh);
+    } else if (isRain) {
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.fillRect(0, 0, this.vw, this.vh);
+    } else if (isSnow) {
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.18)';
+      ctx.fillRect(0, 0, this.vw, this.vh);
+    }
 
-    // 0.5 Panoramic Town District Skyline Window (暗到亮街区高潮背景)
+    // Soft woven rug horizon grounding the stage floor (gentle fade instead of hard seam)
+    const floorY = stageCy - 24;
+    const floorGrad = ctx.createLinearGradient(0, floorY - 12, 0, this.vh);
+    floorGrad.addColorStop(0, 'rgba(226, 207, 176, 0)');
+    floorGrad.addColorStop(0.18, 'rgba(226, 207, 176, 0.28)');
+    floorGrad.addColorStop(0.6, 'rgba(237, 222, 196, 0.24)');
+    floorGrad.addColorStop(1, 'rgba(218, 194, 158, 0.32)');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, floorY - 12, this.vw, this.vh - (floorY - 12));
+
+    // Soft woven stage rug under cat bed & flanking props
+    const rugGrad = ctx.createRadialGradient(this.vw / 2, stageCy + 14, 18, this.vw / 2, stageCy + 14, 156);
+    rugGrad.addColorStop(0, 'rgba(232, 204, 154, 0.32)');
+    rugGrad.addColorStop(0.65, 'rgba(222, 190, 138, 0.16)');
+    rugGrad.addColorStop(1, 'rgba(222, 190, 138, 0)');
+    ctx.fillStyle = rugGrad;
+    ctx.beginPath();
+    ctx.ellipse(this.vw / 2, stageCy + 14, 156, 46, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 0.5 Cozy Framed Town District Skyline Window (with generous clearance below top card & above cat)
+    const panH = 60;
+    const panY = Math.max(cardBottom + 16, Math.min(stageCy - 172 - panH, cardBottom + 24));
+    const wainscotY = panY + panH + 4;
+    const panX = 76;
+    const panW = Math.max(150, Math.min(188, this.vw - 178));
     {
       const dailyCleared = core.getDailyClearedCount();
       const rawClimax = core.dailyClimaxTtl > 0
@@ -1478,67 +1646,62 @@ export class CanvasRenderer {
       const litSweep = dailyCleared >= 3
         ? (core.session.progress.reducedMotion ? 1 : rawClimax)
         : Math.min(0.45, dailyCleared * 0.15);
-      const panX = 78;
-      const panW = Math.max(170, this.vw - 178);
-      const panH = 74;
-      const panY = wainscotY - panH - 4;
 
-      // Ambient warm golden window light spilling onto attic wall & floor when districts light up
       if (dailyCleared >= 3 || dailyCleared > 0) {
-        const spillAlpha = dailyCleared >= 3 ? (0.28 + 0.24 * litSweep) : 0.08 * dailyCleared;
+        const spillAlpha = dailyCleared >= 3 ? (0.24 + 0.20 * litSweep) : 0.08 * dailyCleared;
         const winGlow = ctx.createRadialGradient(
-          panX + panW * 0.5, panY + panH * 0.55, 16,
-          panX + panW * 0.5, panY + panH * 0.7, panW * 0.92,
+          panX + panW * 0.5, panY + panH * 0.55, 14,
+          panX + panW * 0.5, panY + panH * 0.7, panW * 0.85,
         );
         winGlow.addColorStop(0, `rgba(253, 224, 71, ${spillAlpha.toFixed(2)})`);
-        winGlow.addColorStop(0.55, `rgba(245, 158, 11, ${(spillAlpha * 0.55).toFixed(2)})`);
+        winGlow.addColorStop(0.55, `rgba(245, 158, 11, ${(spillAlpha * 0.5).toFixed(2)})`);
         winGlow.addColorStop(1, 'rgba(245, 158, 11, 0)');
         ctx.fillStyle = winGlow;
         ctx.beginPath();
-        ctx.arc(panX + panW * 0.5, panY + panH * 0.55, panW * 0.92, 0, Math.PI * 2);
+        ctx.arc(panX + panW * 0.5, panY + panH * 0.55, panW * 0.85, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Window outer wood frame & recessed sky
+      // Warm stitched felt window frame
       this.fillRoundRect(
         ctx,
         panX - 4,
         panY - 4,
         panW + 8,
         panH + 8,
-        9,
-        '#332016',
-        dailyCleared >= 3 ? '#fde047' : dailyCleared > 0 ? '#f59e0b' : '#64748b',
-        dailyCleared >= 3 ? 2.2 : 1.2,
+        10,
+        '#c99e6b',
+        dailyCleared >= 3 ? '#f59e0b' : '#9c6e3f',
+        1.8,
       );
       const skyWinGrad = ctx.createLinearGradient(panX, panY, panX, panY + panH);
       if (dailyCleared >= 3) {
         const warmAlpha = 0.55 + 0.45 * litSweep;
-        skyWinGrad.addColorStop(0, '#132f5c');
+        skyWinGrad.addColorStop(0, '#1d4477');
         skyWinGrad.addColorStop(0.45, `rgba(217, 119, 6, ${(warmAlpha * 0.62).toFixed(2)})`);
         skyWinGrad.addColorStop(1, `rgba(253, 224, 71, ${(warmAlpha * 0.85).toFixed(2)})`);
       } else {
-        skyWinGrad.addColorStop(0, '#081120');
-        skyWinGrad.addColorStop(1, dailyCleared > 0 ? '#1e3a5f' : '#15233c');
+        skyWinGrad.addColorStop(0, isNight ? '#132445' : '#63a8db');
+        skyWinGrad.addColorStop(1, isNight ? (dailyCleared > 0 ? '#244573' : '#1b3154') : '#bae6fd');
       }
-      this.fillRoundRect(ctx, panX, panY, panW, panH, 6, skyWinGrad);
+      this.fillRoundRect(ctx, panX, panY, panW, panH, 7, skyWinGrad);
 
       ctx.save();
-      this.roundRectPath(ctx, panX, panY, panW, panH, 6);
+      this.roundRectPath(ctx, panX, panY, panW, panH, 7);
       ctx.clip();
 
-      // Twinkling stars & celebratory golden sky lanterns / fireworks in town sky
-      for (let s = 0; s < 11; s++) {
-        const sx = panX + 8 + ((s * 21) % Math.max(20, panW - 16));
-        const sy = panY + 6 + ((s * 13) % 24);
-        const tw = core.session.progress.reducedMotion ? 0.75 : 0.4 + 0.6 * Math.abs(Math.sin(timeMs / 400 + s));
-        ctx.fillStyle = dailyCleared >= 3 ? `rgba(254, 240, 138, ${tw})` : `rgba(186, 230, 253, ${tw * 0.5})`;
-        ctx.beginPath();
-        ctx.arc(sx, sy, s % 3 === 0 ? 1.8 : 1.1, 0, Math.PI * 2);
-        ctx.fill();
+      if (isNight || dailyCleared >= 3) {
+        for (let s = 0; s < 10; s++) {
+          const sx = panX + 8 + ((s * 21) % Math.max(20, panW - 16));
+          const sy = panY + 6 + ((s * 13) % 22);
+          const tw = core.session.progress.reducedMotion ? 0.75 : 0.4 + 0.6 * Math.abs(Math.sin(timeMs / 400 + s));
+          ctx.fillStyle = dailyCleared >= 3 ? `rgba(254, 240, 138, ${tw})` : `rgba(186, 230, 253, ${tw * 0.55})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, s % 3 === 0 ? 1.8 : 1.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
       if (dailyCleared >= 3 && !core.session.progress.reducedMotion) {
-        // Rising warm celebration lanterns on both visible outer skyline wings
         for (let l = 0; l < 6; l++) {
           const wingX = l < 3 ? panX + 12 + l * 16 : panX + panW - 14 - (l - 3) * 16;
           const rise = ((t * (11 + (l % 3) * 4) + l * 19) % (panH - 12));
@@ -1555,14 +1718,13 @@ export class CanvasRenderer {
         }
       }
 
-      // Silhouette town buildings placed prominently along visible outer wings as well as center spire
       const buildings = [
-        { rx: 0.01, rw: 0.14, h: 40, cols: 2, rows: 3, neon: '#fb7185' },
-        { rx: 0.16, rw: 0.14, h: 48, cols: 2, rows: 3, neon: '#38bdf8' },
-        { rx: 0.32, rw: 0.16, h: 52, cols: 3, rows: 3, spire: true },
-        { rx: 0.50, rw: 0.15, h: 38, cols: 2, rows: 2 },
-        { rx: 0.67, rw: 0.15, h: 46, cols: 2, rows: 3, neon: '#fde047' },
-        { rx: 0.83, rw: 0.16, h: 42, cols: 2, rows: 3, neon: '#34d399' },
+        { rx: 0.01, rw: 0.14, h: 36, cols: 2, rows: 3, neon: '#fb7185' },
+        { rx: 0.16, rw: 0.14, h: 44, cols: 2, rows: 3, neon: '#38bdf8' },
+        { rx: 0.32, rw: 0.16, h: 48, cols: 3, rows: 3, spire: true },
+        { rx: 0.50, rw: 0.15, h: 35, cols: 2, rows: 2 },
+        { rx: 0.67, rw: 0.15, h: 42, cols: 2, rows: 3, neon: '#fde047' },
+        { rx: 0.83, rw: 0.16, h: 38, cols: 2, rows: 3, neon: '#34d399' },
       ];
       buildings.forEach((b, bi) => {
         const bx = panX + panW * b.rx;
@@ -1572,50 +1734,45 @@ export class CanvasRenderer {
           ? Math.max(0, Math.min(1, litSweep * 1.45 - bi * 0.06))
           : bi < dailyCleared * 2 ? 0.85 : 0;
 
-        ctx.fillStyle = bProgress > 0.35 ? '#243b5e' : '#0d1729';
+        ctx.fillStyle = bProgress > 0.35 ? '#2d4b75' : isNight ? '#16243d' : '#7a98ba';
         ctx.fillRect(bx, by, bw, b.h);
         if (b.spire) {
           ctx.beginPath();
           ctx.moveTo(bx + bw * 0.2, by);
-          ctx.lineTo(bx + bw * 0.5, by - 11);
+          ctx.lineTo(bx + bw * 0.5, by - 10);
           ctx.lineTo(bx + bw * 0.8, by);
           ctx.closePath();
           ctx.fill();
           if (bProgress > 0.35) {
             ctx.fillStyle = '#fef08a';
             ctx.beginPath();
-            ctx.arc(bx + bw * 0.5, by + 6, 3.2, 0, Math.PI * 2);
+            ctx.arc(bx + bw * 0.5, by + 6, 3, 0, Math.PI * 2);
             ctx.fill();
           }
         }
-        // Rooftop neon shop sign on visible outer wings
         if (b.neon && bProgress > 0.35) {
           ctx.fillStyle = b.neon;
-          ctx.fillRect(bx + bw * 0.2, by - 4, bw * 0.6, 3.2);
+          ctx.fillRect(bx + bw * 0.2, by - 4, bw * 0.6, 3);
         }
 
-        // Bright amber-gold windows with glow halos
         const winGapX = bw / (b.cols + 1);
         const winGapY = Math.max(8, (b.h - 10) / (b.rows + 1));
         for (let r = 0; r < b.rows; r++) {
           for (let c = 0; c < b.cols; c++) {
-            const wx = bx + winGapX * (c + 1) - 2.6;
-            const wy = by + 9 + r * winGapY;
+            const wx = bx + winGapX * (c + 1) - 2.4;
+            const wy = by + 8 + r * winGapY;
             const isWinLit = bProgress > 0.25 && (dailyCleared >= 3 || (r + c + bi) % 2 === 0);
             if (isWinLit) {
-              ctx.fillStyle = `rgba(253, 224, 71, ${(0.28 * bProgress).toFixed(2)})`;
-              ctx.fillRect(wx - 1.8, wy - 1.8, 8.8, 8.8);
               ctx.fillStyle = `rgba(254, 249, 195, ${(0.65 + 0.35 * bProgress).toFixed(2)})`;
-              ctx.fillRect(wx, wy, 5.2, 5.2);
-            } else {
-              ctx.fillStyle = 'rgba(51, 65, 85, 0.45)';
               ctx.fillRect(wx, wy, 4.8, 4.8);
+            } else {
+              ctx.fillStyle = isNight ? 'rgba(51, 65, 85, 0.55)' : 'rgba(255, 255, 255, 0.45)';
+              ctx.fillRect(wx, wy, 4.5, 4.5);
             }
           }
         }
       });
 
-      // Bright streetlamps along skyline boulevard (concentrated on visible left & right sides + center)
       if (dailyCleared >= 3 && litSweep > 0.15) {
         for (const frac of [0.09, 0.22, 0.74, 0.89]) {
           const lx = panX + panW * frac;
@@ -1638,149 +1795,33 @@ export class CanvasRenderer {
         }
       }
 
-      // Window mullions
-      ctx.strokeStyle = 'rgba(72, 48, 32, 0.72)';
+      ctx.strokeStyle = 'rgba(139, 90, 43, 0.65)';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(panX + panW * 0.5, panY);
       ctx.lineTo(panX + panW * 0.5, panY + panH);
       ctx.stroke();
       ctx.restore();
-
-      // Festive celebration string lights along attic beams above skyline window
-      const garlandY = panY - 12;
-      ctx.strokeStyle = dailyCleared >= 3 ? '#f59e0b' : 'rgba(100, 116, 139, 0.45)';
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(22, garlandY - 6);
-      ctx.quadraticCurveTo(this.vw / 2, garlandY + 8, this.vw - 22, garlandY - 6);
-      ctx.stroke();
-      const bulbColors = ['#fde047', '#fb7185', '#34d399', '#38bdf8'];
-      for (let i = 0; i < 9; i++) {
-        const u = (i + 0.5) / 9;
-        const bx = 22 + u * (this.vw - 44);
-        const by = (1 - u) * (1 - u) * (garlandY - 6) + 2 * (1 - u) * u * (garlandY + 8) + u * u * (garlandY - 6);
-        const isOn = dailyCleared >= 3 || i % 3 === 0 && dailyCleared > 0;
-        const col = bulbColors[i % bulbColors.length];
-        if (isOn) {
-          const pulse = core.session.progress.reducedMotion ? 1 : 0.75 + 0.25 * Math.sin(timeMs / 240 + i * 1.1);
-          const bglow = ctx.createRadialGradient(bx, by + 3, 1, bx, by + 3, 11 * pulse);
-          bglow.addColorStop(0, '#ffffff');
-          bglow.addColorStop(0.4, col);
-          bglow.addColorStop(1, 'rgba(255, 255, 255, 0)');
-          ctx.fillStyle = bglow;
-          ctx.beginPath();
-          ctx.arc(bx, by + 3, 11 * pulse, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.fillStyle = isOn ? col : 'rgba(71, 85, 105, 0.65)';
-        ctx.beginPath();
-        ctx.arc(bx, by + 3, isOn ? 3.2 : 2.3, 0, Math.PI * 2);
-        ctx.fill();
-      }
     }
 
-    // 1. Cozy attic wooden roof rafters & gable ceiling frame
-    ctx.fillStyle = !isNight || hasLamp ? 'rgba(42, 26, 16, 0.85)' : 'rgba(10, 14, 24, 0.86)';
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(this.vw, 0);
-    ctx.lineTo(this.vw, this.vt + 72);
-    ctx.lineTo(this.vw / 2, this.vt + 12);
-    ctx.lineTo(0, this.vt + 72);
-    ctx.closePath();
-    ctx.fill();
+    // 2. Interactive Dynamic Weather Skylight Rooftop Window (upper-right gable, uncluttered)
+    const skyW = 70;
+    const skyH = 52;
+    const skyX = this.vw - 16 - skyW;
+    const skyY = panY + 2;
 
-    // Slanted exposed wooden roof beams on left & right
-    ctx.strokeStyle = !isNight || hasLamp ? '#6b4226' : '#2b3548';
-    ctx.lineWidth = 12;
-    ctx.beginPath();
-    ctx.moveTo(-10, this.vt + 148);
-    ctx.lineTo(this.vw / 2, this.vt + 6);
-    ctx.lineTo(this.vw + 10, this.vt + 148);
-    ctx.stroke();
-    ctx.strokeStyle = !isNight || hasLamp ? 'rgba(255, 198, 128, 0.24)' : 'rgba(180, 208, 240, 0.14)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-10, this.vt + 143);
-    ctx.lineTo(this.vw / 2, this.vt + 1);
-    ctx.lineTo(this.vw + 10, this.vt + 143);
-    ctx.stroke();
-
-    // Dangling bare attic ceiling wire bulb (dim flickering filament when 0/4, warm ceiling accent later)
-    {
-      const sway = core.session.progress.reducedMotion ? 0 : Math.sin(timeMs / 900) * 2.5;
-      const bulbX = 68 + sway;
-      const bulbY = this.vt + 92;
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(68, this.vt + 46);
-      ctx.lineTo(bulbX, bulbY - 8);
-      ctx.stroke();
-      const flicker = core.session.progress.reducedMotion
-        ? (litCount === 0 ? 0.65 : 0.85)
-        : (litCount === 0 ? 0.4 + 0.35 * Math.sin(timeMs / 180) * Math.sin(timeMs / 310) : 0.85);
-      const halo = ctx.createRadialGradient(bulbX, bulbY, 2, bulbX, bulbY, hasLamp ? 52 : 34);
-      halo.addColorStop(0, `rgba(255, 224, 130, ${0.32 * flicker})`);
-      halo.addColorStop(1, 'rgba(255, 210, 100, 0)');
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(bulbX, bulbY, hasLamp ? 52 : 34, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = litCount === 0 ? `rgba(254, 240, 138, ${0.45 + 0.3 * flicker})` : '#fde68a';
-      ctx.beginPath();
-      ctx.arc(bulbX, bulbY, 6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Attic wooden floor deck around stageCy
-    const floorY = stageCy - 20;
-    const floorGrad = ctx.createLinearGradient(0, floorY, 0, this.vh);
-    floorGrad.addColorStop(0, !isNight || hasLamp ? '#593722' : '#1b2232');
-    floorGrad.addColorStop(1, !isNight || hasLamp ? '#26170e' : '#0b101b');
-    ctx.fillStyle = floorGrad;
-    ctx.fillRect(0, floorY, this.vw, this.vh - floorY);
-
-    // Subtle floor plank seams
-    ctx.strokeStyle = !isNight || hasLamp ? 'rgba(186, 128, 80, 0.28)' : 'rgba(148, 163, 184, 0.10)';
-    ctx.lineWidth = 1.1;
-    for (let row = 0; row < 6; row++) {
-      const py = floorY + 12 + row * 18;
-      ctx.beginPath();
-      ctx.moveTo(0, py);
-      ctx.lineTo(this.vw, py);
-      ctx.stroke();
-    }
-
-    // 2. Interactive Dynamic Weather Skylight Rooftop Window (upper-right gable) + Light Beam
-    const skyX = 276;
-    const skyY = 262;
-    const skyW = 76;
-    const skyH = 58;
-
-    // Exterior light beam streaming from skylight into the attic
     if (!isNight) {
-      ctx.fillStyle = 'rgba(254, 240, 138, 0.14)';
+      const sunBeam = ctx.createRadialGradient(skyX + skyW * 0.4, skyY + skyH, 6, skyX - 24, skyY + skyH + 56, 132);
+      sunBeam.addColorStop(0, 'rgba(254, 240, 138, 0.24)');
+      sunBeam.addColorStop(0.6, 'rgba(254, 240, 138, 0.09)');
+      sunBeam.addColorStop(1, 'rgba(254, 240, 138, 0)');
+      ctx.fillStyle = sunBeam;
       ctx.beginPath();
-      ctx.moveTo(skyX, skyY + skyH);
-      ctx.lineTo(skyX + skyW, skyY + skyH);
-      ctx.lineTo(skyX - 18, stageCy + 10);
-      ctx.lineTo(skyX - 135, stageCy + 10);
-      ctx.closePath();
-      ctx.fill();
-    } else if (!hasLamp) {
-      ctx.fillStyle = isSnow ? 'rgba(186, 230, 253, 0.10)' : 'rgba(147, 197, 253, 0.08)';
-      ctx.beginPath();
-      ctx.moveTo(skyX, skyY + skyH);
-      ctx.lineTo(skyX + skyW, skyY + skyH);
-      ctx.lineTo(skyX - 18, stageCy + 10);
-      ctx.lineTo(skyX - 120, stageCy + 10);
-      ctx.closePath();
+      ctx.arc(skyX - 18, skyY + skyH + 46, 132, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    this.fillRoundRect(ctx, skyX - 4, skyY - 4, skyW + 8, skyH + 8, 10, '#3a271c', isSnow ? '#bae6fd' : '#7c583c', 1.6);
+    this.fillRoundRect(ctx, skyX - 4, skyY - 4, skyW + 8, skyH + 8, 10, '#c99e6b', isSnow ? '#93c5fd' : '#9c6e3f', 1.8);
     const skyGrad = ctx.createLinearGradient(skyX, skyY, skyX, skyY + skyH);
     if (!isNight) {
       skyGrad.addColorStop(0, '#0284c7');
@@ -1797,12 +1838,10 @@ export class CanvasRenderer {
     }
     this.fillRoundRect(ctx, skyX, skyY, skyW, skyH, 7, skyGrad, isSnow ? '#bae6fd' : '#6b8ab8', 1);
 
-    // Clipped weather scene inside the skylight window
     ctx.save();
     this.roundRectPath(ctx, skyX, skyY, skyW, skyH, 7);
     ctx.clip();
     if (!isNight) {
-      // Glowing Sun + drifting soft cloud
       const sunHalo = ctx.createRadialGradient(skyX + 55, skyY + 16, 2, skyX + 55, skyY + 16, 22);
       sunHalo.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
       sunHalo.addColorStop(1, 'rgba(254, 240, 138, 0)');
@@ -1823,7 +1862,6 @@ export class CanvasRenderer {
       ctx.arc(cloudX + 27, skyY + 35, 7, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // Crescent moon + twinkling stars (veiled in rain)
       ctx.globalAlpha = isRain ? 0.28 : 1;
       ctx.fillStyle = '#fef3c7';
       ctx.beginPath();
@@ -1845,12 +1883,6 @@ export class CanvasRenderer {
       ctx.globalAlpha = 1;
 
       if (isRain) {
-        // Storm lightning flicker & dense streaks in skylight
-        const flash = Math.sin(t * 2.4);
-        if (flash > 0.988) {
-          ctx.fillStyle = `rgba(219, 234, 254, ${(flash - 0.988) * 55})`;
-          ctx.fillRect(skyX, skyY, skyW, skyH);
-        }
         ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
         ctx.lineWidth = 1.2;
         for (let r = 0; r < 14; r++) {
@@ -1862,7 +1894,6 @@ export class CanvasRenderer {
           ctx.stroke();
         }
       } else if (isSnow) {
-        // Soft snowflakes drifting outside the window + frost sill drift
         for (let f = 0; f < 14; f++) {
           const fx = skyX + ((f * 17 + Math.sin(t * 1.2 + f) * 6 + t * 8) % skyW);
           const fy = skyY + ((f * 13 + t * (22 + (f % 3) * 8)) % skyH);
@@ -1871,19 +1902,11 @@ export class CanvasRenderer {
           ctx.arc(fx, fy, 1.3 + (f % 2) * 0.8, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.fillStyle = 'rgba(224, 242, 254, 0.86)';
-        ctx.beginPath();
-        ctx.moveTo(skyX, skyY + skyH);
-        ctx.quadraticCurveTo(skyX + skyW * 0.35, skyY + skyH - 6, skyX + skyW, skyY + skyH - 2);
-        ctx.lineTo(skyX + skyW, skyY + skyH);
-        ctx.closePath();
-        ctx.fill();
       }
     }
     ctx.restore();
 
-    // Window crossbars
-    ctx.strokeStyle = isSnow ? 'rgba(186, 230, 253, 0.85)' : 'rgba(84, 58, 40, 0.9)';
+    ctx.strokeStyle = isSnow ? 'rgba(186, 230, 253, 0.85)' : 'rgba(139, 90, 43, 0.85)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(skyX + skyW / 2, skyY);
@@ -1900,42 +1923,28 @@ export class CanvasRenderer {
       onTap: () => (core.catBubbleTtl > 0 ? core.dismissCatSpeech() : core.showWeatherInfo()),
     });
 
-    // Subtle cobweb corner accents when lamp is not yet lit and night
-    if (isNight && !hasLamp) {
-      ctx.strokeStyle = `rgba(203, 213, 225, ${0.26 - litCount * 0.05})`;
-      ctx.lineWidth = 1.1;
-      for (let i = 0; i < 4; i++) {
-        ctx.beginPath();
-        ctx.arc(6, this.vt + 48, 12 + i * 10, 0, Math.PI * 0.5);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(this.vw - 6, this.vt + 48, 12 + i * 10, Math.PI * 0.5, Math.PI);
-        ctx.stroke();
-      }
-    }
-
-    // 4. Warm volumetric light cone from Floor Lamp (Item #3) - extra rich hearth glow in rain/snow!
+    // 4. Warm volumetric light cone from Floor Lamp (Item #3)
     if (hasLamp) {
       const lampPulse = core.session.progress.reducedMotion ? 1 : 0.92 + 0.08 * Math.sin(timeMs / 520);
       const cozyBoost = isRain || isSnow ? 1.24 : 1;
-      const cone = ctx.createRadialGradient(64, 304, 6, 124, 386, 255);
-      cone.addColorStop(0, `rgba(255, 232, 145, ${Math.min(0.62, 0.46 * lampPulse * cozyBoost)})`);
-      cone.addColorStop(0.45, `rgba(255, 198, 92, ${Math.min(0.32, 0.22 * lampPulse * cozyBoost)})`);
+      const cone = ctx.createRadialGradient(46, stageCy - 96, 6, 108, stageCy - 32, 236);
+      cone.addColorStop(0, `rgba(255, 232, 145, ${Math.min(0.56, 0.42 * lampPulse * cozyBoost)})`);
+      cone.addColorStop(0.45, `rgba(255, 198, 92, ${Math.min(0.28, 0.20 * lampPulse * cozyBoost)})`);
       cone.addColorStop(1, 'rgba(255, 190, 72, 0)');
       ctx.fillStyle = cone;
       ctx.beginPath();
-      ctx.arc(105, 368, 255, 0, Math.PI * 2);
+      ctx.arc(92, stageCy - 38, 236, 0, Math.PI * 2);
       ctx.fill();
     }
 
     const drawNextBadge = (bx: number, by: number, stepNum: number, activeNext: boolean, affordable: boolean) => {
-      const pulse = activeNext ? (core.session.progress.reducedMotion ? 1 : 0.78 + 0.22 * Math.sin(timeMs / 260)) : 0.7;
+      const pulse = activeNext ? (core.session.progress.reducedMotion ? 1 : 0.78 + 0.22 * Math.sin(timeMs / 260)) : 0.75;
       ctx.save();
       ctx.globalAlpha = pulse;
       this.fillRoundRect(
         ctx, bx - 10, by - 9, 20, 18, 9,
-        activeNext ? (affordable ? '#f59e0b' : '#3b82f6') : 'rgba(30, 46, 68, 0.82)',
-        '#ffffff', 1.2,
+        activeNext ? (affordable ? '#f59e0b' : '#3b82f6') : 'rgba(120, 74, 38, 0.76)',
+        '#ffffff', 1.3,
       );
       ctx.fillStyle = '#ffffff';
       ctx.font = `900 10px ${FONT_FAMILY}`;
@@ -1946,252 +1955,257 @@ export class CanvasRenderer {
 
     const isReacting = (id: string) => core.atticInteractId === id && core.atticInteractTtl > 0;
 
-    // 5. Furniture #3: Warm Floor Lamp (暖光落地灯) - left attic wall
+    // 5. Furniture #3: Warm Floor Lamp (暖光落地灯) - far-left attic corner
     {
-      const lx = 50;
-      const baseY = stageCy - 26;
+      const lx = 34;
+      const baseY = stageCy - 18;
       const shake = isReacting('lamp') ? Math.sin(timeMs / 45) * 2 : 0;
+      const lampTex = res.get('prop-lamp');
       ctx.save();
-      if (!hasLamp) ctx.globalAlpha = nextId === 'lamp' ? 0.65 : 0.36;
-      // Stand & base
-      ctx.fillStyle = hasLamp ? '#d99b38' : '#4a5c73';
-      ctx.beginPath();
-      ctx.ellipse(lx, baseY, 16, 5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = hasLamp ? '#e5b154' : '#647994';
-      ctx.lineWidth = 4;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(lx, baseY - 2);
-      ctx.lineTo(lx, baseY - 94);
-      ctx.quadraticCurveTo(lx + 2, baseY - 110, lx + 16, baseY - 106);
-      ctx.stroke();
-
-      // Lampshade
-      ctx.translate(lx + 16 + shake, baseY - 96);
-      ctx.fillStyle = hasLamp ? '#ffe58f' : '#536880';
-      ctx.strokeStyle = hasLamp ? '#b45309' : '#859cb5';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(-14, -10);
-      ctx.lineTo(14, -10);
-      ctx.lineTo(20, 12);
-      ctx.lineTo(-20, 12);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      if (hasLamp) {
-        ctx.fillStyle = '#fffbeb';
+      if (!hasLamp) ctx.globalAlpha = nextId === 'lamp' ? 0.58 : 0.30;
+      if (lampTex) {
+        const lh = 104;
+        const lw = lh * (128 / 220);
+        ctx.drawImage(lampTex, lx + 8 - lw / 2 + shake * 0.5, baseY - lh + 10, lw, lh);
+      } else {
+        ctx.fillStyle = hasLamp ? '#d99b38' : '#8c7a6b';
         ctx.beginPath();
-        ctx.arc(0, 10, 6, 0, Math.PI * 2);
+        ctx.ellipse(lx, baseY, 16, 5, 0, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = hasLamp ? '#e5b154' : '#9c8b7a';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(lx, baseY - 2);
+        ctx.lineTo(lx, baseY - 88);
+        ctx.quadraticCurveTo(lx + 2, baseY - 102, lx + 14, baseY - 98);
+        ctx.stroke();
+
+        ctx.translate(lx + 14 + shake, baseY - 88);
+        ctx.fillStyle = hasLamp ? '#ffe58f' : '#b8a99a';
+        ctx.strokeStyle = hasLamp ? '#b45309' : '#78685a';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-14, -10);
+        ctx.lineTo(14, -10);
+        ctx.lineTo(20, 12);
+        ctx.lineTo(-20, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
       }
       ctx.restore();
-      if (!hasLamp) drawNextBadge(lx + 16, baseY - 122, 3, nextId === 'lamp', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.lamp);
+      if (!hasLamp) drawNextBadge(lx + 12, baseY - 106, 3, nextId === 'lamp', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.lamp);
       core.addRegion({
         id: 'home-furn-lamp',
-        x: 24,
-        y: baseY - 122,
-        w: 62,
-        h: 126,
+        x: 10,
+        y: baseY - 108,
+        w: 60,
+        h: 114,
         onTap: () => (core.catBubbleTtl > 0 ? core.dismissCatSpeech() : core.interactFurniture('lamp')),
       });
     }
 
-    // 6. Furniture #2: Scratching Post (猫抓板) - left floor
+    // 6. Furniture #2: Scratching Post (猫抓板) - left foreground, cleanly staggered from lamp
     {
-      const px = 64;
-      const py = stageCy + 14;
+      const px = 76;
+      const py = stageCy + 22;
       const bob = isReacting('post') ? Math.sin(timeMs / 40) * 2.5 : 0;
+      const postTex = res.get('prop-post');
       ctx.save();
-      if (!hasPost) ctx.globalAlpha = nextId === 'post' ? 0.65 : 0.36;
-      // Base platform
-      this.fillRoundRect(ctx, px - 24, py - 8, 48, 12, 6, hasPost ? '#a96b38' : '#3f4f66', hasPost ? '#ffd59e' : '#6e839e', 1.4);
-      // Sisal pillar
-      this.fillRoundRect(ctx, px - 10 + bob * 0.4, py - 56, 20, 50, 5, hasPost ? '#e3b97b' : '#52657d', hasPost ? '#8c5319' : '#7b92ab', 1.4);
-      // Sisal rope stripes
-      ctx.strokeStyle = hasPost ? '#b9823c' : '#6c8099';
-      ctx.lineWidth = 1.3;
-      for (let r = 0; r < 6; r++) {
-        ctx.beginPath();
-        ctx.moveTo(px - 8 + bob * 0.4, py - 48 + r * 7);
-        ctx.lineTo(px + 8 + bob * 0.4, py - 45 + r * 7);
-        ctx.stroke();
+      if (!hasPost) ctx.globalAlpha = nextId === 'post' ? 0.58 : 0.30;
+      if (postTex) {
+        const ph = 74;
+        const pw = ph * (140 / 220);
+        ctx.drawImage(postTex, px - pw / 2 + bob * 0.5, py - ph + 8, pw, ph);
+      } else {
+        this.fillRoundRect(ctx, px - 24, py - 8, 48, 12, 6, hasPost ? '#a96b38' : '#9c8b7a', hasPost ? '#ffd59e' : '#78685a', 1.4);
+        this.fillRoundRect(ctx, px - 10 + bob * 0.4, py - 56, 20, 50, 5, hasPost ? '#e3b97b' : '#b8a99a', hasPost ? '#8c5319' : '#78685a', 1.4);
+        this.fillRoundRect(ctx, px - 18 + bob * 0.5, py - 62, 36, 9, 4.5, hasPost ? '#f59e0b' : '#9c8b7a', hasPost ? '#fff3d1' : '#78685a', 1.3);
       }
-      // Top perch + dangling yarn ball
-      this.fillRoundRect(ctx, px - 18 + bob * 0.5, py - 62, 36, 9, 4.5, hasPost ? '#f59e0b' : '#4a5e78', hasPost ? '#fff3d1' : '#7e93ab', 1.3);
-      const yarnAngle = hasPost ? Math.sin(timeMs / (isReacting('post') ? 110 : 420)) * 0.35 : 0;
-      const yx = px + 15 + Math.sin(yarnAngle) * 10;
-      const yy = py - 42 + Math.cos(yarnAngle) * 6;
-      ctx.strokeStyle = hasPost ? '#fde68a' : '#7c91a8';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(px + 13, py - 53);
-      ctx.lineTo(yx, yy);
-      ctx.stroke();
-      ctx.fillStyle = hasPost ? '#fb7185' : '#5d738f';
-      ctx.beginPath();
-      ctx.arc(yx, yy, 6.5, 0, Math.PI * 2);
-      ctx.fill();
       ctx.restore();
-      if (!hasPost) drawNextBadge(px, py - 74, 2, nextId === 'post', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.post);
+      if (!hasPost) drawNextBadge(px, py - 68, 2, nextId === 'post', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.post);
       core.addRegion({
         id: 'home-furn-post',
-        x: px - 30,
-        y: py - 72,
-        w: 60,
-        h: 86,
+        x: px - 28,
+        y: py - 70,
+        w: 56,
+        h: 82,
         onTap: () => (core.catBubbleTtl > 0 ? core.dismissCatSpeech() : core.interactFurniture('post')),
       });
     }
 
-    // 7. Furniture #4: Rooftop Star Pinwheel (天台星空小风车) - upper-right gable
+    // 7. Furniture #4: Rooftop Star Pinwheel (风车) - right mid-wall cleanly BELOW skylight window
+    const pinX = this.vw - 44;
+    const pinY = Math.max(skyY + skyH + 54, stageCy - 66);
     {
-      const wx = 314;
-      const wy = 304;
+      const pinTex = res.get('prop-pinwheel');
       ctx.save();
-      if (!hasPinwheel) ctx.globalAlpha = nextId === 'pinwheel' ? 0.68 : 0.36;
-      // Pole
-      ctx.strokeStyle = hasPinwheel ? '#e2e8f0' : '#647894';
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.moveTo(wx, wy);
-      ctx.lineTo(wx, wy + 50);
-      ctx.stroke();
-
-      // Rotating 4 starry blades
-      const spinSpeed = hasPinwheel ? (isReacting('pinwheel') ? 140 : 420) : 999999;
-      const spin = hasPinwheel ? timeMs / spinSpeed : 0.35;
-      ctx.translate(wx, wy);
-      ctx.rotate(spin);
-      const bladeColors = hasPinwheel ? ['#fde047', '#38bdf8', '#f472b6', '#a78bfa'] : ['#526680', '#485a73', '#526680', '#485a73'];
-      for (let b = 0; b < 4; b++) {
-        ctx.save();
-        ctx.rotate((b * Math.PI) / 2);
-        ctx.fillStyle = bladeColors[b];
-        ctx.strokeStyle = hasPinwheel ? '#ffffff' : '#859bb5';
-        ctx.lineWidth = 1.2;
+      if (!hasPinwheel) ctx.globalAlpha = nextId === 'pinwheel' ? 0.58 : 0.30;
+      if (pinTex) {
+        const wh = 74;
+        const ww = wh * (118 / 220);
+        const sway = hasPinwheel && !core.session.progress.reducedMotion
+          ? Math.sin(timeMs / (isReacting('pinwheel') ? 90 : 380)) * (isReacting('pinwheel') ? 0.08 : 0.03)
+          : 0;
+        ctx.translate(pinX, pinY + 28);
+        ctx.rotate(sway);
+        ctx.drawImage(pinTex, -ww / 2, -wh + 12, ww, wh);
+      } else {
+        ctx.strokeStyle = hasPinwheel ? '#8b5a2b' : '#9c8b7a';
+        ctx.lineWidth = 3.2;
         ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(14, -14, 26, -3);
-        ctx.quadraticCurveTo(14, 10, 0, 0);
-        ctx.fill();
+        ctx.moveTo(pinX, pinY - 10);
+        ctx.lineTo(pinX, pinY + 34);
         ctx.stroke();
-        ctx.restore();
+
+        const spinSpeed = hasPinwheel ? (isReacting('pinwheel') ? 140 : 420) : 999999;
+        const spin = hasPinwheel ? timeMs / spinSpeed : 0.35;
+        ctx.translate(pinX, pinY - 10);
+        ctx.rotate(spin);
+        const bladeColors = hasPinwheel ? ['#fde047', '#38bdf8', '#f472b6', '#a78bfa'] : ['#b8a99a', '#a39485', '#b8a99a', '#a39485'];
+        for (let b = 0; b < 4; b++) {
+          ctx.save();
+          ctx.rotate((b * Math.PI) / 2);
+          ctx.fillStyle = bladeColors[b];
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.quadraticCurveTo(14, -14, 26, -3);
+          ctx.quadraticCurveTo(14, 10, 0, 0);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
       }
-      ctx.fillStyle = hasPinwheel ? '#fffbeb' : '#7187a3';
-      ctx.beginPath();
-      ctx.arc(0, 0, 5, 0, Math.PI * 2);
-      ctx.fill();
       ctx.restore();
-      if (!hasPinwheel) drawNextBadge(wx, wy - 30, 4, nextId === 'pinwheel', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.pinwheel);
+      if (!hasPinwheel) drawNextBadge(pinX, pinY - 34, 4, nextId === 'pinwheel', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.pinwheel);
       core.addRegion({
         id: 'home-furn-pinwheel',
-        x: wx - 32,
-        y: wy - 32,
-        w: 64,
-        h: 84,
+        x: pinX - 28,
+        y: pinY - 38,
+        w: 56,
+        h: 82,
         onTap: () => (core.catBubbleTtl > 0 ? core.dismissCatSpeech() : core.interactFurniture('pinwheel')),
       });
     }
 
-    // 8. Furniture #1: Auto Feeder (自动喂食器) - right floor
+    // 8. Furniture #1: Auto Feeder (自动喂食器) - right foreground
+    const feederX = this.vw - 54;
+    const feederY = stageCy + 22;
     {
-      const fx = 312;
-      const fy = stageCy + 14;
       const bounce = isReacting('feeder') ? Math.abs(Math.sin(timeMs / 90)) * 3 : 0;
+      const feederTex = res.get('prop-feeder');
       ctx.save();
-      if (!hasFeeder) ctx.globalAlpha = nextId === 'feeder' ? 0.68 : 0.36;
-      // Cat ears atop feeder
-      ctx.fillStyle = hasFeeder ? '#fb923c' : '#4a5d75';
-      ctx.beginPath();
-      ctx.moveTo(fx - 13, fy - 42 - bounce);
-      ctx.lineTo(fx - 9, fy - 54 - bounce);
-      ctx.lineTo(fx - 2, fy - 44 - bounce);
-      ctx.moveTo(fx + 13, fy - 42 - bounce);
-      ctx.lineTo(fx + 9, fy - 54 - bounce);
-      ctx.lineTo(fx + 2, fy - 44 - bounce);
-      ctx.fill();
-      // Main hopper body
-      this.fillRoundRect(ctx, fx - 16, fy - 45 - bounce, 32, 38, 8, hasFeeder ? '#fff8eb' : '#4a5e78', hasFeeder ? '#ea580c' : '#7b92ab', 1.6);
-      // Kibble window
-      this.fillRoundRect(ctx, fx - 10, fy - 37 - bounce, 20, 15, 4, hasFeeder ? '#d97706' : '#3a4b61');
-      if (hasFeeder) {
-        const ledPulse = core.session.progress.reducedMotion ? 1 : 0.55 + 0.45 * Math.sin(timeMs / 280);
-        ctx.fillStyle = `rgba(52, 211, 153, ${ledPulse})`;
-        ctx.beginPath();
-        ctx.arc(fx, fy - 15 - bounce, 3.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      // Bowl with kibble
-      this.fillRoundRect(ctx, fx - 21, fy - 8, 42, 12, 6, hasFeeder ? '#38bdf8' : '#3d4f66', '#ffffff', 1.3);
-      if (hasFeeder) {
-        ctx.fillStyle = '#b45309';
-        ctx.beginPath();
-        ctx.ellipse(fx, fy - 7, 13, 3.5, 0, 0, Math.PI * 2);
-        ctx.fill();
+      if (!hasFeeder) ctx.globalAlpha = nextId === 'feeder' ? 0.58 : 0.30;
+      if (feederTex) {
+        const fh = 70;
+        const fw = fh * (159 / 220);
+        ctx.drawImage(feederTex, feederX - fw / 2, feederY - fh + 8 - bounce, fw, fh);
+      } else {
+        this.fillRoundRect(ctx, feederX - 16, feederY - 45 - bounce, 32, 38, 8, hasFeeder ? '#fff8eb' : '#b8a99a', hasFeeder ? '#ea580c' : '#78685a', 1.6);
+        this.fillRoundRect(ctx, feederX - 10, feederY - 37 - bounce, 20, 15, 4, hasFeeder ? '#d97706' : '#8c7a6b');
+        this.fillRoundRect(ctx, feederX - 21, feederY - 8, 42, 12, 6, hasFeeder ? '#38bdf8' : '#9c8b7a', '#ffffff', 1.3);
       }
       ctx.restore();
-      if (!hasFeeder) drawNextBadge(fx, fy - 62, 1, nextId === 'feeder', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.feeder);
+      if (!hasFeeder) drawNextBadge(feederX, feederY - 62, 1, nextId === 'feeder', core.session.progress.coins >= ECONOMY_CONFIG.costs.house.feeder);
       core.addRegion({
         id: 'home-furn-feeder',
-        x: fx - 28,
-        y: fy - 62,
-        w: 56,
+        x: feederX - 26,
+        y: feederY - 62,
+        w: 52,
         h: 76,
         onTap: () => (core.catBubbleTtl > 0 ? core.dismissCatSpeech() : core.interactFurniture('feeder')),
       });
     }
 
-    // Optional bonus props (cushion, shelf, flywheel & gear collector)
-    if (hasCushion) {
-      this.fillRoundRect(ctx, this.vw / 2 - 54, stageCy - 7, 108, 18, 9, '#fda4af', '#fff1f2', 1.5);
+    // 9. Bonus Props: Cloud Cushion (云朵软垫) & Dried Fish Shelf (鱼干罐架) + Tech Badges
+    {
+      const cx = this.vw / 2 + 68;
+      const cy = stageCy + 24;
+      const cushionTex = res.get('prop-cushion');
+      const bounce = isReacting('cushion') ? Math.abs(Math.sin(timeMs / 80)) * 2.5 : 0;
+      if (hasCushion) {
+        if (cushionTex) {
+          const cw = 56;
+          const ch = cw * (155 / 220);
+          ctx.drawImage(cushionTex, cx - cw / 2, cy - ch / 2 - bounce, cw, ch);
+        } else {
+          this.fillRoundRect(ctx, this.vw / 2 - 54, stageCy - 7, 108, 18, 9, '#fda4af', '#fff1f2', 1.5);
+        }
+        core.addRegion({
+          id: 'home-furn-cushion',
+          x: cx - 28,
+          y: cy - 22,
+          w: 56,
+          h: 42,
+          onTap: () => (core.catBubbleTtl > 0 ? core.dismissCatSpeech() : core.interactFurniture('cushion')),
+        });
+      }
     }
-    if (hasShelf) {
-      this.fillRoundRect(ctx, 20, 250, 52, 9, 4, '#a96b38', '#ffe4b5', 1.2);
-      ctx.font = `700 11px ${FONT_FAMILY}`;
-      ctx.textAlign = 'center';
-      drawUiIcon(ctx, 'fish', 46, 242, 18);
+    const shelfX = 44;
+    const shelfY = panY + 30;
+    {
+      const shelfTex = res.get('prop-shelf');
+      const shake = isReacting('shelf') ? Math.sin(timeMs / 45) * 1.8 : 0;
+      if (hasShelf) {
+        if (shelfTex) {
+          const sw = 56;
+          const sh = sw * (216 / 220);
+          ctx.drawImage(shelfTex, shelfX - sw / 2 + shake, shelfY - sh / 2, sw, sh);
+        } else {
+          this.fillRoundRect(ctx, 18, shelfY + 8, 52, 9, 4, '#a96b38', '#ffe4b5', 1.2);
+          drawUiIcon(ctx, 'fish', shelfX, shelfY, 18);
+        }
+        core.addRegion({
+          id: 'home-furn-shelf',
+          x: shelfX - 28,
+          y: shelfY - 28,
+          w: 56,
+          h: 56,
+          onTap: () => (core.catBubbleTtl > 0 ? core.dismissCatSpeech() : core.interactFurniture('shelf')),
+        });
+      }
     }
     if (owned.includes('flywheel')) {
-      const fx = 104;
-      const fy = wainscotY - 12;
-      this.fillRoundRect(ctx, fx - 12, fy - 12, 24, 24, 12, 'rgba(6, 95, 70, 0.88)', '#34d399', 1.4);
-      drawUiIcon(ctx, 'bolt', fx, fy, 14);
+      const fx = panX + 20;
+      const fy = wainscotY + 10;
+      this.fillRoundRect(ctx, fx - 11, fy - 11, 22, 22, 11, 'rgba(6, 95, 70, 0.88)', '#34d399', 1.4);
+      drawUiIcon(ctx, 'bolt', fx, fy, 13);
     }
     if (owned.includes('collector')) {
-      const cxp = this.vw - 124;
-      const cyp = wainscotY - 12;
-      this.fillRoundRect(ctx, cxp - 12, cyp - 12, 24, 24, 12, 'rgba(30, 58, 138, 0.88)', '#38bdf8', 1.4);
-      drawUiIcon(ctx, 'shard', cxp, cyp, 14);
+      const cxp = panX + panW - 20;
+      const cyp = wainscotY + 10;
+      this.fillRoundRect(ctx, cxp - 11, cyp - 11, 22, 22, 11, 'rgba(30, 58, 138, 0.88)', '#38bdf8', 1.4);
+      this.drawShardBadgeIcon(ctx, cxp, cyp, 13);
     }
 
     // 8.5 Ambient Shimmer & Upgrade Glow Auras on Unlocked Cat House Tech Furniture
     if (!core.session.progress.reducedMotion) {
-      const t = timeMs / 1000;
       if (hasFeeder) {
         const feederPulse = 0.5 + 0.5 * Math.sin(t * 2.6);
-        const fGlow = ctx.createRadialGradient(312, stageCy - 8, 4, 312, stageCy - 8, 28 + feederPulse * 6);
+        const fGlow = ctx.createRadialGradient(feederX, feederY - 18, 4, feederX, feederY - 18, 26 + feederPulse * 6);
         fGlow.addColorStop(0, `rgba(251, 146, 60, ${0.22 + feederPulse * 0.14})`);
         fGlow.addColorStop(0.6, `rgba(52, 211, 153, ${0.12 + feederPulse * 0.08})`);
         fGlow.addColorStop(1, 'rgba(52, 211, 153, 0)');
         ctx.fillStyle = fGlow;
         ctx.beginPath();
-        ctx.arc(312, stageCy - 8, 34, 0, Math.PI * 2);
+        ctx.arc(feederX, feederY - 18, 32, 0, Math.PI * 2);
         ctx.fill();
         const motePhase = (t * 0.7) % 1;
-        this.drawFourPointSparkle(ctx, 306 + Math.sin(t * 2.2) * 8, stageCy - 20 - motePhase * 24, 3.6, 1.1, t * 1.4, '#fde047');
+        this.drawFourPointSparkle(ctx, feederX - 6 + Math.sin(t * 2.2) * 8, feederY - 30 - motePhase * 22, 3.4, 1.1, t * 1.4, '#f59e0b');
       }
       if (hasPinwheel) {
         for (let s = 0; s < 3; s++) {
           const ang = t * 1.3 + (s * Math.PI * 2) / 3;
-          const dist = 20 + Math.sin(t * 2.1 + s) * 6;
-          const sx = 314 + Math.cos(ang) * dist;
-          const sy = 304 + Math.sin(ang) * dist;
+          const dist = 18 + Math.sin(t * 2.1 + s) * 5;
+          const sx = pinX + Math.cos(ang) * dist;
+          const sy = pinY - 14 + Math.sin(ang) * dist;
           const tw = 0.55 + 0.45 * Math.sin(t * 4.2 + s * 1.7);
           ctx.save();
           ctx.globalAlpha = tw;
-          this.drawFourPointSparkle(ctx, sx, sy, 4.2, 1.3, t * 2 + s, s % 2 === 0 ? '#fde047' : '#38bdf8');
+          this.drawFourPointSparkle(ctx, sx, sy, 3.8, 1.2, t * 2 + s, s % 2 === 0 ? '#f59e0b' : '#38bdf8');
           ctx.restore();
         }
       }
@@ -2199,7 +2213,7 @@ export class CanvasRenderer {
         const shAlpha = 0.4 + 0.4 * Math.sin(t * 3.1);
         ctx.save();
         ctx.globalAlpha = shAlpha;
-        this.drawFourPointSparkle(ctx, 58, 236, 3.8, 1.1, t * 1.5, '#bae6fd');
+        this.drawFourPointSparkle(ctx, shelfX + 12, shelfY - 12, 3.6, 1.1, t * 1.5, '#38bdf8');
         ctx.restore();
       }
     }
@@ -2294,8 +2308,6 @@ export class CanvasRenderer {
   private drawHomeScreen(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
     const meta = core.getMetaSummary();
     const p = core.session.progress;
-    const currentLvl = Math.min(meta.total, p.lastLevel + 1);
-    const stageCy = 422 + Math.max(0, this.vh - 667) * 0.32;
 
     if (core.catBubbleText && core.catBubbleTtl > 0 && core.session.overlay === null) {
       core.addRegion({
@@ -2309,18 +2321,43 @@ export class CanvasRenderer {
       });
     }
 
-    this.drawHomeAtticScene(ctx, core, timeMs, stageCy);
+    // 1. Balanced utility corners: Progress (left) & Help + Settings (right) + Wool-Felt Main Logo
+    const topY = this.vt + 8;
+    const btnSize = 34;
+    const left1X = 14;
+    const right2X = this.vw - 14 - btnSize;
+    const right1X = right2X - btnSize - 8;
+
+    const logoTex = res.get('logo-main');
+    const logoW = 176;
+    const logoH = Math.round(logoW * (199 / 520));
+    const logoY = topY + 12;
+
+    const cardX = 20;
+    const cardY = logoY + logoH + 10;
+    const cardW = this.vw - 40;
+    const cardH = 68;
+    const cardBottom = cardY + cardH;
+
+    // Bottom Stack vertical rhythm anchored cleanly from bottom edge
+    const dockH = 52;
+    const dockY = this.vh - 64;
+    const subCtaH = 30;
+    const subCtaY = dockY - 40;
+    const ctaX = 52;
+    const ctaW = this.vw - 104;
+    const ctaH = 44;
+    const ctaY = subCtaY - 54;
+    const statsY = ctaY - 30;
+    const statsW = ctaW;
+    const statsH = 22;
+
+    // Responsive stage anchor positioned cleanly between top status card and bottom stats bar
+    const stageCy = Math.round(cardBottom + (statsY - cardBottom) * 0.78);
+
+    this.drawHomeAtticScene(ctx, core, res, timeMs, stageCy, cardBottom);
 
     const attic = core.getAtticSummary();
-    const hasCollectible = attic.vaultCoins > 0 || attic.vaultShards > 0;
-    const canAffordNext = Boolean(attic.nextItem && p.coins >= attic.nextItem.cost);
-
-    // 1. Balanced utility corners: Progress (left) & Help + Settings (right)
-    const topY = this.vt + 8;
-    const btnSize = 42;
-    const left1X = 24;
-    const right2X = this.vw - 24 - btnSize;
-    const right1X = right2X - btnSize - 8;
     const dailyCleared = core.getDailyClearedCount();
     const dailyAllDone = dailyCleared >= 3;
     const dailyChestReady = dailyCleared >= 1 && core.session.canOpenDailyBox;
@@ -2328,66 +2365,87 @@ export class CanvasRenderer {
     const weeklyState = core.getWeeklyAttendanceState();
     const redDotTarget = core.getHomeRedDotTarget();
 
-    this.drawCartoonIconButton(ctx, left1X, topY, btnSize, '#fbbf24', '#d97706', '#92400e', 'award');
+    // Soft circular wool-felt Progress medal button matching right-side felt utility buttons
+    {
+      const cx = left1X + btnSize / 2;
+      const cy = topY + btnSize / 2;
+      const r = btnSize / 2;
+      ctx.save();
+      ctx.fillStyle = 'rgba(139, 90, 43, 0.22)';
+      ctx.beginPath();
+      ctx.arc(cx, cy + 2, r, 0, Math.PI * 2);
+      ctx.fill();
+      const medGrad = ctx.createRadialGradient(cx - 4, cy - 5, 2, cx, cy, r);
+      medGrad.addColorStop(0, '#fde68a');
+      medGrad.addColorStop(0.65, '#f59e0b');
+      medGrad.addColorStop(1, '#d97706');
+      ctx.fillStyle = medGrad;
+      ctx.strokeStyle = '#fffbeb';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(120, 53, 15, 0.28)';
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 3.2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      this.drawHomeVectorIcon(ctx, 'award', cx, cy + 0.5, btnSize * 0.54);
+      ctx.restore();
+    }
     if (redDotTarget === 'progress') {
       const pulse = p.reducedMotion ? 1 : 0.6 + 0.4 * Math.sin(timeMs / 280);
       ctx.fillStyle = `rgba(239, 68, 68, ${pulse})`;
       ctx.beginPath();
-      ctx.arc(left1X + btnSize - 6, topY + 8, 5.5, 0, Math.PI * 2);
+      ctx.arc(left1X + btnSize - 4, topY + 5, 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 1.4;
       ctx.stroke();
     }
-    core.addRegion({ id: 'home-progress', x: left1X - 2, y: topY - 2, w: btnSize + 4, h: btnSize + 4, onTap: () => core.openProgress() });
+    core.addRegion({ id: 'home-progress', x: left1X - 2, y: topY - 2, w: btnSize + 6, h: btnSize + 6, onTap: () => core.openProgress() });
 
-    this.drawCartoonIconButton(ctx, right1X, topY, btnSize, '#38bdf8', '#0284c7', '#075985', 'help');
-    core.addRegion({ id: 'home-help', x: right1X - 2, y: topY - 2, w: btnSize + 4, h: btnSize + 4, onTap: () => core.openHelp() });
+    const helpTex = res.get('icon-help');
+    if (helpTex) {
+      ctx.drawImage(helpTex, right1X, topY, btnSize, btnSize);
+    } else {
+      this.drawCartoonIconButton(ctx, right1X, topY, btnSize, '#38bdf8', '#0284c7', '#075985', 'help');
+    }
+    core.addRegion({ id: 'home-help', x: right1X - 2, y: topY - 2, w: btnSize + 6, h: btnSize + 6, onTap: () => core.openHelp() });
 
-    this.drawCartoonIconButton(ctx, right2X, topY, btnSize, '#a78bfa', '#7c3aed', '#4c1d95', 'settings');
+    const settingsTex = res.get('icon-settings');
+    if (settingsTex) {
+      ctx.drawImage(settingsTex, right2X, topY, btnSize, btnSize);
+    } else {
+      this.drawCartoonIconButton(ctx, right2X, topY, btnSize, '#a78bfa', '#7c3aed', '#4c1d95', 'settings');
+    }
     core.addRegion({
-      id: 'home-settings', x: right2X - 2, y: topY - 2, w: btnSize + 4, h: btnSize + 4,
+      id: 'home-settings', x: right2X - 2, y: topY - 2, w: btnSize + 6, h: btnSize + 6,
       onTap: () => core.openSettings(),
     });
 
-    // 2. Unified Master Cozy Cat-Café Header Card (Combining Title, Daily/Weather, and Town Electrification Status)
-    const cardX = 26;
-    const cardY = topY + btnSize + 7;
-    const cardW = 323;
-    const cardH = 108;
-    this.fillRoundRect(ctx, cardX, cardY + 3, cardW, cardH, 16, 'rgba(120, 53, 15, 0.28)');
-    this.fillRoundRect(ctx, cardX, cardY, cardW, cardH, 16, '#fefae0', '#d9a42e', 2.2);
+    // Main Handcrafted Felt Logo + Cozy Cream Status Strip
+    if (logoTex) {
+      ctx.drawImage(logoTex, (this.vw - logoW) / 2, logoY, logoW, logoH);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.font = `900 22px ${FONT_FAMILY}`;
+      this.drawOutlinedText(ctx, core.t('heroTitle'), this.vw / 2, logoY + logoH / 2, '#5b3a1a', '#fffbeb', 3.4);
+    }
 
-    // Perched Star Medallion centered on top frame edge of card
-    const starMedalX = this.vw / 2;
-    const starMedalY = cardY;
-    ctx.fillStyle = '#a85305';
-    ctx.beginPath();
-    ctx.arc(starMedalX, starMedalY + 2, 12, 0, Math.PI * 2);
-    ctx.fill();
-    const starGrad = ctx.createLinearGradient(0, starMedalY - 12, 0, starMedalY + 12);
-    starGrad.addColorStop(0, '#ffd447');
-    starGrad.addColorStop(1, '#f58c16');
-    ctx.fillStyle = starGrad;
-    ctx.strokeStyle = '#fffbeb';
-    ctx.lineWidth = 2.0;
-    ctx.beginPath();
-    ctx.arc(starMedalX, starMedalY, 11.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    this.drawStarShape(ctx, starMedalX, starMedalY, 6.5, 2.8, '#fffdf0', '#8c4b06');
-
-    // Hero brand title inside master card
-    ctx.textAlign = 'center';
-    ctx.font = `900 18px ${FONT_FAMILY}`;
-    this.drawOutlinedText(ctx, core.t('heroTitle'), starMedalX, cardY + 26, '#5b3a1a', '#fffbeb', 3.0);
+    this.fillRoundRect(ctx, cardX, cardY + 2, cardW, cardH, 15, 'rgba(139, 90, 43, 0.10)');
+    this.fillRoundRect(ctx, cardX, cardY, cardW, cardH, 15, 'rgba(255, 250, 238, 0.94)', '#e5c88c', 1.5);
 
     // 3. Unified Daily Order & Weather Pills inside card
-    const barY = cardY + 38;
-    const dailyW = 148;
-    const weatherW = 132;
-    const pillGap = 12;
-    const rowX = cardX + 16;
+    const barY = cardY + 9;
+    const pillGap = 10;
+    const innerW = cardW - 24;
+    const dailyW = Math.round(innerW * 0.52);
+    const weatherW = innerW - dailyW - pillGap;
+    const rowX = cardX + 12;
     const dailyX = rowX;
     const weatherX = rowX + dailyW + pillGap;
     const weather = core.getWeatherState();
@@ -2397,61 +2455,65 @@ export class CanvasRenderer {
     const dailyLocked = meta.cleared < core.workshopUnlockLevel;
     const ordersAlert = !dailyLocked && core.hasTownOrdersAttention().any;
     if (dailyLocked) {
-      // Early game (< 5 cleared): keep Home free of daily entries; show calm campaign progress indicator
-      this.fillRoundRect(ctx, dailyX, barY, dailyW, 28, 14, '#fffbeb', '#e2b248', 1.3);
-      drawUiIcon(ctx, 'bolt', dailyX + 14, barY + 14, 12);
+      this.fillRoundRect(ctx, dailyX, barY, dailyW, 26, 13, '#fffbeb', '#e2b248', 1.3);
+      drawUiIcon(ctx, 'bolt', dailyX + 14, barY + 13, 12);
       ctx.textAlign = 'left';
       ctx.fillStyle = '#78350f';
       ctx.font = `800 10px ${FONT_FAMILY}`;
-      ctx.fillText(core.t('homeEarlyInspectPill', { cleared: meta.cleared }), dailyX + 26, barY + 14.5, dailyW - 34);
+      ctx.fillText(core.t('homeEarlyInspectPill', { cleared: meta.cleared }), dailyX + 26, barY + 13.5, dailyW - 34);
     } else {
       const dailyBorder = dailyCompleted ? '#059669' : dailyChestReady ? '#d97706' : weeklyState.canClaim ? '#f59e0b' : '#3b82f6';
       const dailyBg = dailyCompleted ? '#ecfdf5' : dailyChestReady ? '#fef3c7' : '#fffbeb';
       ctx.save();
-      this.fillRoundRect(ctx, dailyX, barY, dailyW, 28, 14, dailyBg, dailyBorder, 1.4);
-      drawUiIcon(ctx, 'calendar', dailyX + 14, barY + 14, 12);
+      this.fillRoundRect(ctx, dailyX, barY, dailyW, 26, 13, dailyBg, dailyBorder, 1.4);
+      const tgTex = res.get('icon-telegram');
+      if (tgTex) {
+        this.drawAspectImage(ctx, tgTex, dailyX + 14, barY + 13, 16, 16, 128, 123);
+      } else {
+        drawUiIcon(ctx, 'calendar', dailyX + 14, barY + 13, 12);
+      }
       ctx.textAlign = 'left';
       ctx.fillStyle = '#78350f';
       ctx.font = `800 10px ${FONT_FAMILY}`;
-      ctx.fillText(core.t('dailyPill', { done: dailyCleared }), dailyX + 26, barY + 14.5, dailyW - 42);
+      ctx.fillText(core.t('dailyPill', { done: dailyCleared }), dailyX + 26, barY + 13.5, dailyW - 42);
       if (redDotTarget === 'daily' && (dailyChestReady || ordersAlert)) {
         const pulse = p.reducedMotion ? 1 : 0.6 + 0.4 * Math.sin(timeMs / 260);
         ctx.fillStyle = dailyChestReady
           ? `rgba(217, 119, 6, ${0.55 + pulse * 0.45})`
           : `rgba(239, 68, 68, ${pulse})`;
         ctx.beginPath();
-        ctx.arc(dailyX + dailyW - 13, barY + 14, 4.5, 0, Math.PI * 2);
+        ctx.arc(dailyX + dailyW - 13, barY + 13, 4.5, 0, Math.PI * 2);
         ctx.fill();
       } else if (dailyCompleted) {
         ctx.fillStyle = '#059669';
-        drawUiIcon(ctx, 'check', dailyX + dailyW - 13, barY + 14, 10);
+        drawUiIcon(ctx, 'check', dailyX + dailyW - 13, barY + 13, 10);
       }
       ctx.restore();
-      core.addRegion({ id: 'home-daily', x: dailyX - 2, y: barY - 2, w: dailyW + 4, h: 32, onTap: () => core.openDailyFeature() });
+      core.addRegion({ id: 'home-daily', x: dailyX, y: barY - 2, w: dailyW + 4, h: 30, onTap: () => core.openDailyFeature() });
     }
 
     const weatherBorder = weather.weather === 'rain' ? '#0284c7' : weather.weather === 'snow' ? '#38bdf8' : weather.timeOfDay === 'night' ? '#7c3aed' : '#d97706';
     const weatherBg = weather.weather === 'rain' ? '#f0f9ff' : weather.weather === 'snow' ? '#e0f2fe' : weather.timeOfDay === 'night' ? '#f3e8ff' : '#fef3c7';
-    this.fillRoundRect(ctx, weatherX, barY, weatherW, 28, 14, weatherBg, weatherBorder, 1.4);
+    this.fillRoundRect(ctx, weatherX, barY, weatherW, 26, 13, weatherBg, weatherBorder, 1.4);
     const homeWeatherIcon: UiIconName = weather.weather === 'rain' ? 'rain' : weather.weather === 'snow' ? 'snow' : weather.timeOfDay === 'night' ? 'moon' : 'sun';
-    drawUiIcon(ctx, homeWeatherIcon, weatherX + 14, barY + 14, 12);
+    drawUiIcon(ctx, homeWeatherIcon, weatherX + 14, barY + 13, 12);
     ctx.textAlign = 'left';
     ctx.fillStyle = '#78350f';
     ctx.font = `800 10px ${FONT_FAMILY}`;
-    ctx.fillText(`${core.weatherLabel(weather)} ${effPct}%`, weatherX + 26, barY + 14.5, weatherW - 36);
+    ctx.fillText(`${core.weatherLabel(weather)} ${effPct}%`, weatherX + 26, barY + 13.5, weatherW - 36);
     core.addRegion({ id: 'home-weather', x: weatherX - 2, y: barY, w: weatherW + 4, h: 28, onTap: () => core.showWeatherInfo() });
 
-    // 3.5 Town Electrification Status Bar inside master card
+    // 3.5 Town Electrification Status Bar inside card
     const town = core.getTownStatus();
-    const townX = cardX + 16;
-    const townY = barY + 36;
-    const townW = cardW - 32;
+    const townX = cardX + 12;
+    const townY = barY + 34;
+    const townW = cardW - 24;
     const townH = 22;
     this.fillRoundRect(
       ctx, townX, townY, townW, townH, 11,
       town.allLit ? '#ecfdf5' : '#fffbeb',
       town.allLit ? '#34d399' : '#d9a42e',
-      1.4,
+      1.3,
     );
     drawUiIcon(ctx, 'bolt', townX + 12, townY + townH / 2, 10);
     ctx.textAlign = 'left';
@@ -2459,7 +2521,7 @@ export class CanvasRenderer {
     ctx.font = `800 9.5px ${FONT_FAMILY}`;
     ctx.fillText(core.t('townStatusRate', { pct: town.pct }), townX + 22, townY + townH / 2 + 0.5, 90);
 
-    const dotsStartX = townX + 118;
+    const dotsStartX = townX + 114;
     const dotStep = 13;
     town.districts.forEach((d, idx) => {
       const dx = dotsStartX + idx * dotStep;
@@ -2507,84 +2569,76 @@ export class CanvasRenderer {
     ctx.font = `800 9.5px ${FONT_FAMILY}`;
     ctx.fillText(districtLabel, townX + townW - 8, townY + townH / 2 + 0.5, 110);
 
-    // 4. Center Mascot Spotlight Stage (and Cozy Lamp Hearth Shift in Rain/Snow!)
+    // 4. Center Mascot Spotlight Stage & Knitted Cat Bed (cat-bed.png)
     const warming = core.isCatWarmingByLamp() && !core.atticInteractId;
     const climaxGlow = core.homeHouseArcGlowTtl > 0 ? Math.min(1, core.homeHouseArcGlowTtl / 1.4) : 0;
-    const floorGlow = ctx.createRadialGradient(this.vw / 2, stageCy, 8, this.vw / 2, stageCy, 118 + climaxGlow * 28);
-    floorGlow.addColorStop(0, climaxGlow > 0 ? `rgba(253, 224, 71, ${(0.55 + climaxGlow * 0.35).toFixed(2)})` : attic.litCount > 0 ? 'rgba(255, 212, 92, 0.58)' : 'rgba(255, 198, 86, 0.34)');
-    floorGlow.addColorStop(0.6, climaxGlow > 0 ? 'rgba(52, 211, 153, 0.24)' : 'rgba(255, 190, 64, 0.16)');
+    const stageCx = this.vw / 2;
+    const floorGlow = ctx.createRadialGradient(stageCx, stageCy, 8, stageCx, stageCy, 118 + climaxGlow * 28);
+    floorGlow.addColorStop(0, climaxGlow > 0 ? `rgba(253, 224, 71, ${(0.55 + climaxGlow * 0.35).toFixed(2)})` : attic.litCount > 0 ? 'rgba(255, 212, 92, 0.45)' : 'rgba(255, 198, 86, 0.28)');
+    floorGlow.addColorStop(0.6, climaxGlow > 0 ? 'rgba(52, 211, 153, 0.22)' : 'rgba(255, 190, 64, 0.12)');
     floorGlow.addColorStop(1, 'rgba(255, 190, 64, 0)');
     ctx.fillStyle = floorGlow;
     ctx.beginPath();
-    ctx.ellipse(this.vw / 2, stageCy, 118 + climaxGlow * 28, 44 + climaxGlow * 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(stageCx, stageCy, 118 + climaxGlow * 28, 44 + climaxGlow * 10, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Golden Cartoon Stage Pedestal
-    const stageCx = this.vw / 2;
-    ctx.fillStyle = '#9e5c0a';
-    ctx.beginPath();
-    ctx.ellipse(stageCx, stageCy + 6, 76, 20, 0, 0, Math.PI * 2);
-    ctx.fill();
-    const pedGrad = ctx.createLinearGradient(stageCx - 76, stageCy - 20, stageCx + 76, stageCy + 20);
-    pedGrad.addColorStop(0, '#ffe885');
-    pedGrad.addColorStop(0.5, '#ffbe3b');
-    pedGrad.addColorStop(1, '#e88b12');
-    ctx.fillStyle = pedGrad;
-    ctx.strokeStyle = climaxGlow > 0 ? '#6ee7b7' : '#fff5cf';
-    ctx.lineWidth = climaxGlow > 0 ? 3.0 : 2.4;
-    ctx.beginPath();
-    ctx.ellipse(stageCx, stageCy, 76, 19, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    const bedTex = res.get('cat-bed');
+    if (bedTex) {
+      const bedW = 144;
+      const bedH = Math.round(bedW * (229 / 320));
+      ctx.drawImage(bedTex, stageCx - bedW / 2, stageCy - bedH * 0.50, bedW, bedH);
+    } else {
+      ctx.fillStyle = '#9e5c0a';
+      ctx.beginPath();
+      ctx.ellipse(stageCx, stageCy + 6, 76, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
+      const pedGrad = ctx.createLinearGradient(stageCx - 76, stageCy - 20, stageCx + 76, stageCy + 20);
+      pedGrad.addColorStop(0, '#ffe885');
+      pedGrad.addColorStop(0.5, '#ffbe3b');
+      pedGrad.addColorStop(1, '#e88b12');
+      ctx.fillStyle = pedGrad;
+      ctx.strokeStyle = climaxGlow > 0 ? '#6ee7b7' : '#fff5cf';
+      ctx.lineWidth = climaxGlow > 0 ? 3.0 : 2.4;
+      ctx.beginPath();
+      ctx.ellipse(stageCx, stageCy, 76, 19, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
 
-    ctx.fillStyle = 'rgba(255, 252, 232, 0.65)';
-    ctx.beginPath();
-    ctx.ellipse(stageCx, stageCy - 2, 48, 9, 0, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.fillStyle = 'rgba(255, 252, 232, 0.65)';
+      ctx.beginPath();
+      ctx.ellipse(stageCx, stageCy - 2, 48, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    // Floating twinkling cartoon sparks flanking the cat
     const sparkOffsets = [
-      { dx: -92, dy: -74, r: 5, phase: 0 },
-      { dx: 96, dy: -64, r: 4.5, phase: 1.8 },
-      { dx: -76, dy: -16, r: 3.5, phase: 3.1 },
-      { dx: 82, dy: -12, r: 4, phase: 4.4 },
+      { dx: -88, dy: -74, r: 4.5, phase: 0 },
+      { dx: 92, dy: -66, r: 4.2, phase: 1.8 },
+      { dx: -74, dy: -18, r: 3.2, phase: 3.1 },
+      { dx: 78, dy: -14, r: 3.6, phase: 4.4 },
     ];
     for (const sp of sparkOffsets) {
-      const bob = p.reducedMotion ? 0 : Math.sin(timeMs / 460 + sp.phase) * 5;
-      const alpha = (attic.litCount > 0 ? 0.55 : 0.3) + (p.reducedMotion ? 0.2 : 0.4 * Math.sin(timeMs / 340 + sp.phase));
+      const bob = p.reducedMotion ? 0 : Math.sin(timeMs / 460 + sp.phase) * 4;
+      const alpha = (attic.litCount > 0 ? 0.50 : 0.28) + (p.reducedMotion ? 0.2 : 0.35 * Math.sin(timeMs / 340 + sp.phase));
       ctx.save();
       ctx.globalAlpha = alpha;
       this.drawStarShape(ctx, stageCx + sp.dx, stageCy + sp.dy + bob, sp.r * 1.6, sp.r * 0.65, '#ffe573', '#d97706');
       ctx.restore();
     }
 
-    // Expressive Cat Electrician Character (always centered on golden cushion; lamp casts warm hearth glow across in rain/snow)
     const catCx = stageCx;
     if (warming) {
-      const lampGlow = ctx.createLinearGradient(56, stageCy - 125, catCx + 40, stageCy + 10);
-      lampGlow.addColorStop(0, 'rgba(253, 224, 71, 0.34)');
-      lampGlow.addColorStop(0.55, 'rgba(253, 224, 71, 0.20)');
-      lampGlow.addColorStop(1, 'rgba(253, 224, 71, 0)');
-      ctx.fillStyle = lampGlow;
+      // Soft radial hearth light enveloping the cat without hard polygon edges
+      const lampBloom = ctx.createRadialGradient(catCx - 36, stageCy - 68, 10, catCx - 16, stageCy - 48, 134);
+      lampBloom.addColorStop(0, 'rgba(253, 224, 71, 0.26)');
+      lampBloom.addColorStop(0.55, 'rgba(253, 224, 71, 0.11)');
+      lampBloom.addColorStop(1, 'rgba(253, 224, 71, 0)');
+      ctx.fillStyle = lampBloom;
       ctx.beginPath();
-      ctx.moveTo(42, stageCy - 124);
-      ctx.lineTo(catCx + 58, stageCy - 140);
-      ctx.lineTo(catCx + 68, stageCy + 18);
-      ctx.lineTo(42, stageCy + 16);
-      ctx.closePath();
-      ctx.fill();
-
-      const hearth = ctx.createRadialGradient(catCx - 10, stageCy - 18, 6, catCx - 10, stageCy - 18, 72);
-      hearth.addColorStop(0, 'rgba(253, 224, 71, 0.30)');
-      hearth.addColorStop(1, 'rgba(253, 224, 71, 0)');
-      ctx.fillStyle = hearth;
-      ctx.beginPath();
-      ctx.arc(catCx - 10, stageCy - 18, 72, 0, Math.PI * 2);
+      ctx.arc(catCx - 16, stageCy - 48, 134, 0, Math.PI * 2);
       ctx.fill();
     }
-    const floatY = p.reducedMotion ? 0 : Math.sin(timeMs / 480) * 3;
-    const catSize = 158;
-    const catTop = stageCy - 156 + floatY;
+    const catSize = 152;
+    const catTop = stageCy - 148;
     const homePose: CatPoseId = core.currentHomePose();
     this.drawCatSprite(
       ctx,
@@ -2597,13 +2651,17 @@ export class CanvasRenderer {
       timeMs,
       undefined,
       core.getCatWeatherMood(),
+      undefined,
+      core.catPoseTtl > 0 && homePose !== 'idle',
+      'home-cat',
+      p.reducedMotion,
     );
     core.addRegion({
       id: 'home-cat',
       x: catCx - 48,
       y: catTop + 14,
       w: 96,
-      h: 148,
+      h: 142,
       onTap: () => (core.catBubbleTtl > 0 && core.catBubbleResidentId !== null ? core.dismissCatSpeech() : core.petHomeCat()),
     });
 
@@ -2637,7 +2695,6 @@ export class CanvasRenderer {
           core.dailyClimaxTtl > 0,
           core.session.progress.reducedMotion,
         );
-        // Interactive mini thank-you heart/bubble badge above each neighbor cat
         const badgePulse = core.session.progress.reducedMotion ? 0 : Math.sin(timeMs / 280 + idx * 1.3) * 2;
         const badgeY = spot.y + bounceOffset - 38 + badgePulse;
         const isSelectedRes = core.catBubbleResidentIndex === idx && core.catBubbleTtl > 0;
@@ -2684,22 +2741,22 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // Glowing Attic Pickup Orbs (电量光圈 & 碎片光圈) rendered directly at the Cat House when yields are ready
+    // Glowing Attic Pickup Orbs (电量光圈 & 碎片光圈) flanking the cat cleanly without overlapping lamp/drill
     const canDoubleAttic = core.canWatchAtticDouble();
     if (attic.vaultCoins > 0) {
-      const orbX = stageCx - 92;
-      const orbY = stageCy - 102 + (p.reducedMotion ? 0 : Math.sin(timeMs / 340) * 4);
+      const orbX = stageCx - 86;
+      const orbY = stageCy - 122 + (p.reducedMotion ? 0 : Math.sin(timeMs / 340) * 3.5);
       this.drawHomePickupOrb(ctx, orbX, orbY, 'power', attic.vaultCoins, timeMs, p.reducedMotion, canDoubleAttic);
       core.addRegion({ id: 'home-collect-power', x: orbX - 25, y: orbY - 25, w: 50, h: 56, onTap: () => core.requestHouseCollect('all') });
     }
     if (attic.vaultShards > 0) {
-      const orbX = stageCx + 92;
-      const orbY = stageCy - 102 + (p.reducedMotion ? 0 : Math.sin(timeMs / 340 + 2.1) * 4);
+      const orbX = stageCx + 86;
+      const orbY = stageCy - 122 + (p.reducedMotion ? 0 : Math.sin(timeMs / 340 + 2.1) * 3.5);
       this.drawHomePickupOrb(ctx, orbX, orbY, 'shards', attic.vaultShards, timeMs, p.reducedMotion, canDoubleAttic);
       core.addRegion({ id: 'home-collect-shards', x: orbX - 25, y: orbY - 25, w: 50, h: 56, onTap: () => core.requestHouseCollect('all') });
     }
 
-    // Portrait Card Speech Bubble matching reference character card style
+    // Portrait Card Speech Bubble
     if (core.catBubbleText && core.catBubbleTtl > 0) {
       const bubW = Math.min(this.vw - 24, 342);
       const bubH = 74;
@@ -2746,56 +2803,56 @@ export class CanvasRenderer {
       }
     }
 
-    // 5. Bottom Stack: Cat House Feed Bar (optional) -> Stats Bar -> Primary CTA -> Secondary CTA -> Dock
-    const dockH = 52;
-    const dockY = this.vh - 68;
-    const subCtaH = 26;
-    const subCtaY = dockY - 32;
-    const ctaX = 54;
-    const ctaW = 267;
-    const ctaH = 46;
-    const ctaY = subCtaY - 54;
-    const statsY = ctaY - 24;
-    const statsW = ctaW;
-    const statsH = 20;
-
-
-
-    // 5.2 Secondary Information / Progress Stats Bar
-    this.fillRoundRect(ctx, ctaX, statsY, statsW, statsH, 10, 'rgba(15, 32, 54, 0.78)', '#e2b248', 1.2);
+    // 5.2 Secondary Information / Progress Stats Bar (Wool-Felt Icons)
+    this.fillRoundRect(ctx, ctaX, statsY, statsW, statsH, 11, 'rgba(255, 250, 238, 0.94)', '#e5c88c', 1.3);
     ctx.textAlign = 'center';
-    const statParts: { icon: UiIconName; text: string }[] = [
-      { icon: 'star', text: String(meta.stars) },
-      { icon: 'bolt', text: String(meta.coins) },
-      { icon: 'shard', text: String(meta.gearShards) },
-      { icon: 'trophy', text: `${meta.cleared}/${meta.total}` },
+    const statParts: {
+      iconKey: string;
+      nw: number;
+      nh: number;
+      fallback: UiIconName;
+      text: string;
+    }[] = [
+      { iconKey: 'icon-star', nw: 88, nh: 86, fallback: 'star', text: String(meta.stars) },
+      { iconKey: 'icon-bolt', nw: 60, nh: 88, fallback: 'bolt', text: String(meta.coins) },
+      { iconKey: 'icon-shard', nw: 112, nh: 95, fallback: 'shard', text: String(meta.gearShards) },
+      { iconKey: 'icon-battery', nw: 50, nh: 88, fallback: 'trophy', text: `${meta.cleared}/${meta.total}` },
     ];
     ctx.font = `900 10.5px ${FONT_FAMILY}`;
-    const statGap = 8;
-    const statWidths = statParts.map((part) => 12 + 3 + ctx.measureText(part.text).width);
+    const statGap = 10;
+    const statWidths = statParts.map((part) => 14 + 4 + ctx.measureText(part.text).width);
     const statTotal = statWidths.reduce((sum, value) => sum + value, 0) + statGap * (statParts.length - 1);
     let statX = ctaX + statsW / 2 - statTotal / 2;
     statParts.forEach((part, index) => {
-      drawUiIcon(ctx, part.icon, statX + 6, statsY + statsH / 2, 12);
-      ctx.fillStyle = '#fffdf0';
+      const iconTex = res.get(part.iconKey);
+      if (iconTex) {
+        this.drawAspectImage(ctx, iconTex, statX + 7, statsY + statsH / 2, 14, 15, part.nw, part.nh);
+      } else {
+        drawUiIcon(ctx, part.fallback, statX + 7, statsY + statsH / 2, 12);
+      }
+      ctx.fillStyle = '#6b3b12';
       ctx.textAlign = 'left';
-      ctx.fillText(part.text, statX + 15, statsY + statsH / 2 + 0.5);
+      ctx.fillText(part.text, statX + 16, statsY + statsH / 2 + 0.5);
       statX += statWidths[index] + statGap;
     });
 
-    // 5.3 Primary CTA: always "继续主线" in early game (< 5 cleared) and while current campaign level is not yet 3-starred;
-    // promotes Daily Work Orders only when daily is incomplete AND player already 3-starred their current campaign level.
+    // 5.3 Primary CTA (9-slice stretched btn-primary-orange.png with gradient fallback)
     const clearedCount = meta.cleared;
     const isEarlyGame = clearedCount < core.workshopUnlockLevel;
     const promoteDaily = core.shouldPromoteDailyCta();
 
-    this.fillRoundRect(ctx, ctaX, ctaY + 4, ctaW, ctaH, 23, '#a33905');
-    const ctaGrad = ctx.createLinearGradient(ctaX, ctaY, ctaX, ctaY + ctaH);
-    ctaGrad.addColorStop(0, '#ffa933');
-    ctaGrad.addColorStop(0.55, '#f57c16');
-    ctaGrad.addColorStop(1, '#e35a0c');
-    this.fillRoundRect(ctx, ctaX, ctaY, ctaW, ctaH, 23, ctaGrad, '#fff6e3', 2.6);
-    this.fillRoundRect(ctx, ctaX + 18, ctaY + 4, ctaW - 36, 12, 6, 'rgba(255,255,255,0.28)');
+    const btnTex = res.get('btn-primary-orange');
+    if (btnTex) {
+      this.drawNineSlice(ctx, btnTex, 320, 118, ctaX, ctaY - 2, ctaW, ctaH + 7, 48, 28, 48, 32);
+    } else {
+      this.fillRoundRect(ctx, ctaX, ctaY + 4, ctaW, ctaH, 23, '#a33905');
+      const ctaGrad = ctx.createLinearGradient(ctaX, ctaY, ctaX, ctaY + ctaH);
+      ctaGrad.addColorStop(0, '#ffa933');
+      ctaGrad.addColorStop(0.55, '#f57c16');
+      ctaGrad.addColorStop(1, '#e35a0c');
+      this.fillRoundRect(ctx, ctaX, ctaY, ctaW, ctaH, 23, ctaGrad, '#fff6e3', 2.6);
+      this.fillRoundRect(ctx, ctaX + 18, ctaY + 4, ctaW - 36, 12, 6, 'rgba(255,255,255,0.28)');
+    }
 
     if (isEarlyGame) {
       const ctaText = core.t('homeEarlyCampaignCta');
@@ -2803,8 +2860,8 @@ export class CanvasRenderer {
       ctx.font = `900 18px ${FONT_FAMILY}`;
       const ctaTextW = Math.min(ctaW - 60, ctx.measureText(ctaText).width);
       const playIconX = this.vw / 2 - ctaTextW / 2 - 14;
-      this.drawHomeVectorIcon(ctx, 'play', playIconX, ctaY + ctaH / 2 + 0.5, 20);
-      this.drawOutlinedText(ctx, ctaText, this.vw / 2 + 10, ctaY + ctaH / 2 + 1, '#ffffff', '#7d2902', 3.4, ctaW - 56);
+      this.drawHomeVectorIcon(ctx, 'play', playIconX, ctaY + ctaH / 2, 20);
+      this.drawOutlinedText(ctx, ctaText, this.vw / 2 + 10, ctaY + ctaH / 2 + 0.5, '#ffffff', '#7d2902', 3.4, ctaW - 56);
       core.addRegion({ id: 'home-campaign', x: ctaX, y: ctaY, w: ctaW, h: ctaH + 5, onTap: () => core.playCampaign() });
     } else if (promoteDaily) {
       const ctaText = core.t('dailyPill', { done: core.getDailyClearedCount() });
@@ -2812,18 +2869,27 @@ export class CanvasRenderer {
       ctx.font = `900 18px ${FONT_FAMILY}`;
       const ctaTextW = Math.min(ctaW - 60, ctx.measureText(ctaText).width);
       const iconX = this.vw / 2 - ctaTextW / 2 - 14;
-      this.drawHomeVectorIcon(ctx, 'daily-progress', iconX, ctaY + ctaH / 2 + 0.5, 20);
-      this.drawOutlinedText(ctx, ctaText, this.vw / 2 + 10, ctaY + ctaH / 2 + 1, '#ffffff', '#7d2902', 3.4, ctaW - 56);
+      const tgTex = res.get('icon-telegram');
+      if (tgTex) {
+        this.drawAspectImage(ctx, tgTex, iconX, ctaY + ctaH / 2, 22, 22, 128, 123);
+      } else {
+        this.drawHomeVectorIcon(ctx, 'daily-progress', iconX, ctaY + ctaH / 2, 20);
+      }
+      this.drawOutlinedText(ctx, ctaText, this.vw / 2 + 10, ctaY + ctaH / 2 + 0.5, '#ffffff', '#7d2902', 3.4, ctaW - 56);
       core.addRegion({ id: 'home-daily-cta', x: ctaX, y: ctaY, w: ctaW, h: ctaH + 5, onTap: () => core.openDailyFeature() });
 
-      // Secondary Entry below Primary CTA: Continue Campaign
       const subW = 196;
       const subX = (this.vw - subW) / 2;
-      this.fillRoundRect(ctx, subX, subCtaY, subW, subCtaH, 13, 'rgba(15, 34, 58, 0.86)', '#38bdf8', 1.3);
+      const mintTex = res.get('btn-secondary-mint');
+      if (mintTex) {
+        this.drawNineSlice(ctx, mintTex, 320, 131, subX - 2, subCtaY - 2, subW + 4, subCtaH + 5, 64, 34, 64, 36);
+      } else {
+        this.fillRoundRect(ctx, subX, subCtaY, subW, subCtaH, 13, 'rgba(255, 250, 238, 0.94)', '#38bdf8', 1.4);
+      }
       this.drawHomeVectorIcon(ctx, 'play', subX + 20, subCtaY + subCtaH / 2, 13);
       ctx.textAlign = 'center';
       ctx.font = `800 12px ${FONT_FAMILY}`;
-      ctx.fillStyle = '#e0f2fe';
+      ctx.fillStyle = mintTex ? '#1b4d38' : '#0369a1';
       ctx.fillText(core.t('homeCampaignContinueCta'), this.vw / 2 + 7, subCtaY + subCtaH / 2 + 0.5, subW - 44);
       core.addRegion({ id: 'home-campaign', x: subX, y: subCtaY, w: subW, h: subCtaH, onTap: () => core.playCampaign() });
     } else {
@@ -2832,24 +2898,42 @@ export class CanvasRenderer {
       ctx.font = `900 18px ${FONT_FAMILY}`;
       const ctaTextW = Math.min(ctaW - 60, ctx.measureText(ctaText).width);
       const playIconX = this.vw / 2 - ctaTextW / 2 - 14;
-      this.drawHomeVectorIcon(ctx, 'play', playIconX, ctaY + ctaH / 2 + 0.5, 20);
-      this.drawOutlinedText(ctx, ctaText, this.vw / 2 + 10, ctaY + ctaH / 2 + 1, '#ffffff', '#7d2902', 3.4, ctaW - 56);
+      this.drawHomeVectorIcon(ctx, 'play', playIconX, ctaY + ctaH / 2, 20);
+      this.drawOutlinedText(ctx, ctaText, this.vw / 2 + 10, ctaY + ctaH / 2 + 0.5, '#ffffff', '#7d2902', 3.4, ctaW - 56);
       core.addRegion({ id: 'home-campaign', x: ctaX, y: ctaY, w: ctaW, h: ctaH + 5, onTap: () => core.playCampaign() });
 
-      // Secondary Entry below Primary CTA: Daily Work Orders / Supply Box / Tomorrow Notice
       const subW = 196;
       const subX = (this.vw - subW) / 2;
       const hasSupply = dailyAllDone && core.session.canOpenDailyBox;
+      const mintTex = !dailyAllDone ? res.get('btn-secondary-mint') : null;
       const subBg = !dailyAllDone
-        ? 'rgba(15, 34, 58, 0.86)'
+        ? 'rgba(255, 250, 238, 0.94)'
         : hasSupply
-          ? 'rgba(120, 53, 15, 0.90)'
-          : 'rgba(6, 78, 59, 0.88)';
-      const subBorder = !dailyAllDone ? '#38bdf8' : hasSupply ? '#fbbf24' : '#34d399';
-      const subFg = !dailyAllDone ? '#e0f2fe' : hasSupply ? '#fef08a' : '#a7f3d0';
+          ? '#fef3c7'
+          : '#ecfdf5';
+      const subBorder = !dailyAllDone ? '#38bdf8' : hasSupply ? '#f59e0b' : '#10b981';
+      const subFg = mintTex ? '#1b4d38' : !dailyAllDone ? '#0369a1' : hasSupply ? '#92400e' : '#047857';
       const subIcon = !dailyAllDone ? 'daily-progress' : hasSupply ? 'daily-ready' : 'daily-done';
-      this.fillRoundRect(ctx, subX, subCtaY, subW, subCtaH, 13, subBg, subBorder, 1.3);
-      this.drawHomeVectorIcon(ctx, subIcon, subX + 20, subCtaY + subCtaH / 2, 13);
+      if (mintTex) {
+        this.drawNineSlice(ctx, mintTex, 320, 131, subX - 2, subCtaY - 2, subW + 4, subCtaH + 5, 64, 34, 64, 36);
+      } else {
+        this.fillRoundRect(ctx, subX, subCtaY, subW, subCtaH, 13, subBg, subBorder, 1.4);
+      }
+      const subTex = hasSupply ? res.get('icon-chest') : res.get('icon-telegram');
+      if (subTex) {
+        this.drawAspectImage(
+          ctx,
+          subTex,
+          subX + 20,
+          subCtaY + subCtaH / 2,
+          16,
+          16,
+          hasSupply ? 116 : 128,
+          hasSupply ? 128 : 123,
+        );
+      } else {
+        this.drawHomeVectorIcon(ctx, subIcon, subX + 20, subCtaY + subCtaH / 2, 13);
+      }
       ctx.textAlign = 'center';
       ctx.font = `800 12px ${FONT_FAMILY}`;
       ctx.fillStyle = subFg;
@@ -2869,18 +2953,21 @@ export class CanvasRenderer {
       });
     }
 
-    // 6. Balanced 4-destination cartoon dock (Map / Endless / Workshop / Editor@L20; clears top space for WeChat capsule & circle)
+    // 6. Balanced 4-destination Wool-Felt Dock (Map / Endless / Workshop / Editor@L20)
     const dockItems: {
       id: string;
       iconKind: 'levels' | 'endless' | 'workshop' | 'editor';
+      texKey: string;
+      nw: number;
+      nh: number;
       label: string;
       unlockLevel: number;
       onTap: () => void;
     }[] = [
-      { id: 'home-levels', iconKind: 'levels', label: core.t('levels'), unlockLevel: 0, onTap: () => core.openLevels() },
-      { id: 'home-endless', iconKind: 'endless', label: core.t('endless'), unlockLevel: 8, onTap: () => core.startRun('endless') },
-      { id: 'home-workshop', iconKind: 'workshop', label: core.t('workshop'), unlockLevel: core.workshopUnlockLevel, onTap: () => core.openWorkshop('house') },
-      { id: 'home-editor', iconKind: 'editor', label: core.t('homeEditorDock'), unlockLevel: core.editorUnlockLevel, onTap: () => core.openEditor() },
+      { id: 'home-levels', iconKind: 'levels', texKey: 'icon-dock-map', nw: 144, nh: 116, label: core.t('levels'), unlockLevel: 0, onTap: () => core.openLevels() },
+      { id: 'home-endless', iconKind: 'endless', texKey: 'icon-dock-endless', nw: 144, nh: 114, label: core.t('endless'), unlockLevel: 8, onTap: () => core.startRun('endless') },
+      { id: 'home-workshop', iconKind: 'workshop', texKey: 'icon-dock-workshop', nw: 144, nh: 122, label: core.t('workshop'), unlockLevel: core.workshopUnlockLevel, onTap: () => core.openWorkshop('house') },
+      { id: 'home-editor', iconKind: 'editor', texKey: 'icon-dock-editor', nw: 144, nh: 141, label: core.t('homeEditorDock'), unlockLevel: core.editorUnlockLevel, onTap: () => core.openEditor() },
     ];
     const dockGap = 8;
     const dockW = Math.min(82, Math.floor((this.vw - 32 - dockGap * (dockItems.length - 1)) / dockItems.length));
@@ -2893,7 +2980,7 @@ export class CanvasRenderer {
       const workshopAlert = !locked && isWorkshop && redDotTarget === 'workshop';
 
       ctx.save();
-      if (locked) ctx.globalAlpha = 0.62;
+      if (locked) ctx.globalAlpha = 0.65;
       if (isWorkshop && core.techButtonGlowTtl > 0) {
         const ga = Math.min(1, core.techButtonGlowTtl / 1.2);
         const halo = ctx.createRadialGradient(dx + dockW / 2, dockY + dockH / 2, 6, dx + dockW / 2, dockY + dockH / 2, dockW * 0.85);
@@ -2905,36 +2992,37 @@ export class CanvasRenderer {
         ctx.arc(dx + dockW / 2, dockY + dockH / 2, dockW * 0.85, 0, Math.PI * 2);
         ctx.fill();
       }
-      // Unified warm craftsman fill color style matching 猫窝工坊
-      const lipColor = workshopAlert || (isWorkshop && core.techButtonGlowTtl > 0) ? '#b45309' : '#7d3e07';
-      const fillColor = 'rgba(92, 46, 8, 0.92)';
+      const lipColor = workshopAlert || (isWorkshop && core.techButtonGlowTtl > 0) ? '#d97706' : '#d2a973';
+      const fillColor = '#fffaf0';
       const borderColor = (isWorkshop && core.techButtonGlowTtl > 0)
-        ? '#6ee7b7'
+        ? '#10b981'
         : workshopAlert
-          ? '#fde047'
+          ? '#f59e0b'
           : locked
-            ? '#a16207'
-            : '#fbbf24';
-      const borderWidth = workshopAlert || (isWorkshop && core.techButtonGlowTtl > 0) ? 2.4 : 2.0;
+            ? '#ccb596'
+            : '#e2b248';
+      const borderWidth = workshopAlert || (isWorkshop && core.techButtonGlowTtl > 0) ? 2.2 : 1.7;
 
-      this.fillRoundRect(ctx, dx, dockY + 3, dockW, dockH, 12, lipColor);
-      this.fillRoundRect(ctx, dx, dockY, dockW, dockH, 12, fillColor, borderColor, borderWidth);
-      this.fillRoundRect(ctx, dx + 5, dockY + 3, dockW - 10, 12, 6, 'rgba(255, 255, 255, 0.10)');
-      this.drawHomeVectorIcon(ctx, d.iconKind, dx + dockW / 2, dockY + 17, 21);
+      this.fillRoundRect(ctx, dx, dockY + 3, dockW, dockH, 13, lipColor);
+      this.fillRoundRect(ctx, dx, dockY, dockW, dockH, 13, fillColor, borderColor, borderWidth);
+      const dockTex = res.get(d.texKey);
+      if (dockTex) {
+        this.drawAspectImage(ctx, dockTex, dx + dockW / 2, dockY + 18, 30, 26, d.nw, d.nh);
+      } else {
+        this.drawHomeVectorIcon(ctx, d.iconKind, dx + dockW / 2, dockY + 17, 21);
+      }
       ctx.textAlign = 'center';
-      ctx.font = `800 11px ${FONT_FAMILY}`;
-      this.drawOutlinedText(ctx, d.label, dx + dockW / 2, dockY + 38.5, '#fff7ed', 'rgba(45, 18, 4, 0.90)', 2.4, dockW - 8);
+      ctx.font = `800 10.5px ${FONT_FAMILY}`;
+      ctx.fillStyle = locked ? '#8c7258' : '#6b3b12';
+      ctx.fillText(d.label, dx + dockW / 2, dockY + 41.5, dockW - 8);
       if (locked) {
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
-        this.fillRoundRect(ctx, dx + dockW - 24, dockY + 4, 20, 16, 6, 'rgba(0, 0, 0, 0.42)');
-        ctx.fillStyle = '#fde68a';
-        ctx.font = `900 11px ${FONT_FAMILY}`;
-        drawUiIcon(ctx, 'lock', dx + dockW - 14, dockY + 16, 14);
+        this.fillRoundRect(ctx, dx + dockW - 22, dockY + 4, 18, 15, 6, 'rgba(120, 74, 38, 0.72)');
+        this.drawLockBadgeIcon(ctx, dx + dockW - 13, dockY + 11.5, 11);
       }
 
       if (workshopAlert) {
         const pulse = p.reducedMotion ? 1 : 0.6 + 0.4 * Math.sin(timeMs / 280);
-        ctx.fillStyle = `rgba(250, 204, 21, ${pulse})`;
+        ctx.fillStyle = `rgba(239, 68, 68, ${pulse})`;
         ctx.beginPath();
         ctx.arc(dx + dockW - 8, dockY + 8, 4.5, 0, Math.PI * 2);
         ctx.fill();
@@ -2996,6 +3084,10 @@ export class CanvasRenderer {
         timeMs,
         undefined,
         core.getCatWeatherMood(),
+        undefined,
+        core.catPoseTtl > 0 && core.currentHomePose() !== 'idle',
+        'home-speech-cat',
+        p.reducedMotion,
       );
     }
 
@@ -3208,7 +3300,11 @@ export class CanvasRenderer {
     ctx.fill();
     ctx.stroke();
 
-    drawUiIcon(ctx, isPower ? 'bolt' : 'shard', cx, cy, 18);
+    if (isPower) {
+      drawUiIcon(ctx, 'bolt', cx, cy, 18);
+    } else {
+      this.drawShardBadgeIcon(ctx, cx, cy, 18);
+    }
 
     // Compact pickup count pill below orb
     const pillText = isPower ? `+${amount}` : `×${amount}`;
@@ -3329,7 +3425,7 @@ export class CanvasRenderer {
     }
 
     // 3-star goal on right (or pure target in Arena speedrun)
-    const starTex = res.get('star-filled');
+    const starTex = res.get('star-earned');
     const isArenaHud = core.session.mode === 'arena';
     if (isArenaHud) {
       drawUiIcon(ctx, 'clock', 292, headTop + 14, 13);
@@ -3367,7 +3463,12 @@ export class CanvasRenderer {
       ctx.fillText(core.t('firstRotateFreeHud'), 136, statusTop + 17.5, 54);
     }
 
-    drawUiIcon(ctx, 'hint', 174, statusTop + 16, 13);
+    const bulbCounterTex = res.get('icon-bulb');
+    if (bulbCounterTex) {
+      this.drawAspectImage(ctx, bulbCounterTex, 174, statusTop + 16, 15, 16, 58, 88);
+    } else {
+      drawUiIcon(ctx, 'hint', 174, statusTop + 16, 13);
+    }
     ctx.textAlign = 'left';
     ctx.fillStyle = core.session.phase === 'won' ? '#d97706' : '#78350f';
     ctx.font = `800 14px ${FONT_FAMILY}`;
@@ -3591,7 +3692,7 @@ export class CanvasRenderer {
         ctx.textAlign = 'center';
         const iconY = act.count === undefined ? by + 25 : by + 20;
         const labelY = act.count === undefined ? by + 51 : by + 44;
-        drawUiIcon(ctx, act.icon, bx + btnW / 2, iconY, 21);
+        this.drawToolBadgeIcon(ctx, act.kind, act.icon, bx + btnW / 2, iconY, 26, 21);
         ctx.fillStyle = isArmedTool
           ? '#ffffff'
           : act.kind === 'hint'
@@ -3730,7 +3831,7 @@ export class CanvasRenderer {
         const bx = startX + idx * (bw + gap);
         this.fillRoundRect(ctx, bx, by + 3, bw, bh, 12, '#2d5780');
         this.fillRoundRect(ctx, bx, by, bw, bh, 12, act.bg, act.border, 1.8);
-        drawUiIcon(ctx, act.icon, bx + 26, by + bh / 2, 20);
+        this.drawToolBadgeIcon(ctx, act.icon, act.icon, bx + 26, by + bh / 2, 24, 20);
         ctx.textAlign = 'left';
         ctx.fillStyle = act.textColor;
         ctx.font = `900 13px ${FONT_FAMILY}`;
@@ -4826,6 +4927,9 @@ export class CanvasRenderer {
         undefined,
         undefined,
         boardShock,
+        false,
+        undefined,
+        core.session.progress.reducedMotion,
       );
       this.fillRoundRect(
         ctx,
@@ -5251,7 +5355,7 @@ export class CanvasRenderer {
       }
     }
 
-    // Top-right Lock Badge with stepped-shoulder padlock silhouette
+    // Top-right Lock Badge with wool-felt padlock or stepped-shoulder vector padlock silhouette
     const bx = cx + half - cellSize * 0.19;
     const by = cy - half + cellSize * 0.19;
     const r = Math.max(7.4, cellSize * 0.15);
@@ -5262,6 +5366,13 @@ export class CanvasRenderer {
     ctx.arc(bx, by, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+
+    const feltLockTex = !frosted ? this.activeRes?.get('icon-lock') : undefined;
+    if (feltLockTex) {
+      this.drawAspectImage(ctx, feltLockTex, bx, by, r * 1.48, r * 1.48, 114, 128);
+      ctx.restore();
+      return;
+    }
 
     const lockFill = frosted ? '#e0f2fe' : '#fde047';
     const keyholeFill = frosted ? '#0c4a6e' : '#451a03';
@@ -5860,10 +5971,16 @@ export class CanvasRenderer {
     const meta = core.getMetaSummary();
     const backW = 64;
     this.fillRoundRect(ctx, 12, startY + 6, backW, 32, 10, '#fef3c7', '#f59e0b', 1.6);
+    const backTex = res.get('icon-back');
     ctx.fillStyle = '#92400e';
     ctx.font = `800 12px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
-    ctx.fillText('‹ 返回', 12 + backW / 2, startY + 22.5);
+    if (backTex) {
+      this.drawAspectImage(ctx, backTex, 26, startY + 22, 20, 20, 112, 112);
+      ctx.fillText('返回', 51, startY + 22.5);
+    } else {
+      ctx.fillText('‹ 返回', 12 + backW / 2, startY + 22.5);
+    }
     core.addRegion({ id: 'lvl-back', x: 10, y: startY + 4, w: backW + 4, h: 36, onTap: () => core.goBackFromLevels() });
 
     ctx.textAlign = 'left';
@@ -5940,7 +6057,7 @@ export class CanvasRenderer {
           } else {
             ctx.fillStyle = '#b4a898';
             ctx.font = `700 10px ${FONT_FAMILY}`;
-            drawUiIcon(ctx, 'lock', cx + cellW / 2, cy + 36, 15);
+            this.drawLockBadgeIcon(ctx, cx + cellW / 2, cy + 36, 16);
           }
         }
       });
@@ -6254,6 +6371,8 @@ export class CanvasRenderer {
       y: my + 62,
       size: 164,
       timeMs,
+      preferPose: true,
+      getTexture: (key: string) => res.get(key),
     });
 
     const titleKey = page === 0 ? 'introPage1Title' : page === 1 ? 'introPage2Title' : 'introPage3Title';
@@ -6345,7 +6464,11 @@ export class CanvasRenderer {
       ctx.font = `800 9.5px ${FONT_FAMILY}`;
       const labelW = ctx.measureText(amount).width;
       if (cx + 12 + labelW > x + maxW) return;
-      drawUiIcon(ctx, icon, cx + 5, y - 0.5, 10);
+      if (icon === 'shard') {
+        this.drawShardBadgeIcon(ctx, cx + 5, y - 0.5, 11);
+      } else {
+        drawUiIcon(ctx, icon, cx + 5, y - 0.5, 10);
+      }
       ctx.fillStyle = color;
       ctx.fillText(amount, cx + 12, y);
       cx += 12 + labelW + 7;
@@ -6599,7 +6722,7 @@ export class CanvasRenderer {
           } else if (row.locked) {
             ctx.fillStyle = '#94a3b8';
             ctx.font = `800 9.5px ${FONT_FAMILY}`;
-            drawUiIcon(ctx, 'lock', cardX + colW / 2 - 48, statusY, 11);
+            this.drawLockBadgeIcon(ctx, cardX + colW / 2 - 48, statusY, 12);
             ctx.fillText(core.t('goalUnlockDay', { day: row.unlockDay }), cardX + colW / 2 + 4, statusY);
           } else {
             ctx.fillStyle = '#64748b';
@@ -7273,7 +7396,7 @@ export class CanvasRenderer {
       // Shards Bubble (Right)
       const b2X = cx + 8;
       this.fillRoundRect(ctx, b2X, bubbleY, bW, bH, 14, 'rgba(15, 43, 72, 0.92)', '#38bdf8', 2);
-      drawUiIcon(ctx, 'shard', b2X + 22, bubbleY + bH / 2, 16);
+      this.drawShardBadgeIcon(ctx, b2X + 22, bubbleY + bH / 2, 18);
       ctx.textAlign = 'left';
       ctx.fillStyle = '#7dd3fc';
       ctx.font = `900 14px ${FONT_FAMILY}`;
@@ -7455,11 +7578,15 @@ export class CanvasRenderer {
     ctx.font = `700 10.5px ${FONT_FAMILY}`;
     ctx.fillText(core.t('townOrdersSubtitle'), mx + 12, my + 41);
 
-    this.fillRoundRect(ctx, mx + mw - 126, my + 16, 114, 24, 12, '#fff7ed', '#f59e0b', 1.3);
+    this.fillRoundRect(ctx, mx + mw - 132, my + 16, 120, 24, 12, '#fff7ed', '#f59e0b', 1.3);
+    const streakTgTex = this.activeRes?.get('icon-telegram');
+    if (streakTgTex) {
+      this.drawAspectImage(ctx, streakTgTex, mx + mw - 118, my + 28, 15, 15, 128, 123);
+    }
     ctx.textAlign = 'center';
     ctx.fillStyle = '#b45309';
     ctx.font = `800 10.5px ${FONT_FAMILY}`;
-    ctx.fillText(core.t('weeklyStreakPill', { days: weekly.weeklyStreak }), mx + mw - 69, my + 28.5, 102);
+    ctx.fillText(core.t('weeklyStreakPill', { days: weekly.weeklyStreak }), mx + mw - 65, my + 28.5, 92);
 
     // Spacious full-screen 3-Tab Bar (Today + Weekly Attendance, Order Log, 60s Arena)
     const tabY = my + hdrH + 10;
@@ -7623,7 +7750,7 @@ export class CanvasRenderer {
     const boxRowY = s1Y + s1PadTop + 3 * rowH + 2 * rowGap + boxGap;
     if (!dailyAllDone || canOpenBox) {
       this.fillRoundRect(ctx, mx + 16, boxRowY, mw - 32, boxH, 12, '#fff7ed', '#f59e0b', 1.4);
-      this.drawSupplyChestIcon(ctx, mx + 42, boxRowY + boxH / 2, canOpenBox, timeMs);
+      this.drawSupplyChestIcon(ctx, mx + 42, boxRowY + boxH / 2, canOpenBox, timeMs, 32);
       ctx.textAlign = 'left';
       ctx.fillStyle = '#78350f';
       ctx.font = `900 ${compact ? 12 : 12.5}px ${FONT_FAMILY}`;
@@ -8001,21 +8128,24 @@ export class CanvasRenderer {
       registerRegion({ id: 'daily-claim-weekly', x: wBtnX, y: wBtnY, w: wBtnW, h: wBtnH, onTap: () => core.claimWeeklyAttendance() });
     } else if (weekly.canMakeup) {
       const useAd = core.hasRewardedAds;
-      this.fillRoundRect(
-        ctx,
-        wBtnX,
-        wBtnY,
-        wBtnW,
-        wBtnH,
-        16,
-        useAd ? '#0284c7' : '#e0f2fe',
-        useAd ? '#0369a1' : '#0284c7',
-        1.8,
-      );
+      const hasBlueFelt = this.drawFeltPillBg(ctx, 'btn-secondary-blue', wBtnX, wBtnY, wBtnW, wBtnH);
+      if (!hasBlueFelt) {
+        this.fillRoundRect(
+          ctx,
+          wBtnX,
+          wBtnY,
+          wBtnW,
+          wBtnH,
+          16,
+          useAd ? '#0284c7' : '#e0f2fe',
+          useAd ? '#0369a1' : '#0284c7',
+          1.8,
+        );
+      }
       if (useAd) {
         drawUiIcon(ctx, 'play', wBtnX + 22, wBtnY + wBtnH / 2, 13);
       }
-      ctx.fillStyle = useAd ? '#ffffff' : '#075985';
+      ctx.fillStyle = hasBlueFelt ? '#133b5c' : useAd ? '#ffffff' : '#075985';
       ctx.textAlign = 'center';
       ctx.font = `900 11px ${FONT_FAMILY}`;
       ctx.fillText(
@@ -8032,8 +8162,11 @@ export class CanvasRenderer {
       ctx.font = `800 10.5px ${FONT_FAMILY}`;
       ctx.fillText(`${core.t('weeklyClaimedDone')}`, wBtnX + wBtnW / 2, wBtnY + wBtnH / 2 + 0.5, wBtnW - 16);
     } else {
-      this.fillRoundRect(ctx, wBtnX, wBtnY, wBtnW, wBtnH, 12, '#f1f5f9', '#cbd5e1', 1.2);
-      ctx.fillStyle = '#475569';
+      const hasGreyFelt = this.drawFeltPillBg(ctx, 'btn-disabled-grey', wBtnX, wBtnY, wBtnW, wBtnH);
+      if (!hasGreyFelt) {
+        this.fillRoundRect(ctx, wBtnX, wBtnY, wBtnW, wBtnH, 12, '#f1f5f9', '#cbd5e1', 1.2);
+      }
+      ctx.fillStyle = hasGreyFelt ? '#3f4752' : '#475569';
       ctx.textAlign = 'center';
       ctx.font = `700 9.5px ${FONT_FAMILY}`;
       ctx.fillText(core.t('weeklyStartHint'), wBtnX + wBtnW / 2, wBtnY + wBtnH / 2 + 0.5, wBtnW - 14);
@@ -8091,15 +8224,30 @@ export class CanvasRenderer {
     ctx.font = `800 9.5px ${FONT_FAMILY}`;
     ctx.fillText(arenaRewardHint, cardX + cardW / 2, y + 90, cardW - 40);
 
-    this.fillRoundRect(ctx, cardX + 14, y + 114, cardW - 28, 40, 20, '#2563eb', '#1d4ed8', 1.4);
-    ctx.fillStyle = '#ffffff';
+    const hasArenaBlue = this.drawFeltPillBg(ctx, 'btn-secondary-blue', cardX + 14, y + 114, cardW - 28, 40);
+    if (!hasArenaBlue) {
+      this.fillRoundRect(ctx, cardX + 14, y + 114, cardW - 28, 40, 20, '#2563eb', '#1d4ed8', 1.4);
+    }
     ctx.textAlign = 'center';
     ctx.font = `900 13px ${FONT_FAMILY}`;
-    ctx.fillText(
-      core.t(info.hasOfficialToday ? 'arenaPracticeBtn' : 'arenaStartBtn'),
-      cardX + cardW / 2,
-      y + 134,
-    );
+    if (hasArenaBlue) {
+      this.drawOutlinedText(
+        ctx,
+        core.t(info.hasOfficialToday ? 'arenaPracticeBtn' : 'arenaStartBtn'),
+        cardX + cardW / 2,
+        y + 134,
+        '#133b5c',
+        '#eef7fd',
+        2.2,
+      );
+    } else {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(
+        core.t(info.hasOfficialToday ? 'arenaPracticeBtn' : 'arenaStartBtn'),
+        cardX + cardW / 2,
+        y + 134,
+      );
+    }
     core.addRegion({
       id: 'daily-arena-start',
       x: cardX + 14,
@@ -8496,7 +8644,7 @@ export class CanvasRenderer {
         this.drawResidentCatSprite(ctx, avX + avW / 2, avY + avH - 8, 34, req.id, timeMs, helped, reduced);
         ctx.restore();
         if (!helped) {
-          drawUiIcon(ctx, 'lock', avX + avW - 11, avY + 11, 11);
+          this.drawLockBadgeIcon(ctx, avX + avW - 11, avY + 11, 12);
         }
 
         // Resident District + Name + Help Count Badge
@@ -8636,7 +8784,7 @@ export class CanvasRenderer {
         this.drawResidentCatSprite(ctx, avX + 23, avY + 48, 30, ms.residentId, timeMs, unlockedMs, reduced);
         ctx.restore();
         if (!unlockedMs) {
-          drawUiIcon(ctx, 'lock', avX + 36, avY + 11, 10);
+          this.drawLockBadgeIcon(ctx, avX + 36, avY + 11, 11);
         }
 
         const tx = avX + 56;
@@ -8929,7 +9077,11 @@ export class CanvasRenderer {
       const bw = Math.max(56, Math.ceil(ctx.measureText(b.label).width) + 32);
       bxCursor -= bw;
       this.fillRoundRect(ctx, bxCursor, my + 14, bw, 23, 11.5, b.bg, b.border, 1.1);
-      drawUiIcon(ctx, b.icon, bxCursor + 12, my + 25.5, 12);
+      if (b.icon === 'shard') {
+        this.drawShardBadgeIcon(ctx, bxCursor + 12, my + 25.5, 12);
+      } else {
+        drawUiIcon(ctx, b.icon, bxCursor + 12, my + 25.5, 12);
+      }
       ctx.textAlign = 'left';
       ctx.fillStyle = b.fg;
       ctx.fillText(b.label, bxCursor + 21, my + 25.5);
@@ -9182,14 +9334,20 @@ export class CanvasRenderer {
             ctx.fillStyle = '#92400e';
             ctx.fillText(core.t('houseOwnedInteractive', { owned: core.t('houseOwned') }), x + cardW / 2, y + 92.5);
           } else if (lockedOrder) {
-            this.fillRoundRect(ctx, x + 12, y + 81, cardW - 24, 23, 11.5, '#e2e8f0', '#cbd5e1', 1.1);
+            const hasGreyOrder = this.drawFeltPillBg(ctx, 'btn-disabled-grey', x + 12, y + 81, cardW - 24, 23);
+            if (!hasGreyOrder) {
+              this.fillRoundRect(ctx, x + 12, y + 81, cardW - 24, 23, 11.5, '#e2e8f0', '#cbd5e1', 1.1);
+            }
             ctx.font = `800 9.5px ${FONT_FAMILY}`;
-            ctx.fillStyle = '#64748b';
+            ctx.fillStyle = hasGreyOrder ? '#454c57' : '#64748b';
             ctx.fillText(core.t('houseLightFirst', { n: (item.coreOrder ?? 2) - 1, cost: item.cost }), x + cardW / 2, y + 92.5);
           } else {
-            this.fillRoundRect(ctx, x + 12, y + 81, cardW - 24, 23, 11.5, affordable ? '#f7b32b' : '#dbe6ef', affordable ? '#b26a06' : '#a9bed0', 1.2);
+            const hasGreyCost = !affordable && this.drawFeltPillBg(ctx, 'btn-disabled-grey', x + 12, y + 81, cardW - 24, 23);
+            if (!hasGreyCost) {
+              this.fillRoundRect(ctx, x + 12, y + 81, cardW - 24, 23, 11.5, affordable ? '#f7b32b' : '#dbe6ef', affordable ? '#b26a06' : '#a9bed0', 1.2);
+            }
             ctx.font = `900 10.5px ${FONT_FAMILY}`;
-            ctx.fillStyle = affordable ? '#5c3200' : '#7e93a6';
+            ctx.fillStyle = affordable ? '#5c3200' : hasGreyCost ? '#454c57' : '#7e93a6';
             ctx.fillText(`${item.cost} 电量 · ${core.t('houseBuy')}`, x + cardW / 2, y + 92.5);
           }
           core.addRegion({ id: `house-buy-${item.id}`, x, y, w: cardW, h: cardH, clipY: bodyY, clipH: bodyH, cursor: 'pointer', onTap: () => core.buyHouseItem(item.id, { x: x + cardW / 2, y: y + cardH / 2 }) });
@@ -9258,9 +9416,12 @@ export class CanvasRenderer {
           ctx.fillText(core.t('houseExpansionMax'), exBtnX + exBtnW / 2, exBtnY + 15.5);
         } else {
           const affordable = core.session.progress.coins >= exCost;
-          this.fillRoundRect(ctx, exBtnX, exBtnY, exBtnW, 30, 15, affordable ? '#f7b32b' : '#dbe6ef', affordable ? '#b26a06' : '#a9bed0', 1.3);
+          const hasGreyEx = !affordable && this.drawFeltPillBg(ctx, 'btn-disabled-grey', exBtnX, exBtnY, exBtnW, 30);
+          if (!hasGreyEx) {
+            this.fillRoundRect(ctx, exBtnX, exBtnY, exBtnW, 30, 15, affordable ? '#f7b32b' : '#dbe6ef', affordable ? '#b26a06' : '#a9bed0', 1.3);
+          }
           ctx.textAlign = 'center';
-          ctx.fillStyle = affordable ? '#5c3200' : '#7e93a6';
+          ctx.fillStyle = affordable ? '#5c3200' : hasGreyEx ? '#454c57' : '#7e93a6';
           ctx.font = `900 10.5px ${FONT_FAMILY}`;
           ctx.fillText(core.t('houseExpansionBuy', { cost: exCost }), exBtnX + exBtnW / 2, exBtnY + 15.5, exBtnW - 10);
           core.addRegion({ id: 'house-expansion', x: exBtnX - 2, y: exBtnY - 2, w: exBtnW + 4, h: 34, clipY: bodyY, clipH: bodyH, cursor: 'pointer', onTap: () => core.buyHouseExpansion({ x: exBtnX + exBtnW / 2, y: exBtnY + 15 }) });
@@ -9314,9 +9475,12 @@ export class CanvasRenderer {
           ctx.fillText(core.t('prestigeMax'), prBtnX + prBtnW / 2, prBtnY + 15.5);
         } else {
           const affordable = core.session.progress.coins >= prCost;
-          this.fillRoundRect(ctx, prBtnX, prBtnY, prBtnW, 30, 15, affordable ? '#8b5cf6' : '#e2e8f0', affordable ? '#5b21b6' : '#cbd5e1', 1.3);
+          const hasGreyPr = !affordable && this.drawFeltPillBg(ctx, 'btn-disabled-grey', prBtnX, prBtnY, prBtnW, 30);
+          if (!hasGreyPr) {
+            this.fillRoundRect(ctx, prBtnX, prBtnY, prBtnW, 30, 15, affordable ? '#8b5cf6' : '#e2e8f0', affordable ? '#5b21b6' : '#cbd5e1', 1.3);
+          }
           ctx.textAlign = 'center';
-          ctx.fillStyle = affordable ? '#ffffff' : '#7e93a6';
+          ctx.fillStyle = affordable ? '#ffffff' : hasGreyPr ? '#454c57' : '#7e93a6';
           ctx.font = `900 10.5px ${FONT_FAMILY}`;
           ctx.fillText(core.t('prestigeBuy', { cost: prCost }), prBtnX + prBtnW / 2, prBtnY + 15.5, prBtnW - 10);
           core.addRegion({ id: 'house-prestige', x: prBtnX - 2, y: prBtnY - 2, w: prBtnW + 4, h: 34, clipY: bodyY, clipH: bodyH, cursor: 'pointer', onTap: () => core.buyPrestige({ x: prBtnX + prBtnW / 2, y: prBtnY + 15 }) });
@@ -9506,7 +9670,7 @@ export class CanvasRenderer {
         const isFail = p.catFailPose === pose.id;
         const canBuy = unlocked || meta.coins >= pose.costCoins;
         this.fillRoundRect(ctx, cx, cy, cw, ch, 12, isWin || isFail ? '#fffbeb' : '#ffffff', isWin || isFail ? '#f59e0b' : '#cbd5e1', isWin || isFail ? 1.8 : 1.3);
-        this.drawCatSprite(ctx, pose.id, p.catAccessory, p.catOutfit, cx + cw / 2 - 34, cy + 8, 68, timeMs);
+        this.drawCatSprite(ctx, pose.id, p.catAccessory, p.catOutfit, cx + cw / 2 - 34, cy + 8, 68, timeMs, undefined, undefined, undefined, true);
         ctx.fillStyle = '#1e3a5f';
         ctx.font = `800 12px ${FONT_FAMILY}`;
         ctx.textAlign = 'center';
@@ -9671,7 +9835,7 @@ export class CanvasRenderer {
         this.fillRoundRect(ctx, cx, cy, cw, ch, 12, '#ffffff', '#cbd5e1', 1.3);
         this.fillRoundRect(ctx, cx + 12, cy + 12, 44, 44, 10, TOOL_COLORS[item.id]);
         ctx.textAlign = 'center';
-        drawUiIcon(ctx, glyph, cx + 34, cy + 34, 24);
+        this.drawToolBadgeIcon(ctx, item.id, glyph, cx + 34, cy + 34, 34, 24);
 
         ctx.textAlign = 'left';
         ctx.fillStyle = '#1e3a5f';
@@ -9689,8 +9853,11 @@ export class CanvasRenderer {
         const adRefill = core.canWatchToolRefill();
         const buyW = adRefill ? (cw - 32) * 0.54 : cw - 24;
         const adBtnW = cw - 32 - buyW;
-        this.fillRoundRect(ctx, cx + 12, cy + 64, buyW, 28, 10, canBuy ? '#ffd866' : '#e2e8f0', canBuy ? '#c58f23' : '#cbd5e1', 1.3);
-        ctx.fillStyle = canBuy ? '#6c430d' : '#7b92a6';
+        const hasGreyBuy = !canBuy && this.drawFeltPillBg(ctx, 'btn-disabled-grey', cx + 12, cy + 64, buyW, 28);
+        if (!hasGreyBuy) {
+          this.fillRoundRect(ctx, cx + 12, cy + 64, buyW, 28, 10, canBuy ? '#ffd866' : '#e2e8f0', canBuy ? '#c58f23' : '#cbd5e1', 1.3);
+        }
+        ctx.fillStyle = canBuy ? '#6c430d' : hasGreyBuy ? '#454c57' : '#7b92a6';
         ctx.font = `800 ${adRefill ? 9.5 : 12}px ${FONT_FAMILY}`;
         ctx.textAlign = 'center';
         ctx.fillText(`${item.costCoins} 电量`, cx + 12 + buyW / 2, cy + 78.5, buyW - 8);
@@ -9699,12 +9866,15 @@ export class CanvasRenderer {
         }
         if (adRefill) {
           const adX = cx + 12 + buyW + 8;
-          this.fillRoundRect(ctx, adX, cy + 64, adBtnW, 28, 10, '#e0f2fe', '#0284c7', 1.3);
-          ctx.fillStyle = '#075985';
+          const hasBlueAd = this.drawFeltPillBg(ctx, 'btn-secondary-blue', adX, cy + 64, adBtnW, 28);
+          if (!hasBlueAd) {
+            this.fillRoundRect(ctx, adX, cy + 64, adBtnW, 28, 10, '#e0f2fe', '#0284c7', 1.3);
+          }
+          ctx.fillStyle = hasBlueAd ? '#133b5c' : '#075985';
           ctx.font = `800 9px ${FONT_FAMILY}`;
           ctx.fillText(`看视频借1个`, adX + adBtnW / 2, cy + 76, adBtnW - 6);
           ctx.font = `700 7.5px ${FONT_FAMILY}`;
-          ctx.fillStyle = '#0284c7';
+          ctx.fillStyle = hasBlueAd ? '#1d4f79' : '#0284c7';
           ctx.fillText('橘师傅帮你去借', adX + adBtnW / 2, cy + 85, adBtnW - 6);
           core.addRegion({ id: `ws-refill-${item.id}`, x: adX, y: cy + 62, w: adBtnW, h: 32, clipY: bodyY, clipH: bodyH, cursor: 'pointer', onTap: () => { void core.watchToolRefill(item.id); } });
         }
@@ -9805,18 +9975,28 @@ export class CanvasRenderer {
     const rightBtnX = leftBtnX + wsBtnW + btnGap;
     const workshopUnlocked = core.isWorkshopUnlocked();
     if (workshopUnlocked) {
-      this.fillRoundRect(ctx, leftBtnX, footerY, wsBtnW, 42, 21, '#fef3c7', '#f59e0b', 1.6);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#92400e';
+      const mintTex = this.activeRes?.get('btn-secondary-mint');
+      if (mintTex) {
+        this.drawNineSlice(ctx, mintTex, 320, 131, leftBtnX - 1, footerY - 2, wsBtnW + 2, 46, 64, 34, 64, 36);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#1b4d38';
+      } else {
+        this.fillRoundRect(ctx, leftBtnX, footerY, wsBtnW, 42, 21, '#fef3c7', '#f59e0b', 1.6);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#92400e';
+      }
       ctx.font = `900 13px ${FONT_FAMILY}`;
       ctx.fillText(`${core.t('techGotoWorkshop')}`, leftBtnX + wsBtnW / 2, footerY + 21.5);
     } else {
       ctx.save();
-      ctx.globalAlpha = 0.72;
-      this.fillRoundRect(ctx, leftBtnX, footerY, wsBtnW, 42, 21, '#e2e8f0', '#94a3b8', 1.6);
-      drawUiIcon(ctx, 'lock', leftBtnX + 22, footerY + 21, 12);
+      ctx.globalAlpha = 0.84;
+      const hasGreyFelt = this.drawFeltPillBg(ctx, 'btn-disabled-grey', leftBtnX, footerY, wsBtnW, 42);
+      if (!hasGreyFelt) {
+        this.fillRoundRect(ctx, leftBtnX, footerY, wsBtnW, 42, 21, '#e2e8f0', '#94a3b8', 1.6);
+      }
+      this.drawLockBadgeIcon(ctx, leftBtnX + 22, footerY + 21, 13);
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#475569';
+      ctx.fillStyle = hasGreyFelt ? '#454c57' : '#475569';
       ctx.font = `900 12.5px ${FONT_FAMILY}`;
       ctx.fillText(`${core.t('techGotoWorkshop')}`, leftBtnX + wsBtnW / 2 + 8, footerY + 21.5, wsBtnW - 34);
       ctx.restore();
@@ -10213,9 +10393,11 @@ export class CanvasRenderer {
       return;
     }
 
-    this.fillRoundRect(ctx, x, y, w, h, radius, '#ffedd5', '#fdba74', 1.5);
+    if (!this.drawFeltPillBg(ctx, 'btn-disabled-grey', x, y, w, h)) {
+      this.fillRoundRect(ctx, x, y, w, h, radius, '#ffedd5', '#fdba74', 1.5);
+    }
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#9a3412';
+    ctx.fillStyle = this.activeRes?.get('btn-disabled-grey') ? '#454c57' : '#9a3412';
     ctx.font = `900 ${fontSize}px ${FONT_FAMILY}`;
     ctx.fillText(label, x + w / 2, y + h * 0.52, w - 14);
   }
@@ -10279,7 +10461,7 @@ export class CanvasRenderer {
 
     // Zone 1: Cat Sprite (76px) + Clear Separation for Stars/Alert + Title
     const pose = isFail ? p.catFailPose : p.catVictoryPose;
-    this.drawCatSprite(ctx, pose, p.catAccessory, p.catOutfit, mx + mw / 2 - 38, my + 22, 76, timeMs);
+    this.drawCatSprite(ctx, pose, p.catAccessory, p.catOutfit, mx + mw / 2 - 38, my + 22, 76, timeMs, undefined, undefined, undefined, !isFail);
 
     if (!isFail) {
       const earned = core.session.earned || core.getAttemptStars();
@@ -10696,11 +10878,18 @@ export class CanvasRenderer {
           ? { label: core.t('backLevels'), onTap: () => core.openLevels() }
           : { label: core.t('next'), onTap: () => core.loadLevel(core.session.levelIndex + 1) };
 
-    this.fillRoundRect(ctx, leftX, btnY, bw, bh, 11, '#2d80c7', '#1a5284', 1.6);
-    ctx.fillStyle = '#ffffff';
+    const hasLeftBlue = this.drawFeltPillBg(ctx, 'btn-secondary-blue', leftX, btnY, bw, bh);
+    if (!hasLeftBlue) {
+      this.fillRoundRect(ctx, leftX, btnY, bw, bh, 11, '#2d80c7', '#1a5284', 1.6);
+    }
     ctx.font = `800 13.5px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
-    ctx.fillText(leftAction.label, leftX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
+    if (hasLeftBlue) {
+      this.drawOutlinedText(ctx, leftAction.label, leftX + bw / 2, btnY + bh / 2 + 0.5, '#133b5c', '#eef7fd', 2.2, bw - 12);
+    } else {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(leftAction.label, leftX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
+    }
     core.addRegion({ id: 'res-left', x: leftX, y: btnY, w: bw, h: bh, onTap: leftAction.onTap });
 
     const rightClaimed = isDoneDaily && !core.session.canOpenDailyBox;
@@ -11126,12 +11315,18 @@ export class CanvasRenderer {
 
     // 1. Minimal Header Bar: [Back]  [Vault #N ▾]  [Segmented 4×4 | 5×5 | 6×6]
     const headY = contentTop;
-    const backW = 54;
+    const backW = 56;
     this.fillRoundRect(ctx, leftX, headY + 2, backW, 28, 9, '#fef3c7', '#d9a42e', 1.3);
+    const editorBackTex = res.get('icon-back');
     ctx.fillStyle = '#92400e';
     ctx.font = `800 12px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
-    ctx.fillText('‹ 返回', leftX + backW / 2, headY + 16.5);
+    if (editorBackTex) {
+      this.drawAspectImage(ctx, editorBackTex, leftX + 13, headY + 16, 18, 18, 112, 112);
+      ctx.fillText('返回', leftX + 37, headY + 16.5);
+    } else {
+      ctx.fillText('‹ 返回', leftX + backW / 2, headY + 16.5);
+    }
     core.addRegion({ id: 'editor-close', x: leftX, y: headY, w: backW + 2, h: 32, onTap: () => core.closeEditor() });
 
     const segItemW = 38;
@@ -11898,7 +12093,7 @@ export class CanvasRenderer {
     } else if (kind === 'bulb') {
       drawUiIcon(ctx, 'hint', 0, 0, size);
     } else if (kind === 'lock') {
-      drawUiIcon(ctx, 'lock', 0, 0, size, { fill: '#fde047', stroke: '#92400e', accent: '#451a03' });
+      this.drawLockBadgeIcon(ctx, 0, 0, size, { fill: '#fde047', stroke: '#92400e', accent: '#451a03' });
     } else if (kind === 'link') {
       ctx.fillStyle = LINK_COLORS[1];
       ctx.strokeStyle = '#ffffff';
@@ -12085,8 +12280,7 @@ export class CanvasRenderer {
     ctx.font = `900 16.5px ${FONT_FAMILY}`;
     ctx.fillText(core.t('editorHubModalTitle'), mx + mw / 2, my + 22, mw - 120);
 
-    this.fillRoundRect(ctx, mx + mw - 38, my + 9, 26, 26, 8, '#fee2e2', '#ef4444', 1.3);
-    drawUiIcon(ctx, 'close', mx + mw - 25, my + 22, 13);
+    this.drawFeltCloseCornerIcon(ctx, mx + mw - 25, my + 22, 24);
     core.addRegion({ id: 'editor-code-close-top', x: mx + mw - 42, y: my + 5, w: 34, h: 34, onTap: () => core.closeEditorCodeModal() });
 
     const boxX = mx + 14;
@@ -12376,8 +12570,7 @@ export class CanvasRenderer {
     ctx.font = `700 10px ${FONT_FAMILY}`;
     ctx.fillText(core.t('editorVaultSub', { count: CUSTOM_DRAFT_SLOT_COUNT }), mx + mw / 2, my + 39, mw - 72);
 
-    this.fillRoundRect(ctx, mx + mw - 38, my + 9, 26, 26, 8, '#fee2e2', '#ef4444', 1.3);
-    drawUiIcon(ctx, 'close', mx + mw - 25, my + 22, 13);
+    this.drawFeltCloseCornerIcon(ctx, mx + mw - 25, my + 22, 24);
     core.addRegion({ id: 'editor-vault-close-top', x: mx + mw - 42, y: my + 5, w: 34, h: 34, onTap: () => core.closeEditorVaultModal() });
 
     // 4 Blueprint Slot Cards
@@ -12622,8 +12815,7 @@ export class CanvasRenderer {
     ctx.font = `900 16px ${FONT_FAMILY}`;
     ctx.fillText(core.t('editorRulesTitle'), mx + mw / 2, my + 24, mw - 64);
 
-    this.fillRoundRect(ctx, mx + mw - 38, my + 9, 26, 26, 8, '#fee2e2', '#ef4444', 1.3);
-    drawUiIcon(ctx, 'close', mx + mw - 25, my + 22, 13);
+    this.drawFeltCloseCornerIcon(ctx, mx + mw - 25, my + 22, 24);
     core.addRegion({ id: 'editor-rules-close-top', x: mx + mw - 42, y: my + 5, w: 34, h: 34, onTap: () => core.closeEditorRulesModal() });
 
     const boxX = mx + 14;
@@ -12721,7 +12913,7 @@ export class CanvasRenderer {
     }
 
     // Zone 1: Cat Sprite (76px) + Clear Stars/Alert + Title & Subtitle
-    this.drawCatSprite(ctx, isFail ? p.catFailPose : p.catVictoryPose, p.catAccessory, p.catOutfit, mx + mw / 2 - 38, my + 22, 76, timeMs);
+    this.drawCatSprite(ctx, isFail ? p.catFailPose : p.catVictoryPose, p.catAccessory, p.catOutfit, mx + mw / 2 - 38, my + 22, 76, timeMs, undefined, undefined, undefined, !isFail);
 
     if (isFail) {
       drawUiIcon(ctx, 'alert', mx + mw / 2, my + 118, 28);
@@ -12848,9 +13040,16 @@ export class CanvasRenderer {
       ctx.fillText(core.t(core.customPlayTimeLimit ? 'customRetryBlitzBtn' : 'restart'), leftX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
       core.addRegion({ id: 'res-left', x: leftX, y: btnY, w: bw, h: bh, onTap: () => core.retryCustomLevel() });
 
-      this.fillRoundRect(ctx, rightX, btnY, bw, bh, 11, '#2d80c7', '#1a5284', 1.6);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(core.t(isAuthor ? 'customBackEditorBtn' : 'home'), rightX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
+      const hasFailRightBlue = this.drawFeltPillBg(ctx, 'btn-secondary-blue', rightX, btnY, bw, bh);
+      if (!hasFailRightBlue) {
+        this.fillRoundRect(ctx, rightX, btnY, bw, bh, 11, '#2d80c7', '#1a5284', 1.6);
+      }
+      if (hasFailRightBlue) {
+        this.drawOutlinedText(ctx, core.t(isAuthor ? 'customBackEditorBtn' : 'home'), rightX + bw / 2, btnY + bh / 2 + 0.5, '#133b5c', '#eef7fd', 2.2, bw - 12);
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(core.t(isAuthor ? 'customBackEditorBtn' : 'home'), rightX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
+      }
       core.addRegion({
         id: 'res-right',
         x: rightX,
@@ -12860,11 +13059,18 @@ export class CanvasRenderer {
         onTap: () => (isAuthor ? core.returnToEditorFromCustom() : core.openHome()),
       });
     } else {
-      this.fillRoundRect(ctx, leftX, btnY, bw, bh, 11, '#2d80c7', '#1a5284', 1.6);
-      ctx.fillStyle = '#ffffff';
+      const hasWinLeftBlue = this.drawFeltPillBg(ctx, 'btn-secondary-blue', leftX, btnY, bw, bh);
+      if (!hasWinLeftBlue) {
+        this.fillRoundRect(ctx, leftX, btnY, bw, bh, 11, '#2d80c7', '#1a5284', 1.6);
+      }
       ctx.font = `800 13.5px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
-      ctx.fillText(core.t(isAuthor ? 'customBackEditorBtn' : 'customRetryChallengeBtn'), leftX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
+      if (hasWinLeftBlue) {
+        this.drawOutlinedText(ctx, core.t(isAuthor ? 'customBackEditorBtn' : 'customRetryChallengeBtn'), leftX + bw / 2, btnY + bh / 2 + 0.5, '#133b5c', '#eef7fd', 2.2, bw - 12);
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(core.t(isAuthor ? 'customBackEditorBtn' : 'customRetryChallengeBtn'), leftX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
+      }
       core.addRegion({
         id: 'res-left',
         x: leftX,

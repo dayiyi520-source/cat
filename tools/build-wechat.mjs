@@ -24,14 +24,19 @@ function capFor(raw) {
   const file = `/${raw}`;
   if (file.includes('/runtime/')) return { jpeg: true, size: 900, quality: 70 };
   if (file.includes('/thumbnails/')) return { jpeg: true, size: 140, quality: 78 };
-  if (file.includes('/characters/')) return { jpeg: false, size: 320 };
+  if (file.includes('/characters/')) return { jpeg: false, size: 224 };
   if (file.includes('/tiles/')) return { jpeg: false, size: 192 };
-  if (file.includes('/buttons/')) return { jpeg: false, size: 104 };
-  if (file.includes('/ui/')) return { jpeg: false, size: file.includes('panel') ? 480 : 200 };
+  if (file.includes('/buttons/')) return { jpeg: false, size: 320 };
+  if (file.includes('/ui/')) {
+    if (file.includes('logo-main')) return { jpeg: false, size: 400 };
+    if (file.includes('/btn-')) return { jpeg: false, size: 320 };
+    if (file.includes('panel')) return { jpeg: false, size: 480 };
+    return { jpeg: false, size: 144 };
+  }
   if (file.includes('/effects/')) return { jpeg: false, size: 160 };
-  if (file.includes('/props/')) return { jpeg: false, size: 160 };
-  if (file.includes('/branding/')) return { jpeg: false, size: 260 };
-  return { jpeg: false, size: 256 };
+  if (file.includes('/props/')) return { jpeg: false, size: 220 };
+  if (file.includes('/branding/')) return { jpeg: false, size: 420 };
+  return { jpeg: false, size: 220 };
 }
 
 async function convert(source, target, cap) {

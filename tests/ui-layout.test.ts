@@ -2556,7 +2556,7 @@ test('boot splash renders nocturnal circuit artwork, allows skip after 0.6s on f
   regions.length = 0;
   gradStops.length = 0;
   assert.doesNotThrow(() => uiRenderer.render(ctx, game, res, 350, { width: 375, height: 667, safeTop: 16 }));
-  assert(gradStops.includes('#09172a'), 'renders new nocturnal twilight backdrop instead of old pale #edf7ff');
+  assert(gradStops.includes('#fdf9ef'), 'renders warm cream wool-felt backdrop instead of old nocturnal #09172a');
   assert(drawnText.some((t) => t.includes('连接每一段电流')), 'renders new splash tagline');
   assert(!regions.some((r) => r.id === 'splash-skip'), 'skip button stays hidden before 0.6s');
 

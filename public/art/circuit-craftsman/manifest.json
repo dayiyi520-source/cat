@@ -2,7 +2,7 @@
   "version": 2,
   "game": "Circuit Craftsman",
   "edition": "agent-case",
-  "assetCount": 23,
+  "assetCount": 70,
   "geometry": {
     "revision": 2,
     "textureSize": 256,
@@ -695,6 +695,987 @@
       "compression": {
         "mode": "lossless",
         "sourceBytes": 25296,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "bg-pattern-cream",
+      "name": "米白羊毛毡底纹背景",
+      "category": "runtime",
+      "file": "runtime/bg-pattern-cream.jpg",
+      "width": 512,
+      "height": 512,
+      "bytes": 14104,
+      "sha256": "163fed48065ffcf632a9f3632bfbbaa2547681fb4124996ea0374684bcba029b",
+      "transparent": false,
+      "compression": {
+        "mode": "lossy-jpeg"
+      }
+    },
+    {
+      "id": "logo-main",
+      "name": "来电了喵主Logo",
+      "category": "ui",
+      "file": "ui/logo-main.png",
+      "width": 520,
+      "height": 199,
+      "bytes": 174546,
+      "sha256": "ba8a44550482496bdcdb5ffacd7ed4a1cb6217c48ab025b914053eb542c6b5eb",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 72466,
+        "transparentPixels": 31014,
+        "partialAlphaPixels": 4511
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 174546,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "btn-primary-orange",
+      "name": "橙色主按钮底图",
+      "category": "ui",
+      "file": "ui/btn-primary-orange.png",
+      "width": 320,
+      "height": 118,
+      "bytes": 47469,
+      "sha256": "019fb3f20b7b41684dddd5e05117bc154ce3ae65ea80b99dc376243062433291",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 36141,
+        "transparentPixels": 1619,
+        "partialAlphaPixels": 2097
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 47469,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-dock-map",
+      "name": "城镇地图底部图标",
+      "category": "ui",
+      "file": "ui/icon-dock-map.png",
+      "width": 144,
+      "height": 116,
+      "bytes": 29979,
+      "sha256": "44418d12c645bf05bc56ec2669bd4037fdd26e46d45d5e4caec944c5e0e4d973",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 11478,
+        "transparentPixels": 5226,
+        "partialAlphaPixels": 1117
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 29979,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-dock-workshop",
+      "name": "猫窝工坊底部图标",
+      "category": "ui",
+      "file": "ui/icon-dock-workshop.png",
+      "width": 144,
+      "height": 122,
+      "bytes": 33469,
+      "sha256": "baa68d5ed5efbfbfe1a9cb5340584f18170b41239eb5b1a0b7e8729fb18258f0",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 13326,
+        "transparentPixels": 4242,
+        "partialAlphaPixels": 1192
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 33469,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-dock-endless",
+      "name": "无尽模式底部图标",
+      "category": "ui",
+      "file": "ui/icon-dock-endless.png",
+      "width": 144,
+      "height": 114,
+      "bytes": 28261,
+      "sha256": "a35ffc2bcd46c1a5c5f260a6eec7e32cf479e265175940eba2d1df44d2aeb505",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 8541,
+        "transparentPixels": 7875,
+        "partialAlphaPixels": 2634
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 28261,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-dock-editor",
+      "name": "关卡编辑器底部图标",
+      "category": "ui",
+      "file": "ui/icon-dock-editor.png",
+      "width": 144,
+      "height": 141,
+      "bytes": 26453,
+      "sha256": "6844d981b383127bf13510fa36d2c84d78472463a4da9bb316e55082969e23b8",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 9723,
+        "transparentPixels": 10581,
+        "partialAlphaPixels": 898
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 26453,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-settings",
+      "name": "设置齿轮羊毛毡图标",
+      "category": "ui",
+      "file": "ui/icon-settings.png",
+      "width": 112,
+      "height": 112,
+      "bytes": 25134,
+      "sha256": "2934b4d4b7a60564528f46b976d67f6985d8a30119c7a8897e97ee193b541fa5",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 9633,
+        "transparentPixels": 2911,
+        "partialAlphaPixels": 858
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 25134,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-help",
+      "name": "帮助问号羊毛毡图标",
+      "category": "ui",
+      "file": "ui/icon-help.png",
+      "width": 112,
+      "height": 112,
+      "bytes": 23490,
+      "sha256": "f4e92bf7375a8d0dfc4f762c6ee35897e74fe415e6d0da860a4440703d670470",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 9649,
+        "transparentPixels": 2895,
+        "partialAlphaPixels": 858
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 23490,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-bulb",
+      "name": "灯泡羊毛毡图标",
+      "category": "ui",
+      "file": "ui/icon-bulb.png",
+      "width": 58,
+      "height": 88,
+      "bytes": 8523,
+      "sha256": "4782888e916be50a77f34b440b6a39e1fde87e22b7cdb7f3353bc54b969ada76",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 3442,
+        "transparentPixels": 1662,
+        "partialAlphaPixels": 596
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 8523,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-bolt",
+      "name": "闪电羊毛毡图标",
+      "category": "ui",
+      "file": "ui/icon-bolt.png",
+      "width": 60,
+      "height": 88,
+      "bytes": 8285,
+      "sha256": "75823ef41d7a76c13dd806004360d74c9b0d27d9a5454335f27744aa2460a1fc",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 2951,
+        "transparentPixels": 2329,
+        "partialAlphaPixels": 652
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 8285,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-star",
+      "name": "星星羊毛毡图标",
+      "category": "ui",
+      "file": "ui/icon-star.png",
+      "width": 88,
+      "height": 86,
+      "bytes": 11728,
+      "sha256": "f09ef833315fff9ad3b9caabbb5c911a1258d3c4316429cc0c39c833f7b30d43",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 4506,
+        "transparentPixels": 3062,
+        "partialAlphaPixels": 752
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 11728,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-battery",
+      "name": "电池羊毛毡图标",
+      "category": "ui",
+      "file": "ui/icon-battery.png",
+      "width": 50,
+      "height": 88,
+      "bytes": 9473,
+      "sha256": "9f8d37f829d97f9c972eb422af82510612caddd4343522d614b0585312f58c33",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 3911,
+        "transparentPixels": 489,
+        "partialAlphaPixels": 581
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 9473,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-bed",
+      "name": "针织猫窝底座",
+      "category": "props",
+      "file": "props/cat-bed.png",
+      "width": 320,
+      "height": 229,
+      "bytes": 123443,
+      "sha256": "41e3dfd366b0b7ba6d87cd0b4d357d05096485b47d90a8af6d602ba7319c9938",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 55557,
+        "transparentPixels": 17723,
+        "partialAlphaPixels": 2019
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 123443,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "prop-cushion",
+      "name": "云朵软垫",
+      "category": "props",
+      "file": "props/prop-cushion.png",
+      "width": 220,
+      "height": 155,
+      "bytes": 43494,
+      "sha256": "5099e0d6d5f67497518859266820b545b362d201ecb7e7d3750d7ff01e066aaa",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 24428,
+        "transparentPixels": 9672,
+        "partialAlphaPixels": 1362
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 43494,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "prop-lamp",
+      "name": "暖光落地灯",
+      "category": "props",
+      "file": "props/prop-lamp.png",
+      "width": 128,
+      "height": 220,
+      "bytes": 31095,
+      "sha256": "9f0482320a3e8a1b93588dd01bede1fc8de3e0d0dcf9849491e290096c90e4d0",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 14986,
+        "transparentPixels": 13174,
+        "partialAlphaPixels": 1725
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 31095,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "prop-feeder",
+      "name": "自动喂食器",
+      "category": "props",
+      "file": "props/prop-feeder.png",
+      "width": 159,
+      "height": 220,
+      "bytes": 63721,
+      "sha256": "990227492cc0dac68e0cc20cb2c44a0293d49756157fb29f33b8644a4bb2e194",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 28479,
+        "transparentPixels": 6501,
+        "partialAlphaPixels": 1492
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 63721,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "prop-pinwheel",
+      "name": "风车",
+      "category": "props",
+      "file": "props/prop-pinwheel.png",
+      "width": 118,
+      "height": 220,
+      "bytes": 35268,
+      "sha256": "b298281da5102eafce92f31718871f5334b7cae20eec94d0cafc903971eb1614",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 13306,
+        "transparentPixels": 12654,
+        "partialAlphaPixels": 2294
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 35268,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "prop-post",
+      "name": "猫抓板",
+      "category": "props",
+      "file": "props/prop-post.png",
+      "width": 140,
+      "height": 220,
+      "bytes": 53956,
+      "sha256": "43115d792e7a217c0308437af1ab15c1e8178a041be702404ad4729a9fe1745e",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 20567,
+        "transparentPixels": 10233,
+        "partialAlphaPixels": 2196
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 53956,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "prop-shelf",
+      "name": "鱼干罐架",
+      "category": "props",
+      "file": "props/prop-shelf.png",
+      "width": 220,
+      "height": 216,
+      "bytes": 93878,
+      "sha256": "6baeb55aa6a20f59dbe969a6be7a7f9becaac5e4aaf4bce4825fc9578fd4bb43",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 40738,
+        "transparentPixels": 6782,
+        "partialAlphaPixels": 1959
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 93878,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-outfit-engineer",
+      "name": "电工猫套装-红披风工程师",
+      "category": "characters",
+      "file": "characters/cat-outfit-engineer.png",
+      "width": 400,
+      "height": 400,
+      "bytes": 156387,
+      "sha256": "d2a8aff5f99e5290113d0ea6395567bdc8cc76c4344f3743bced7065301fd62c",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 62929,
+        "transparentPixels": 97071,
+        "partialAlphaPixels": 4051
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 156387,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-outfit-astronaut",
+      "name": "电工猫套装-宇航员",
+      "category": "characters",
+      "file": "characters/cat-outfit-astronaut.png",
+      "width": 400,
+      "height": 400,
+      "bytes": 154903,
+      "sha256": "609aea2cc19bd76d18e940cc90c3ae6b57e6abfc6e9b34d2357ab23412d66adb",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 58428,
+        "transparentPixels": 101572,
+        "partialAlphaPixels": 3747
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 154903,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-outfit-vest",
+      "name": "电工猫套装-反光背心",
+      "category": "characters",
+      "file": "characters/cat-outfit-vest.png",
+      "width": 400,
+      "height": 400,
+      "bytes": 147242,
+      "sha256": "122b5982cc045295e8c4f18602674576adaefc66688d78add5bcff2a467181d7",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 58015,
+        "transparentPixels": 101985,
+        "partialAlphaPixels": 4036
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 147242,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-outfit-hoodie",
+      "name": "电工猫套装-连帽卫衣",
+      "category": "characters",
+      "file": "characters/cat-outfit-hoodie.png",
+      "width": 400,
+      "height": 400,
+      "bytes": 144757,
+      "sha256": "cc1d71e8f0b59d1b63ea105b49b7b28f1ea57aab1e93a734524684c50e5917cf",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 58671,
+        "transparentPixels": 101329,
+        "partialAlphaPixels": 3973
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 144757,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-outfit-overalls",
+      "name": "电工猫套装-背带裤",
+      "category": "characters",
+      "file": "characters/cat-outfit-overalls.png",
+      "width": 400,
+      "height": 400,
+      "bytes": 144224,
+      "sha256": "982e91e44fc7ceb72067af3c068d132ef7a5a4a4a8096d613e85bd5257212a11",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 57917,
+        "transparentPixels": 102083,
+        "partialAlphaPixels": 4043
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 144224,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-outfit-tuxedo",
+      "name": "电工猫套装-小礼服",
+      "category": "characters",
+      "file": "characters/cat-outfit-tuxedo.png",
+      "width": 400,
+      "height": 400,
+      "bytes": 152137,
+      "sha256": "335496c879aa16e34bf12d6b60a44f2841a1f8a16266902392536ab4f93f4d36",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 60140,
+        "transparentPixels": 99860,
+        "partialAlphaPixels": 4356
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 152137,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-pose-celebrate",
+      "name": "电工猫动作-欢呼庆祝",
+      "category": "characters",
+      "file": "characters/cat-pose-celebrate.png",
+      "width": 310,
+      "height": 320,
+      "bytes": 158591,
+      "sha256": "5922fb8258d677066f857f52523b6045253064042f6b59787d69b29bbf871074",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 62672,
+        "transparentPixels": 36528,
+        "partialAlphaPixels": 4313
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 158591,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-pose-idle",
+      "name": "电工猫动作-待机站姿",
+      "category": "characters",
+      "file": "characters/cat-pose-idle.png",
+      "width": 253,
+      "height": 320,
+      "bytes": 136136,
+      "sha256": "4b91dbe5500db1ca8e9429e2d856fdeed0cb6bb43a40e489ba2f1c1d37da2b1c",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 54389,
+        "transparentPixels": 26571,
+        "partialAlphaPixels": 2980
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 136136,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-pose-salute",
+      "name": "电工猫动作-敬礼",
+      "category": "characters",
+      "file": "characters/cat-pose-salute.png",
+      "width": 260,
+      "height": 320,
+      "bytes": 139398,
+      "sha256": "41c0e44a3a6d68a64db951e0fc19dfb6b995e4eacfea6b8c79aa4e3712e6de3d",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 56070,
+        "transparentPixels": 27130,
+        "partialAlphaPixels": 3116
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 139398,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-pose-wave",
+      "name": "电工猫动作-挥手打招呼",
+      "category": "characters",
+      "file": "characters/cat-pose-wave.png",
+      "width": 304,
+      "height": 320,
+      "bytes": 151618,
+      "sha256": "fb9b046efe2e87fa57f55ba1bde94dfbf2ee0e4e107cce449a31ea9ee08c380d",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 60057,
+        "transparentPixels": 37223,
+        "partialAlphaPixels": 3962
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 151618,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-acc-goggles",
+      "name": "电工猫饰品-护目镜",
+      "category": "characters",
+      "file": "characters/cat-acc-goggles.png",
+      "width": 200,
+      "height": 125,
+      "bytes": 45354,
+      "sha256": "201f1243801e976bea353e772f4fea2dc141afd2b633b93ba9f377709d7d3a64",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 16148,
+        "transparentPixels": 8852,
+        "partialAlphaPixels": 5576
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 45354,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-acc-scarf",
+      "name": "电工猫饰品-暖红围巾",
+      "category": "characters",
+      "file": "characters/cat-acc-scarf.png",
+      "width": 174,
+      "height": 200,
+      "bytes": 60483,
+      "sha256": "40f0b5ae7a3aac1022b0e4bdc08c65c5cff39308e496d0d8e918896e791f1d37",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 22468,
+        "transparentPixels": 12332,
+        "partialAlphaPixels": 3399
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 60483,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-acc-crown",
+      "name": "电工猫饰品-小小皇冠",
+      "category": "characters",
+      "file": "characters/cat-acc-crown.png",
+      "width": 400,
+      "height": 400,
+      "bytes": 160791,
+      "sha256": "cdd2c07e126142b36db72af5558f770ba2d52df102aa0e165111bae53490816f",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 63684,
+        "transparentPixels": 96316,
+        "partialAlphaPixels": 4332
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 160791,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-chest",
+      "name": "每日补给宝箱图标",
+      "category": "ui",
+      "file": "ui/icon-chest.png",
+      "width": 116,
+      "height": 128,
+      "bytes": 31351,
+      "sha256": "b109339ad3b5326faacc49679e49ce9f079f4ed5afaa7fa716b5475f4cdd0b23",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 11567,
+        "transparentPixels": 3281,
+        "partialAlphaPixels": 1146
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 31351,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-telegram",
+      "name": "今日电报信封图标",
+      "category": "ui",
+      "file": "ui/icon-telegram.png",
+      "width": 128,
+      "height": 123,
+      "bytes": 26509,
+      "sha256": "e76ee079e68d7fa741b27a8189609868f725167e80300c5eabdb9b0b13857493",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 10140,
+        "transparentPixels": 5604,
+        "partialAlphaPixels": 1090
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 26509,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-acc-cape",
+      "name": "电工猫饰品-独立红披风",
+      "category": "characters",
+      "file": "characters/cat-acc-cape.png",
+      "width": 220,
+      "height": 146,
+      "bytes": 45517,
+      "sha256": "4ebe5b56381a8435e0303acdf744ed03cc3544703f602eaa4a9c62ff549c592c",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 20951,
+        "transparentPixels": 11169,
+        "partialAlphaPixels": 1298
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 45517,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "cat-acc-crown-only",
+      "name": "电工猫饰品-独立皇冠",
+      "category": "characters",
+      "file": "characters/cat-acc-crown-only.png",
+      "width": 160,
+      "height": 119,
+      "bytes": 34314,
+      "sha256": "8455d36d50381a09365af60bf4e0ca995bb8629baf0dffc78963fe1660fe7b1c",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 13059,
+        "transparentPixels": 5981,
+        "partialAlphaPixels": 1503
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 34314,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "btn-secondary-mint",
+      "name": "薄荷绿毛毡次级按钮底图",
+      "category": "ui",
+      "file": "ui/btn-secondary-mint.png",
+      "width": 320,
+      "height": 131,
+      "bytes": 77506,
+      "sha256": "c3fee2031d18bd8f27f2c462a44bbf3afafc744f5ff4086645d7b8b6bbe0f91c",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 34224,
+        "transparentPixels": 7696,
+        "partialAlphaPixels": 3392
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 77506,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-shard",
+      "name": "电工齿轮碎片图标",
+      "category": "ui",
+      "file": "ui/icon-shard.png",
+      "width": 112,
+      "height": 95,
+      "bytes": 16753,
+      "sha256": "9e1277abf8052f85c8a6c7f1356e29f7081f7e323d88e290f5b83949ff16f05f",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 5534,
+        "transparentPixels": 5106,
+        "partialAlphaPixels": 689
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 16753,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-tool-drill",
+      "name": "电钻道具图标",
+      "category": "ui",
+      "file": "ui/icon-tool-drill.png",
+      "width": 107,
+      "height": 128,
+      "bytes": 16116,
+      "sha256": "0f0d2f338b12f2f11226b636a909e7d9491f799974f9f3ae2bc5ba97fcb0a2f2",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 4872,
+        "transparentPixels": 8824,
+        "partialAlphaPixels": 1131
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 16116,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-close",
+      "name": "红色毛毡关闭按钮图标",
+      "category": "ui",
+      "file": "ui/icon-close.png",
+      "width": 111,
+      "height": 112,
+      "bytes": 25586,
+      "sha256": "cfbcb3217574d29f31f77f17c425e6147771dd13e3ec13b3b19940b77d758b8a",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 9100,
+        "transparentPixels": 3332,
+        "partialAlphaPixels": 1513
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 25586,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-back",
+      "name": "卡其毛毡返回按钮图标",
+      "category": "ui",
+      "file": "ui/icon-back.png",
+      "width": 112,
+      "height": 112,
+      "bytes": 24044,
+      "sha256": "cebedfdb8cefb965526b942051e59806840b69059df0857a73d322baa86867e2",
+      "transparent": true,
+      "checks": {
+        "visiblePixels": 8589,
+        "transparentPixels": 3955,
+        "partialAlphaPixels": 814
+      },
+      "compression": {
+        "mode": "lossless",
+        "sourceBytes": 24044,
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "btn-secondary-blue",
+      "file": "ui/btn-secondary-blue.png",
+      "width": 320,
+      "height": 131,
+      "bytes": 74217,
+      "sha256": "74939d400e76816f947e391d3737c80d795142225178484e016d8d4a92518773",
+      "compression": {
+        "mode": "lossless",
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "btn-disabled-grey",
+      "file": "ui/btn-disabled-grey.png",
+      "width": 320,
+      "height": 131,
+      "bytes": 67146,
+      "sha256": "58050b6b8f1ecdb18aa8ad9a8eb07fd38c5626c6166cc969cb9621992982ba4d",
+      "compression": {
+        "mode": "lossless",
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-tool-wrench",
+      "file": "ui/icon-tool-wrench.png",
+      "width": 128,
+      "height": 128,
+      "bytes": 16133,
+      "sha256": "7c94cc8f757154640aa7b8b3e35da18b51822e404016bf57ea7eac1658913b28",
+      "compression": {
+        "mode": "lossless",
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-tool-patch",
+      "file": "ui/icon-tool-patch.png",
+      "width": 105,
+      "height": 128,
+      "bytes": 17097,
+      "sha256": "dd71f51f170fd8eedf54e272f7fa285c3f1c0ea2f842fb5f6b607852c5a77e9d",
+      "compression": {
+        "mode": "lossless",
+        "alphaChangedPixels": 0,
+        "visibleRgbChangedPixels": 0
+      }
+    },
+    {
+      "id": "icon-lock",
+      "file": "ui/icon-lock.png",
+      "width": 114,
+      "height": 128,
+      "bytes": 26762,
+      "sha256": "b23df2a814ccb24c626afa90016591724b541af272ecb10ecfac0dc64ba494c6",
+      "compression": {
+        "mode": "lossless",
         "alphaChangedPixels": 0,
         "visibleRgbChangedPixels": 0
       }
