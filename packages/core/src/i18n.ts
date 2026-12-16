@@ -4,7 +4,7 @@ const zh = {
   gameTitle: '猫咪小电工', miniGameLabel: '微信小游戏', settings: '设置', gameSettings: '游戏设置',
   stars: '累计星星', workshop: '猫窝工坊', mute: '静音', unmute: '开启声音',
   level: '关卡', target: '三星目标', targetGoal: '三星目标', moves: '步数', lit: '已点亮',
-  restart: '重开', hint: '提示', computing: '思考中', levels: '小镇地图',
+  restart: '重开', restartToast: '已重开本关，步数已重置', hint: '提示', computing: '思考中', levels: '小镇地图',
   levelActions: '关卡操作', loading: '正在载入', splashLoading: '正在通电启动...', splashSubtitle: '连接每一段电流 · 点亮温暖小镇', splashSkip: '跳过 ›', loadError: '素材载入失败', retry: '重试',
   storageError: '当前环境无法保存进度', hintError: '提示暂不可用，请重试',
   backBoard: '返回棋盘', close: '关闭', repairComplete: '电路全通啦', townComplete: '全城大停电解除！',

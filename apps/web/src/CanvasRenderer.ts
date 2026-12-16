@@ -85,7 +85,7 @@ export class CanvasRenderer {
     } else if (core.session.screen === 'game') {
       this.drawGameScreen(ctx, core, res, timeMs);
     } else if (core.session.screen === 'levels') {
-      this.drawLevelsScreen(ctx, core, res);
+      this.drawLevelsScreen(ctx, core, res, timeMs);
     }
 
     // 5. Overlay Modal
@@ -968,30 +968,39 @@ export class CanvasRenderer {
     sr: number,
     sb: number,
   ): void {
+    const actualW = (tex as { width?: number }).width || srcW;
+    const actualH = (tex as { height?: number }).height || srcH;
+    const sx = actualW / srcW;
+    const sy = actualH / srcH;
+    const sL = Math.round(sl * sx);
+    const sT = Math.round(st * sy);
+    const sR = Math.round(sr * sx);
+    const sB = Math.round(sb * sy);
+
     const cornerScale = Math.min(1, w / (sl + sr + 16), (h / Math.max(1, srcH)) * 1.15, h / (st + sb + 12));
     const dl = sl * cornerScale;
     const dt = st * cornerScale;
     const dr = sr * cornerScale;
     const db = sb * cornerScale;
-    const swMid = Math.max(1, srcW - sl - sr);
-    const shMid = Math.max(1, srcH - st - sb);
+    const swMid = Math.max(1, actualW - sL - sR);
+    const shMid = Math.max(1, actualH - sT - sB);
     const dwMid = Math.max(0, w - dl - dr);
     const dhMid = Math.max(0, h - dt - db);
 
     // Top row
-    ctx.drawImage(tex, 0, 0, sl, st, x, y, dl, dt);
-    if (dwMid > 0) ctx.drawImage(tex, sl, 0, swMid, st, x + dl, y, dwMid, dt);
-    ctx.drawImage(tex, srcW - sr, 0, sr, st, x + w - dr, y, dr, dt);
+    ctx.drawImage(tex, 0, 0, sL, sT, x, y, dl, dt);
+    if (dwMid > 0) ctx.drawImage(tex, sL, 0, swMid, sT, x + dl, y, dwMid, dt);
+    ctx.drawImage(tex, actualW - sR, 0, sR, sT, x + w - dr, y, dr, dt);
     // Middle row
     if (dhMid > 0) {
-      ctx.drawImage(tex, 0, st, sl, shMid, x, y + dt, dl, dhMid);
-      if (dwMid > 0) ctx.drawImage(tex, sl, st, swMid, shMid, x + dl, y + dt, dwMid, dhMid);
-      ctx.drawImage(tex, srcW - sr, st, sr, shMid, x + w - dr, y + dt, dr, dhMid);
+      ctx.drawImage(tex, 0, sT, sL, shMid, x, y + dt, dl, dhMid);
+      if (dwMid > 0) ctx.drawImage(tex, sL, sT, swMid, shMid, x + dl, y + dt, dwMid, dhMid);
+      ctx.drawImage(tex, actualW - sR, sT, sR, shMid, x + w - dr, y + dt, dr, dhMid);
     }
     // Bottom row
-    ctx.drawImage(tex, 0, srcH - sb, sl, sb, x, y + h - db, dl, db);
-    if (dwMid > 0) ctx.drawImage(tex, sl, srcH - sb, swMid, sb, x + dl, y + h - db, dwMid, db);
-    ctx.drawImage(tex, srcW - sr, srcH - sb, sr, sb, x + w - dr, y + h - db, dr, db);
+    ctx.drawImage(tex, 0, actualH - sB, sL, sB, x, y + h - db, dl, db);
+    if (dwMid > 0) ctx.drawImage(tex, sL, actualH - sB, swMid, sB, x + dl, y + h - db, dwMid, db);
+    ctx.drawImage(tex, actualW - sR, actualH - sB, sR, sB, x + w - dr, y + h - db, dr, db);
   }
 
   private drawAspectImage(
@@ -1178,14 +1187,16 @@ export class CanvasRenderer {
 
     // Hero Orange Cat (paws grounded on cat-bed, organic breathing from sole pivot)
     const p = core.session.progress;
+    const loadCatSize = 128;
+    const loadCatTop = stageY - Math.round(loadCatSize * 0.916) + 2;
     this.drawCatSprite(
       ctx,
       'wave',
       p.catAccessory,
       p.catOutfit,
-      cx - 64,
-      stageY - 122,
-      128,
+      cx - loadCatSize / 2,
+      loadCatTop,
+      loadCatSize,
       timeMs,
       undefined,
       undefined,
@@ -1291,15 +1302,17 @@ export class CanvasRenderer {
     const bg = res.get(`background-${theme}`);
     if (bg) {
       const sized = bg as { width?: number; height?: number };
-      const imgW = sized.width || 1536;
-      const imgH = sized.height || 1024;
+      const imgW = sized.width || 450;
+      const imgH = sized.height || 800;
       const scale = Math.max(this.vw / imgW, this.vh / imgH);
       const dw = imgW * scale;
       const dh = imgH * scale;
       ctx.drawImage(bg, (this.vw - dw) / 2, (this.vh - dh) / 2, dw, dh);
     } else {
-      ctx.fillStyle = '#b7d7ed';
+      ctx.fillStyle = '#f5eedc';
       ctx.fillRect(0, 0, this.vw, this.vh);
+      const bgTex = res.get('bg-pattern-cream');
+      if (bgTex) this.drawTiledPattern(ctx, bgTex, 256, 256);
     }
     void regIdx;
 
@@ -1632,9 +1645,9 @@ export class CanvasRenderer {
     ctx.ellipse(this.vw / 2, stageCy + 14, 156, 46, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 0.5 Cozy Framed Town District Skyline Window (with generous clearance below top card & above cat)
+    // 0.5 Cozy Framed Town District Skyline Window (anchored cleanly above the cat stage)
     const panH = 60;
-    const panY = Math.max(cardBottom + 16, Math.min(stageCy - 172 - panH, cardBottom + 24));
+    const panY = Math.max(cardBottom + 18, stageCy - 178 - panH);
     const wainscotY = panY + panH + 4;
     const panX = 76;
     const panW = Math.max(150, Math.min(188, this.vw - 178));
@@ -2008,14 +2021,14 @@ export class CanvasRenderer {
 
     // 6. Furniture #2: Scratching Post (猫抓板) - left foreground, cleanly staggered from lamp
     {
-      const px = 76;
-      const py = stageCy + 22;
+      const px = 78;
+      const py = stageCy + 24;
       const bob = isReacting('post') ? Math.sin(timeMs / 40) * 2.5 : 0;
       const postTex = res.get('prop-post');
       ctx.save();
       if (!hasPost) ctx.globalAlpha = nextId === 'post' ? 0.58 : 0.30;
       if (postTex) {
-        const ph = 74;
+        const ph = 66;
         const pw = ph * (140 / 220);
         ctx.drawImage(postTex, px - pw / 2 + bob * 0.5, py - ph + 8, pw, ph);
       } else {
@@ -2035,22 +2048,22 @@ export class CanvasRenderer {
       });
     }
 
-    // 7. Furniture #4: Rooftop Star Pinwheel (风车) - right mid-wall cleanly BELOW skylight window
-    const pinX = this.vw - 44;
-    const pinY = Math.max(skyY + skyH + 54, stageCy - 66);
+    // 7. Furniture #4: Rooftop Star Pinwheel (风车) - right mid-wall cleanly ABOVE feeder & below window
+    const pinX = this.vw - 36;
+    const pinY = Math.max(skyY + skyH + 38, stageCy - 84);
     {
       const pinTex = res.get('prop-pinwheel');
       ctx.save();
       if (!hasPinwheel) ctx.globalAlpha = nextId === 'pinwheel' ? 0.58 : 0.30;
       if (pinTex) {
-        const wh = 74;
+        const wh = 64;
         const ww = wh * (118 / 220);
         const sway = hasPinwheel && !core.session.progress.reducedMotion
           ? Math.sin(timeMs / (isReacting('pinwheel') ? 90 : 380)) * (isReacting('pinwheel') ? 0.08 : 0.03)
           : 0;
-        ctx.translate(pinX, pinY + 28);
+        ctx.translate(pinX, pinY + 24);
         ctx.rotate(sway);
-        ctx.drawImage(pinTex, -ww / 2, -wh + 12, ww, wh);
+        ctx.drawImage(pinTex, -ww / 2, -wh + 10, ww, wh);
       } else {
         ctx.strokeStyle = hasPinwheel ? '#8b5a2b' : '#9c8b7a';
         ctx.lineWidth = 3.2;
@@ -2091,16 +2104,16 @@ export class CanvasRenderer {
       });
     }
 
-    // 8. Furniture #1: Auto Feeder (自动喂食器) - right foreground
-    const feederX = this.vw - 54;
-    const feederY = stageCy + 22;
+    // 8. Furniture #1: Auto Feeder (自动喂食器) - right foreground cleanly below pinwheel
+    const feederX = this.vw - 46;
+    const feederY = stageCy + 34;
     {
       const bounce = isReacting('feeder') ? Math.abs(Math.sin(timeMs / 90)) * 3 : 0;
       const feederTex = res.get('prop-feeder');
       ctx.save();
       if (!hasFeeder) ctx.globalAlpha = nextId === 'feeder' ? 0.58 : 0.30;
       if (feederTex) {
-        const fh = 70;
+        const fh = 64;
         const fw = fh * (159 / 220);
         ctx.drawImage(feederTex, feederX - fw / 2, feederY - fh + 8 - bounce, fw, fh);
       } else {
@@ -2339,21 +2352,21 @@ export class CanvasRenderer {
     const cardH = 68;
     const cardBottom = cardY + cardH;
 
-    // Bottom Stack vertical rhythm anchored cleanly from bottom edge
+    // Bottom Stack vertical rhythm anchored cleanly from bottom edge with breathing room
     const dockH = 52;
-    const dockY = this.vh - 64;
+    const dockY = this.vh - 66;
     const subCtaH = 30;
-    const subCtaY = dockY - 40;
-    const ctaX = 52;
-    const ctaW = this.vw - 104;
+    const subCtaY = dockY - 42;
+    const ctaX = 44;
+    const ctaW = this.vw - 88;
     const ctaH = 44;
-    const ctaY = subCtaY - 54;
-    const statsY = ctaY - 30;
+    const ctaY = subCtaY - 56;
+    const statsY = ctaY - 32;
     const statsW = ctaW;
     const statsH = 22;
 
-    // Responsive stage anchor positioned cleanly between top status card and bottom stats bar
-    const stageCy = Math.round(cardBottom + (statsY - cardBottom) * 0.78);
+    // Responsive stage anchor balanced between top status card and bottom stats bar
+    const stageCy = Math.round(cardBottom + (statsY - cardBottom) * 0.68);
 
     this.drawHomeAtticScene(ctx, core, res, timeMs, stageCy, cardBottom);
 
@@ -2637,8 +2650,8 @@ export class CanvasRenderer {
       ctx.arc(catCx - 16, stageCy - 48, 134, 0, Math.PI * 2);
       ctx.fill();
     }
-    const catSize = 152;
-    const catTop = stageCy - 148;
+    const catSize = 148;
+    const catTop = stageCy - Math.round(catSize * 0.916) + 2;
     const homePose: CatPoseId = core.currentHomePose();
     this.drawCatSprite(
       ctx,
@@ -2665,13 +2678,16 @@ export class CanvasRenderer {
       onTap: () => (core.catBubbleTtl > 0 && core.catBubbleResidentId !== null ? core.dismissCatSpeech() : core.petHomeCat()),
     });
 
-    // Visiting Neighbor Resident Cats appear in the lit attic once all 3 Daily Orders are completed
+    // Visiting Neighbor Resident Cats appear along the outer rim of the cat bed without overlapping props
     if (dailyAllDone) {
       const residentReqs = core.getDailyTownRequests();
+      const leftFront = Math.max(104, stageCx - 80);
+      const rightFront = Math.min(this.vw - 114, stageCx + 70);
+      const rightBack = Math.min(this.vw - 88, stageCx + 98);
       const residentSpots = [
-        { x: stageCx - 90, y: stageCy - 12 },
-        { x: stageCx + 90, y: stageCy - 12 },
-        { x: stageCx + 52, y: stageCy + 19 },
+        { x: leftFront, y: stageCy + 28 },
+        { x: rightFront, y: stageCy + 32 },
+        { x: rightBack, y: stageCy - 2 },
       ];
       const climaxAge = core.dailyClimaxTtl > 0
         ? core.dailyClimaxDuration - core.dailyClimaxTtl
@@ -2681,22 +2697,26 @@ export class CanvasRenderer {
         if (!spot) return;
         const popT = core.session.progress.reducedMotion
           ? 1
-          : Math.max(0, Math.min(1, (climaxAge - idx * 0.16) / 0.32));
+          : Math.max(0, Math.min(1, (climaxAge - idx * 0.22) / 0.42));
         if (popT <= 0.02) return;
-        const bounceOffset = popT < 1 ? (1 - popT) * 14 : 0;
-        const idleBob = core.session.progress.reducedMotion ? 0 : Math.sin(timeMs / 420 + idx * 1.4) * 1.8;
+        const bounceOffset = popT < 1 ? (1 - popT) * 10 : 0;
+        const idleBob = core.session.progress.reducedMotion ? 0 : Math.sin(timeMs / 680 + idx * 1.5) * 1.4;
+        const breath = core.session.progress.reducedMotion ? 1 : 1 + 0.025 * Math.sin(timeMs / 820 + idx * 1.3);
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, popT * 1.15);
         this.drawResidentCatSprite(
           ctx,
           spot.x,
           spot.y + bounceOffset + idleBob,
-          34,
+          30 * breath,
           req.id,
           timeMs,
           core.dailyClimaxTtl > 0,
           core.session.progress.reducedMotion,
         );
-        const badgePulse = core.session.progress.reducedMotion ? 0 : Math.sin(timeMs / 280 + idx * 1.3) * 2;
-        const badgeY = spot.y + bounceOffset - 38 + badgePulse;
+        ctx.restore();
+        const badgePulse = core.session.progress.reducedMotion ? 0 : Math.sin(timeMs / 460 + idx * 1.3) * 1.5;
+        const badgeY = spot.y + bounceOffset - 36 + badgePulse;
         const isSelectedRes = core.catBubbleResidentIndex === idx && core.catBubbleTtl > 0;
         this.fillRoundRect(
           ctx,
@@ -3124,6 +3144,25 @@ export class CanvasRenderer {
     }
   }
 
+  private residentArtKey(requestId: string): 'cat-resident-orange' | 'cat-resident-siamese' | 'cat-resident-calico' | 'cat-resident-grey' {
+    switch (requestId) {
+      case 'alley-lamp':
+      case 'florist-warm':
+        return 'cat-resident-orange';
+      case 'bookshop-desk':
+      case 'oden-stall':
+        return 'cat-resident-siamese';
+      case 'bakery-oven':
+      case 'cafe-neon':
+        return 'cat-resident-calico';
+      case 'station-signal':
+      case 'rooftop-stars':
+      case 'clock-tower':
+      default:
+        return 'cat-resident-grey';
+    }
+  }
+
   private drawResidentCatSprite(
     ctx: CanvasRenderingContext2D,
     cx: number,
@@ -3134,16 +3173,16 @@ export class CanvasRenderer {
     celebrating: boolean,
     reducedMotion: boolean,
   ): void {
-    const styleMap: Record<string, { fur: string; ear: string; accent: string }> = {
-      'cafe-neon': { fur: '#fff7ed', ear: '#fed7aa', accent: '#f59e0b' },
-      'alley-lamp': { fur: '#fdba74', ear: '#fb923c', accent: '#ea580c' },
-      'bakery-oven': { fur: '#fef3c7', ear: '#f97316', accent: '#334155' },
-      'bookshop-desk': { fur: '#f5ebe0', ear: '#78350f', accent: '#451a03' },
-      'station-signal': { fur: '#f8fafc', ear: '#94a3b8', accent: '#38bdf8' },
-      'rooftop-stars': { fur: '#f8fafc', ear: '#1e293b', accent: '#334155' },
-      'florist-warm': { fur: '#fcd34d', ear: '#d97706', accent: '#92400e' },
-      'oden-stall': { fur: '#cbd5e1', ear: '#64748b', accent: '#475569' },
-      'clock-tower': { fur: '#ffffff', ear: '#e2e8f0', accent: '#60a5fa' },
+    const styleMap: Record<string, { felt: string; border: string; accent: string }> = {
+      'cafe-neon': { felt: '#fdf5e6', border: '#d9c2a3', accent: '#d97706' },
+      'alley-lamp': { felt: '#fff3e0', border: '#e5b887', accent: '#ea580c' },
+      'bakery-oven': { felt: '#fef8e8', border: '#dfc49a', accent: '#b45309' },
+      'bookshop-desk': { felt: '#f7efe3', border: '#c7b093', accent: '#78350f' },
+      'station-signal': { felt: '#f4f0e8', border: '#c9bfae', accent: '#0284c7' },
+      'rooftop-stars': { felt: '#f5efe6', border: '#cbbba4', accent: '#475569' },
+      'florist-warm': { felt: '#fef6e4', border: '#e2c58e', accent: '#b45309' },
+      'oden-stall': { felt: '#f5ede0', border: '#c7b59b', accent: '#7c2d12' },
+      'clock-tower': { felt: '#faf3e6', border: '#d5c5ad', accent: '#2563eb' },
     };
     const pal = styleMap[requestId] ?? styleMap['cafe-neon'];
     const s = size / 34;
@@ -3151,82 +3190,68 @@ export class CanvasRenderer {
     ctx.save();
     ctx.translate(cx, cy);
 
-    // Drop shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    // Soft warm drop shadow
+    ctx.fillStyle = 'rgba(74, 44, 17, 0.22)';
     ctx.beginPath();
-    ctx.ellipse(0, 2 * s, 11 * s, 3.5 * s, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 1.5 * s, 11 * s, 3.4 * s, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Swaying tail
-    const tailWag = reducedMotion ? 0 : Math.sin(timeMs / 240 + cx) * 0.25;
-    ctx.save();
-    ctx.translate(7 * s, -4 * s);
-    ctx.rotate(tailWag);
-    ctx.strokeStyle = pal.accent;
-    ctx.lineWidth = 3.2 * s;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(8 * s, -5 * s, 6 * s, -11 * s);
-    ctx.stroke();
-    ctx.restore();
-
-    // Chibi sitting body
-    ctx.fillStyle = pal.fur;
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.ellipse(0, -7 * s, 9.5 * s, 9 * s, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Collar ribbon
-    ctx.strokeStyle = pal.accent;
-    ctx.lineWidth = 2.2 * s;
-    ctx.beginPath();
-    ctx.moveTo(-6 * s, -12 * s);
-    ctx.quadraticCurveTo(0, -10 * s, 6 * s, -12 * s);
-    ctx.stroke();
-
-    // Cat head
-    ctx.fillStyle = pal.fur;
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.ellipse(0, -20 * s, 10.5 * s, 8.8 * s, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Pointed ears
-    const drawEar = (dir: -1 | 1) => {
-      ctx.fillStyle = pal.ear;
+    const artKey = this.residentArtKey(requestId);
+    const tex = artKey ? this.activeRes?.get(artKey) : null;
+    if (tex) {
+      const sized = tex as { width?: number; height?: number };
+      const imgW = sized.width || 128;
+      const imgH = sized.height || 184;
+      const drawH = size * 1.18;
+      const drawW = drawH * (imgW / imgH);
+      ctx.drawImage(tex, -drawW / 2, 2 * s - drawH, drawW, drawH);
+    } else {
+      // Warm cream/beige wool-felt badge fallback when texture is unavailable or loading
+      const r = 13.5 * s;
+      const badgeCy = -14 * s;
+      ctx.fillStyle = pal.felt;
+      ctx.strokeStyle = pal.border;
+      ctx.lineWidth = Math.max(1.2, 1.5 * s);
       ctx.beginPath();
-      ctx.moveTo(dir * 3 * s, -27 * s);
-      ctx.lineTo(dir * 9.5 * s, -32.5 * s);
-      ctx.lineTo(dir * 9.5 * s, -22 * s);
-      ctx.closePath();
+      ctx.arc(0, badgeCy, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-    };
-    drawEar(-1);
-    drawEar(1);
 
-    // Happy ^ ^ eyes + rosy cheeks
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 1.5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(-4 * s, -20 * s, 2.2 * s, Math.PI * 1.1, Math.PI * 1.9);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(4 * s, -20 * s, 2.2 * s, Math.PI * 1.1, Math.PI * 1.9);
-    ctx.stroke();
+      // Subtle dashed felt-stitch inner ring
+      ctx.save();
+      ctx.strokeStyle = 'rgba(146, 98, 57, 0.28)';
+      ctx.lineWidth = Math.max(0.8, 0.9 * s);
+      ctx.setLineDash([2.5 * s, 2.2 * s]);
+      ctx.beginPath();
+      ctx.arc(0, badgeCy, r - 2.6 * s, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
 
-    ctx.fillStyle = 'rgba(251, 113, 133, 0.55)';
-    ctx.beginPath();
-    ctx.arc(-6.2 * s, -17.5 * s, 1.8 * s, 0, Math.PI * 2);
-    ctx.arc(6.2 * s, -17.5 * s, 1.8 * s, 0, Math.PI * 2);
-    ctx.fill();
+      // Cozy felt cat-head silhouette + ear accents inside badge
+      ctx.fillStyle = '#e7d5bc';
+      ctx.beginPath();
+      ctx.moveTo(-6.2 * s, badgeCy - 2 * s);
+      ctx.lineTo(-7.2 * s, badgeCy - 7.8 * s);
+      ctx.lineTo(-2.4 * s, badgeCy - 5.2 * s);
+      ctx.lineTo(2.4 * s, badgeCy - 5.2 * s);
+      ctx.lineTo(7.2 * s, badgeCy - 7.8 * s);
+      ctx.lineTo(6.2 * s, badgeCy - 2 * s);
+      ctx.arc(0, badgeCy + 1 * s, 6.8 * s, 0, Math.PI, false);
+      ctx.closePath();
+      ctx.fill();
+
+      // Warm cocoa eyes + rosy felt nose
+      ctx.fillStyle = '#5c3a21';
+      ctx.beginPath();
+      ctx.arc(-2.4 * s, badgeCy + 0.5 * s, 1.15 * s, 0, Math.PI * 2);
+      ctx.arc(2.4 * s, badgeCy + 0.5 * s, 1.15 * s, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = pal.accent;
+      ctx.beginPath();
+      ctx.arc(0, badgeCy + 2.6 * s, 1.1 * s, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Floating thank-you sparkle during climax
     if (celebrating && !reducedMotion) {
@@ -3338,10 +3363,10 @@ export class CanvasRenderer {
   private drawGameScreen(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
     const level = core.session.level;
     const p = core.session.progress;
-    const headTop = this.vt + 48;
-    const statusTop = headTop + 48;
+    const headTop = this.vt + 46;
+    const statusTop = headTop + 46;
 
-    // 1. Level Header (y: 82..126)
+    // 1. Level Header (clean warm parchment card, zero redundant pill clutter)
     const burstShock = core.getCatShockKind();
     const hazardKind: CatShockKind | null = burstShock
       ?? ((core.session.circuit.pitLeaks?.size ?? 0) > 0
@@ -3350,10 +3375,10 @@ export class CanvasRenderer {
           ? 'mix'
           : null);
     const portraitBg = hazardKind === 'mix' ? '#f3e8ff' : hazardKind === 'leak' ? '#fee2e2' : '#fef3c7';
-    const portraitBorder = hazardKind === 'mix' ? '#9333ea' : hazardKind === 'leak' ? '#dc2626' : '#f59e0b';
-    this.fillRoundRect(ctx, 12, headTop, 351, 44, 10, 'rgba(254, 252, 232, 0.94)', '#d9a42e', 1.6);
-    this.fillRoundRect(ctx, 17, headTop + 4, 36, 36, 8, portraitBg, portraitBorder, hazardKind ? 1.9 : 1.2);
-    this.drawCatSprite(ctx, core.catPose, p.catAccessory, p.catOutfit, 18, headTop + 5, 34, timeMs, core.getCatToolAction(), core.getCatWeatherMood(), burstShock);
+    const portraitBorder = hazardKind === 'mix' ? '#9333ea' : hazardKind === 'leak' ? '#dc2626' : '#e2c275';
+    this.fillRoundRect(ctx, 14, headTop, 347, 42, 12, 'rgba(255, 252, 244, 0.94)', '#e2c992', 1.2);
+    this.fillRoundRect(ctx, 19, headTop + 4, 34, 34, 8, portraitBg, portraitBorder, hazardKind ? 1.8 : 1.1);
+    this.drawCatSprite(ctx, core.catPose, p.catAccessory, p.catOutfit, 20, headTop + 5, 32, timeMs, core.getCatToolAction(), core.getCatWeatherMood(), burstShock);
     if (hazardKind) {
       this.fillRoundRect(ctx, 35, headTop + 2, 20, 11, 5.5, hazardKind === 'mix' ? '#9333ea' : '#dc2626', '#ffffff', 1);
       ctx.fillStyle = '#ffffff';
@@ -3373,55 +3398,33 @@ export class CanvasRenderer {
     const hudBuffs = core.getActiveLevelTechBuffLabels().slice(0, 2);
 
     if (hudBuffs.length > 0) {
-      if (isDuplicateTitle) {
-        ctx.fillStyle = '#451a03';
-        ctx.font = `900 14.5px ${FONT_FAMILY}`;
-        ctx.fillText(levelTitle, 60, headTop + 13.5, 218);
+      ctx.fillStyle = '#451a03';
+      ctx.font = `900 15px ${FONT_FAMILY}`;
+      ctx.fillText(levelTitle, 60, headTop + 14.5, 214);
 
-        hudBuffs.forEach((label, idx) => {
-          const bx = idx === 0 ? 60 : 170;
-          const bw = hudBuffs.length === 1 ? 132 : idx === 0 ? 106 : 108;
-          const by = headTop + 23;
-          this.fillRoundRect(ctx, bx, by, bw, 16, 8, 'rgba(6, 78, 59, 0.88)', '#34d399', 1);
-          ctx.fillStyle = '#a7f3d0';
-          ctx.font = `800 8.5px ${FONT_FAMILY}`;
-          ctx.textAlign = 'center';
-          ctx.fillText(label, bx + bw / 2, by + 8.5, bw - 8);
-        });
-        ctx.textAlign = 'left';
-      } else {
-        ctx.fillStyle = '#92400e';
-        ctx.font = `700 10.5px ${FONT_FAMILY}`;
-        ctx.fillText(levelSub, 60, headTop + 14, 106);
-
-        ctx.fillStyle = '#451a03';
-        ctx.font = `900 14.5px ${FONT_FAMILY}`;
-        ctx.fillText(levelTitle, 60, headTop + 31, 106);
-
-        hudBuffs.forEach((label, idx) => {
-          const bx = 170;
-          const bw = 110;
-          const by = headTop + 4 + idx * 19;
-          this.fillRoundRect(ctx, bx, by, bw, 16, 8, 'rgba(6, 78, 59, 0.88)', '#34d399', 1);
-          ctx.fillStyle = '#a7f3d0';
-          ctx.font = `800 8.5px ${FONT_FAMILY}`;
-          ctx.textAlign = 'center';
-          ctx.fillText(label, bx + bw / 2, by + 8.5, bw - 8);
-        });
-        ctx.textAlign = 'left';
-      }
+      hudBuffs.forEach((label, idx) => {
+        const bx = idx === 0 ? 60 : 172;
+        const bw = hudBuffs.length === 1 ? 210 : 106;
+        const by = headTop + 23;
+        this.fillRoundRect(ctx, bx, by, bw, 15, 7.5, 'rgba(236, 253, 245, 0.92)');
+        ctx.fillStyle = '#047857';
+        ctx.font = `700 9px ${FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(label, bx + bw / 2, by + 8, bw - 8);
+      });
+      ctx.textAlign = 'left';
     } else if (isDuplicateTitle) {
       ctx.fillStyle = '#451a03';
-      ctx.font = `900 18px ${FONT_FAMILY}`;
-      ctx.fillText(levelTitle, 62, headTop + 22.5, 210);
+      ctx.font = `900 17px ${FONT_FAMILY}`;
+      ctx.fillText(levelTitle, 60, headTop + 21.5, 212);
     } else {
       ctx.fillStyle = '#92400e';
       ctx.font = `700 10.5px ${FONT_FAMILY}`;
-      ctx.fillText(levelSub, 60, headTop + 14, 218);
+      ctx.fillText(levelSub, 60, headTop + 13.5, 214);
 
       ctx.fillStyle = '#451a03';
-      ctx.font = `900 16px ${FONT_FAMILY}`;
-      ctx.fillText(levelTitle, 60, headTop + 31, 210);
+      ctx.font = `900 15.5px ${FONT_FAMILY}`;
+      ctx.fillText(levelTitle, 60, headTop + 30.5, 212);
     }
 
     // 3-star goal on right (or pure target in Arena speedrun)
@@ -3431,6 +3434,8 @@ export class CanvasRenderer {
       drawUiIcon(ctx, 'clock', 292, headTop + 14, 13);
     } else if (starTex) {
       ctx.drawImage(starTex, 286, headTop + 7, 14, 14);
+    } else {
+      drawUiIcon(ctx, 'star', 293, headTop + 14, 13);
     }
     ctx.fillStyle = '#78350f';
     ctx.font = `700 10px ${FONT_FAMILY}`;
@@ -3439,8 +3444,8 @@ export class CanvasRenderer {
     ctx.font = `900 13px ${FONT_FAMILY}`;
     ctx.fillText(`≤ ${core.session.threeStarTarget} 步`, 286, headTop + 32);
 
-    // 2. Status Bar (y: 130..164)
-    this.fillRoundRect(ctx, 12, statusTop, 351, 34, 8, '#fefce8', '#f59e0b', 1.8);
+    // 2. Status Bar (airy warm bar with soft hairline border)
+    this.fillRoundRect(ctx, 14, statusTop, 347, 30, 10, 'rgba(255, 252, 244, 0.92)', '#e5cfa0', 1.2);
     ctx.textAlign = 'left';
     ctx.fillStyle = '#92400e';
     ctx.font = `700 11px ${FONT_FAMILY}`;
@@ -3494,10 +3499,10 @@ export class CanvasRenderer {
       }
     }
 
-    // 3. Circuit Board Frame (y: 170..508 -> 338x338 centered!)
-    const frameSize = 338;
+    // 3. Circuit Board Frame (centered with clean top/bottom breathing room)
+    const frameSize = 334;
     const frameX = (this.vw - frameSize) / 2;
-    const frameY = statusTop + 40 + Math.max(0, this.vh - 667) * 0.42;
+    const frameY = statusTop + 34 + Math.max(0, this.vh - 667) * 0.42;
     this.fillRoundRect(ctx, frameX, frameY + 5, frameSize, frameSize, 10, 'rgba(120, 53, 15, 0.35)');
     this.fillRoundRect(ctx, frameX, frameY, frameSize, frameSize, 10, '#fefae0', '#d9a42e', 2.2);
 
@@ -3555,12 +3560,12 @@ export class CanvasRenderer {
     ctx.font = `800 10px ${FONT_FAMILY}`;
     const maxChipW = rightTagW > 0 ? frameSize - rightTagW - 22 : frameSize - 16;
     const chipW = Math.min(maxChipW, ctx.measureText(chipLabel).width + 32);
-    const chipY = frameY + frameSize - 9;
-    this.fillRoundRect(ctx, frameX + 8, chipY, chipW, 18, 9, 'rgba(91, 66, 31, 0.94)', '#f59e0b', 1.2);
-    drawUiIcon(ctx, chipIcon, frameX + 16, chipY + 9, 11);
+    const chipY = frameY + frameSize + 4;
+    this.fillRoundRect(ctx, frameX + 4, chipY, chipW, 16, 8, 'rgba(91, 66, 31, 0.88)', '#e2b857', 1.0);
+    drawUiIcon(ctx, chipIcon, frameX + 12, chipY + 8, 10);
     ctx.fillStyle = '#fef3c7';
     ctx.textAlign = 'left';
-    ctx.fillText(chipLabel, frameX + 27, chipY + 9.5, chipW - 30);
+    ctx.fillText(chipLabel, frameX + 23, chipY + 8.5, chipW - 28);
 
     // Combo burst
     if (core.comboTtl > 0) {
@@ -3588,15 +3593,15 @@ export class CanvasRenderer {
           : 'rgba(255, 253, 242, 0.96)';
       const bStroke = speechShock === 'mix' ? '#9333ea' : speechShock === 'leak' ? '#dc2626' : '#dfb457';
       const bText = speechShock === 'mix' ? '#581c87' : speechShock === 'leak' ? '#991b1b' : '#5b421f';
-      this.fillRoundRect(ctx, 18, bubbleY, this.vw - 36, 34, 15, bBg, bStroke, speechShock ? 1.9 : 1.5);
+      this.fillRoundRect(ctx, 18, bubbleY, this.vw - 36, 30, 14, bBg, bStroke, speechShock ? 1.8 : 1.2);
       ctx.fillStyle = bText;
       ctx.textAlign = 'center';
       ctx.font = `700 10.5px ${FONT_FAMILY}`;
       if (ctx.measureText(core.catBubbleText).width > this.vw - 56) {
         ctx.font = `700 9.5px ${FONT_FAMILY}`;
-        this.drawWrappedText(ctx, core.catBubbleText, this.vw / 2, bubbleY + 17.5, this.vw - 54, 12.5, 2);
+        this.drawWrappedText(ctx, core.catBubbleText, this.vw / 2, bubbleY + 15.5, this.vw - 54, 12, 2);
       } else {
-        ctx.fillText(core.catBubbleText, this.vw / 2, bubbleY + 17.5, this.vw - 54);
+        ctx.fillText(core.catBubbleText, this.vw / 2, bubbleY + 15.5, this.vw - 54);
       }
     }
 
@@ -3662,51 +3667,41 @@ export class CanvasRenderer {
       const startX = (this.vw - (btnW * count + gap * (count - 1))) / 2;
       actions.forEach((act, idx) => {
         const bx = startX + idx * (btnW + gap);
-        const by = this.vh - 112;
-        const bh = 76;
+        const by = this.vh - 98;
+        const bh = 62;
         const isArmedTool = core.armedTool === act.kind;
         const isHintedTool = core.pulseToolHint === act.kind && !act.capped;
         const isDisabled = act.capped || act.disabled;
         ctx.save();
         if (isDisabled) ctx.globalAlpha = 0.52;
-        this.fillRoundRect(ctx, bx, by + 3, btnW, bh, 12, 'rgba(120, 53, 15, 0.22)');
+        this.fillRoundRect(ctx, bx, by + 2, btnW, bh, 14, 'rgba(120, 53, 15, 0.14)');
         const bg = isArmedTool
-          ? '#f59e0b'
+          ? '#d97706'
           : isHintedTool
-            ? '#fff3d1'
-            : act.kind === 'hint'
-              ? '#fffbeb'
-              : act.kind === 'restart'
-                ? '#fefce8'
-                : '#fef3c7';
+            ? '#fff7dc'
+            : '#fffcf2';
         const border = isArmedTool
           ? '#b45309'
           : isHintedTool
             ? '#f59e0b'
-            : act.kind === 'hint'
-              ? '#d9a42e'
-              : act.kind === 'restart'
-                ? '#f59e0b'
-                : '#d97706';
-        this.fillRoundRect(ctx, bx, by, btnW, bh, 12, bg, border, isHintedTool ? 2.6 : 1.8);
+            : '#e2c992';
+        this.fillRoundRect(ctx, bx, by, btnW, bh, 14, bg, border, isHintedTool ? 2.0 : 1.3);
         ctx.textAlign = 'center';
-        const iconY = act.count === undefined ? by + 25 : by + 20;
-        const labelY = act.count === undefined ? by + 51 : by + 44;
-        this.drawToolBadgeIcon(ctx, act.kind, act.icon, bx + btnW / 2, iconY, 26, 21);
+        const iconY = act.count === undefined ? by + 21 : by + 18;
+        const labelY = act.count === undefined ? by + 44 : by + 39;
+        this.drawToolBadgeIcon(ctx, act.kind, act.icon, bx + btnW / 2, iconY, 22, 18);
         ctx.fillStyle = isArmedTool
           ? '#ffffff'
           : act.kind === 'hint'
             ? '#8c5a12'
-            : act.kind === 'restart'
-              ? '#78350f'
-              : '#5b421f';
+            : '#5b421f';
         ctx.font = `800 ${btnW < 68 ? 10.5 : 11.5}px ${FONT_FAMILY}`;
         ctx.fillText(act.label, bx + btnW / 2, labelY, btnW - 8);
 
         if (act.count !== undefined) {
-          ctx.fillStyle = act.capped ? '#dc2626' : act.count > 0 ? '#92400e' : '#94a3b8';
-          ctx.font = `800 10.5px ${FONT_FAMILY}`;
-          ctx.fillText(act.capped ? `${remTools}/${maxTools}` : `×${act.count}`, bx + btnW / 2, by + 62);
+          ctx.fillStyle = act.capped ? '#dc2626' : act.count > 0 ? '#b45309' : '#94a3b8';
+          ctx.font = `800 10px ${FONT_FAMILY}`;
+          ctx.fillText(act.capped ? `${remTools}/${maxTools}` : `×${act.count}`, bx + btnW / 2, by + 53);
         }
 
         if (act.kind === 'hint' && core.session.usedHint) {
@@ -3720,12 +3715,10 @@ export class CanvasRenderer {
       });
 
       const footerNote = showToolBar ? core.t('toolFreeMoveHint') : core.t('boardTapHint');
-      ctx.font = `800 9.5px ${FONT_FAMILY}`;
-      const noteW = Math.min(this.vw - 36, Math.max(168, ctx.measureText(footerNote).width + 24));
-      this.fillRoundRect(ctx, this.vw / 2 - noteW / 2, this.vh - 28, noteW, 18, 9, 'rgba(91, 66, 31, 0.88)', '#f59e0b', 1.2);
+      ctx.font = `700 10px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#fef3c7';
-      ctx.fillText(footerNote, this.vw / 2, this.vh - 18.5, noteW - 14);
+      ctx.fillStyle = 'rgba(255, 251, 235, 0.9)';
+      ctx.fillText(footerNote, this.vw / 2, this.vh - 18, this.vw - 36);
     }
 
     if (gameMode === 'arena') {
@@ -3942,6 +3935,20 @@ export class CanvasRenderer {
       if (tex) ctx.drawImage(tex, -drawDim / 2, -drawDim / 2, drawDim, drawDim);
       ctx.restore();
 
+      if (!core.session.progress.reducedMotion && popAge >= 0 && popAge < 220) {
+        const rotFx = res.get('fx-rotation');
+        if (rotFx) {
+          const tRot = popAge / 220;
+          const fxSize = cellSize * (1.02 + tRot * 0.18);
+          ctx.save();
+          ctx.translate(at.x, at.y);
+          ctx.rotate(tRot * 0.9);
+          ctx.globalAlpha = (1 - tRot) * 0.72;
+          ctx.drawImage(rotFx, -fxSize / 2, -fxSize / 2, fxSize, fxSize);
+          ctx.restore();
+        }
+      }
+
       if (tile.kind === 'bulb') {
         const isLit = core.session.circuit.lit.has(idx);
         const goalPos = level.goals.indexOf(idx);
@@ -3986,6 +3993,11 @@ export class CanvasRenderer {
       if (tile.kind === 'power' && level.sources?.length) {
         const srcSpec = level.sources.find((s) => s.cell === idx);
         if (srcSpec) {
+          const dualTex = res.get('tile-dual-power');
+          if (dualTex) {
+            const ds = cellSize * 0.44;
+            ctx.drawImage(dualTex, at.x - cellSize * 0.46, at.y - cellSize * 0.46, ds, ds);
+          }
           this.drawColorRoleBadge(ctx, at.x, at.y, cellSize, srcSpec.color, 'power');
         }
       }
@@ -3994,13 +4006,19 @@ export class CanvasRenderer {
         const ratio = litAge / 360;
         const goalPos = level.goals.indexOf(idx);
         const targetColor = goalPos >= 0 ? level.goalColors?.[goalPos] : undefined;
+        const ignTex = res.get('fx-bulb-ignition');
         ctx.save();
         ctx.globalAlpha = 1 - ratio;
-        ctx.strokeStyle = targetColor === 'red' ? '#fca5a5' : targetColor === 'blue' ? '#7dd3fc' : '#fff6c9';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(at.x, at.y, cellSize * (0.5 + ratio * 0.45), 0, Math.PI * 2);
-        ctx.stroke();
+        if (ignTex && !targetColor) {
+          const fxSize = cellSize * (0.9 + ratio * 0.55);
+          ctx.drawImage(ignTex, at.x - fxSize / 2, at.y - fxSize / 2, fxSize, fxSize);
+        } else {
+          ctx.strokeStyle = targetColor === 'red' ? '#fca5a5' : targetColor === 'blue' ? '#7dd3fc' : '#fff6c9';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(at.x, at.y, cellSize * (0.5 + ratio * 0.45), 0, Math.PI * 2);
+          ctx.stroke();
+        }
         ctx.restore();
       }
       if (tile.kind === 'bridge') this.drawBridgeLower(ctx, at.x, at.y, cellSize);
@@ -4776,15 +4794,21 @@ export class CanvasRenderer {
           ctx.restore();
         }
 
+        const hintRingTex = res.get('fx-hint-ring');
         for (const hIdx of [hintCell, hint.bulb]) {
           const at = positions[hIdx];
           if (!at) continue;
           ctx.save();
-          ctx.strokeStyle = hIdx === hintCell ? '#38e8d8' : '#fde047';
           ctx.globalAlpha = pulse;
-          ctx.lineWidth = 3;
-          this.roundRectPath(ctx, at.x - cellSize / 2, at.y - cellSize / 2, cellSize, cellSize, 7);
-          ctx.stroke();
+          if (hintRingTex) {
+            const rs = cellSize * 1.14;
+            ctx.drawImage(hintRingTex, at.x - rs / 2, at.y - rs / 2, rs, rs);
+          } else {
+            ctx.strokeStyle = hIdx === hintCell ? '#38e8d8' : '#fde047';
+            ctx.lineWidth = 3;
+            this.roundRectPath(ctx, at.x - cellSize / 2, at.y - cellSize / 2, cellSize, cellSize, 7);
+            ctx.stroke();
+          }
           ctx.restore();
         }
 
@@ -5074,11 +5098,18 @@ export class CanvasRenderer {
         const p1 = points[seg + 1];
         const sx = at.x + p0.x + (p1.x - p0.x) * local;
         const sy = at.y + p0.y + (p1.y - p0.y) * local;
-        ctx.fillStyle = offset === 0 ? coreColor : outerColor;
-        ctx.globalAlpha = offset === 0 ? 0.94 : 0.7;
-        ctx.beginPath();
-        ctx.arc(sx, sy, Math.max(2, scale * (offset === 0 ? 0.048 : 0.036)), 0, Math.PI * 2);
-        ctx.fill();
+        const particleTex = tone === 'gold' && offset === 0 ? this.activeRes?.get('fx-current-particle') : undefined;
+        if (particleTex) {
+          const ps = Math.max(9, scale * 0.24);
+          ctx.globalAlpha = 0.92;
+          ctx.drawImage(particleTex, sx - ps / 2, sy - ps / 2, ps, ps);
+        } else {
+          ctx.fillStyle = offset === 0 ? coreColor : outerColor;
+          ctx.globalAlpha = offset === 0 ? 0.94 : 0.7;
+          ctx.beginPath();
+          ctx.arc(sx, sy, Math.max(2, scale * (offset === 0 ? 0.048 : 0.036)), 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
     ctx.restore();
@@ -5105,6 +5136,16 @@ export class CanvasRenderer {
   }
 
   private drawBridgeUpper(ctx: CanvasRenderingContext2D, cx: number, cy: number, cellSize: number): void {
+    const bridgeTex = this.activeRes?.get('tile-bridge');
+    if (bridgeTex) {
+      const sized = bridgeTex as { width?: number; height?: number };
+      const imgW = sized.width || 144;
+      const imgH = sized.height || 132;
+      const drawW = cellSize * 0.96;
+      const drawH = drawW * (imgH / imgW);
+      ctx.drawImage(bridgeTex, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+      return;
+    }
     const half = cellSize * 0.49;
     const sw = Math.max(10, cellSize * 0.34);
     ctx.save();
@@ -5137,6 +5178,19 @@ export class CanvasRenderer {
   }
 
   private drawRockTile(ctx: CanvasRenderingContext2D, cx: number, cy: number, cellSize: number, frosted = false): void {
+    const rockTex = this.activeRes?.get('tile-rock');
+    if (rockTex) {
+      const s = cellSize * 0.90;
+      ctx.save();
+      ctx.drawImage(rockTex, cx - s / 2, cy - s / 2, s, s);
+      if (frosted) {
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.28)';
+        this.roundRectPath(ctx, cx - s / 2, cy - s / 2, s, s, 6);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
     const r = cellSize * 0.36;
     ctx.save();
     ctx.fillStyle = 'rgba(31, 45, 59, 0.45)';
@@ -5193,6 +5247,33 @@ export class CanvasRenderer {
   ): void {
     const half = cellSize * 0.36;
     ctx.save();
+    const pitTex = this.activeRes?.get('tile-pit');
+    if (pitTex) {
+      const sized = pitTex as { width?: number; height?: number };
+      const imgW = sized.width || 144;
+      const imgH = sized.height || 106;
+      const drawW = cellSize * 0.90;
+      const drawH = drawW * (imgH / imgW);
+      ctx.drawImage(pitTex, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+      if (leaking || rainyPuddle) {
+        ctx.strokeStyle = leaking ? '#ef4444' : '#38bdf8';
+        ctx.lineWidth = Math.max(1.8, cellSize * (leaking ? 0.055 : 0.04));
+        this.roundRectPath(ctx, cx - drawW / 2, cy - drawH / 2, drawW, drawH, 6);
+        ctx.stroke();
+      }
+      if (leaking) {
+        const pulse = 0.65 + 0.35 * Math.sin(timeMs / 170);
+        ctx.fillStyle = `rgba(239, 68, 68, ${(0.22 * pulse).toFixed(2)})`;
+        this.roundRectPath(ctx, cx - drawW / 2, cy - drawH / 2, drawW, drawH, 6);
+        ctx.fill();
+        ctx.fillStyle = '#fef2f2';
+        ctx.font = `900 ${Math.max(8, Math.round(cellSize * 0.16))}px ${FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(leakLabel, cx, cy);
+      }
+      ctx.restore();
+      return;
+    }
     const fill = leaking
       ? 'rgba(69, 10, 10, 0.96)'
       : rainyPuddle
@@ -5263,16 +5344,26 @@ export class CanvasRenderer {
     ctx.save();
 
     if (frosted) {
-      // Translucent frost glaze + diagonal ice sheen clipped to the frozen tile
+      // Translucent wool-felt ice tile (tile-ice.png) with procedural frost glaze fallback
+      const iceOverlay = { alpha: 0.72, scale: 1.0, offsetX: 0, offsetY: 0 };
+      const iceTex = this.activeRes?.get('tile-ice');
       ctx.save();
       this.roundRectPath(ctx, left, top, size, size, 5);
       ctx.clip();
-      const iceGrad = ctx.createLinearGradient(left, top, left + size, top + size);
-      iceGrad.addColorStop(0, 'rgba(224, 242, 254, 0.30)');
-      iceGrad.addColorStop(0.5, 'rgba(125, 211, 252, 0.18)');
-      iceGrad.addColorStop(1, 'rgba(56, 189, 248, 0.30)');
-      ctx.fillStyle = iceGrad;
-      ctx.fillRect(left, top, size, size);
+      if (iceTex) {
+        const drawS = size * iceOverlay.scale;
+        const drawX = left + (size - drawS) / 2 + iceOverlay.offsetX;
+        const drawY = top + (size - drawS) / 2 + iceOverlay.offsetY;
+        ctx.globalAlpha *= iceOverlay.alpha;
+        ctx.drawImage(iceTex, drawX, drawY, drawS, drawS);
+      } else {
+        const iceGrad = ctx.createLinearGradient(left, top, left + size, top + size);
+        iceGrad.addColorStop(0, 'rgba(224, 242, 254, 0.30)');
+        iceGrad.addColorStop(0.5, 'rgba(125, 211, 252, 0.18)');
+        iceGrad.addColorStop(1, 'rgba(56, 189, 248, 0.30)');
+        ctx.fillStyle = iceGrad;
+        ctx.fillRect(left, top, size, size);
+      }
 
       // Diagonal specular ice streaks
       ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
@@ -5460,6 +5551,15 @@ export class CanvasRenderer {
     this.roundRectPath(ctx, cx - half + inset, cy - half + inset, cellSize - inset * 2, cellSize - inset * 2, 6);
     ctx.stroke();
 
+    const switchTex = this.activeRes?.get('tile-switch');
+    if (switchTex) {
+      const s = cellSize * 0.74;
+      ctx.globalAlpha = lit ? 1 : 0.92;
+      ctx.drawImage(switchTex, cx - s / 2, cy - s / 2, s, s);
+      ctx.restore();
+      return;
+    }
+
     // Central switch contact diamond
     const r = Math.max(6, cellSize * 0.16);
     ctx.fillStyle = lit ? '#059669' : '#1e293b';
@@ -5522,34 +5622,26 @@ export class CanvasRenderer {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Central relay shutter housing
-    const bw = Math.max(14, cellSize * 0.42);
-    const bh = Math.max(12, cellSize * 0.28);
+    // Single clean status pill at top-right (avoiding duplicate center + corner badges)
+    const bw = Math.max(28, cellSize * 0.52);
+    const bh = Math.max(13, cellSize * 0.24);
+    const bx = cx + half - bw - inset * 0.8;
+    const by = cy - half + inset * 0.8;
     this.fillRoundRect(
       ctx,
-      cx - bw / 2,
-      cy - bh / 2,
+      bx,
+      by,
       bw,
       bh,
-      Math.max(3, cellSize * 0.06),
-      open ? 'rgba(6, 95, 70, 0.9)' : 'rgba(124, 45, 18, 0.92)',
+      bh / 2,
+      open ? 'rgba(6, 95, 70, 0.92)' : 'rgba(124, 45, 18, 0.92)',
       open ? '#34d399' : '#fbbf24',
-      1.3,
+      1.2,
     );
     ctx.fillStyle = open ? '#a7f3d0' : '#fef08a';
-    ctx.font = `900 ${Math.max(8, Math.round(bh * 0.65))}px ${FONT_FAMILY}`;
+    ctx.font = `900 ${Math.max(8, Math.round(bh * 0.68))}px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
-    ctx.fillText(open ? `G${gateId} 放行` : `G${gateId} 闭`, cx, cy + 0.5, bw - 4);
-
-    // Corner pair tag: G1 / G2
-    const pw = Math.max(18, cellSize * 0.36);
-    const ph = Math.max(12, cellSize * 0.22);
-    const px = cx + half - pw - inset * 0.7;
-    const py = cy - half + inset * 0.7;
-    this.fillRoundRect(ctx, px, py, pw, ph, ph / 2, open ? '#10b981' : '#dc2626', '#ffffff', 1.1);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `900 ${Math.max(8, Math.round(ph * 0.72))}px ${FONT_FAMILY}`;
-    ctx.fillText(`G${gateId}`, px + pw / 2, py + ph / 2 + 0.5);
+    ctx.fillText(open ? `G${gateId} 开` : `G${gateId} 闭`, bx + bw / 2, by + bh / 2 + 0.5, bw - 4);
     ctx.restore();
   }
 
@@ -5568,6 +5660,18 @@ export class CanvasRenderer {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate((angleDeg * Math.PI) / 180);
+
+    const oneWayTex = this.activeRes?.get('tile-oneway');
+    if (oneWayTex) {
+      const s = cellSize * 0.76;
+      ctx.save();
+      ctx.rotate(Math.PI / 2);
+      ctx.globalAlpha = powered ? 1 : 0.86;
+      ctx.drawImage(oneWayTex, -s / 2, -s / 2, s, s);
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
 
     // Diode housing casing with high contrast
     this.fillRoundRect(
@@ -5810,7 +5914,24 @@ export class CanvasRenderer {
       ctx.fill();
     }
 
-    // 2. Brass / dark steel screw socket base
+    const skinTex = (!colorTint || colorTint === 'off') ? this.activeRes?.get(`bulb-${skinId}`) : undefined;
+    if (skinTex) {
+      const sized = skinTex as { width?: number; height?: number };
+      const imgW = sized.width || 110;
+      const imgH = sized.height || 144;
+      const drawH = cellSize * 0.74;
+      const drawW = drawH * (imgW / imgH);
+      const drawX = Math.round(-drawW / 2);
+      const drawY = Math.round(r * 1.28 - drawH);
+      if (!lit) {
+        ctx.globalAlpha *= 0.84;
+      }
+      ctx.drawImage(skinTex, drawX, drawY, Math.round(drawW), Math.round(drawH));
+      ctx.restore();
+      return;
+    }
+
+    // 2. Brass / dark steel screw socket base (procedural fallback)
     const baseW = r * 0.92;
     const baseH = r * 0.52;
     const baseY = r * 0.78;
@@ -5962,34 +6083,89 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawLevelsScreen(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager): void {
+  private drawLevelsScreen(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs = 0): void {
     const startY = this.vt + 46;
-    // Warm cat-cafe background gradient / parchment tone matching Home
-    ctx.fillStyle = '#fefae0';
-    ctx.fillRect(0, startY - 2, this.vw, this.vh - startY + 2);
+    const activeRegion = Math.max(0, Math.min(3, core.levelRegionIndex));
+    const regionKeys = ['street', 'campus', 'station', 'square'] as const;
+    const ruleKeys = ['ruleStreet', 'ruleCampus', 'ruleStation', 'ruleSquare'] as const;
+    const regKey = regionKeys[activeRegion];
+    const reduced = core.session.progress.reducedMotion;
 
-    const meta = core.getMetaSummary();
-    const backW = 64;
-    this.fillRoundRect(ctx, 12, startY + 6, backW, 32, 10, '#fef3c7', '#f59e0b', 1.6);
+    // 1. Full-screen district background (background-*.jpg) + ultra-thin warm felt veil
+    const bgTex = res.get(`background-${regKey}`);
+    if (bgTex) {
+      const sized = bgTex as { width?: number; height?: number };
+      const imgW = sized.width || 450;
+      const imgH = sized.height || 800;
+      const scale = Math.max(this.vw / imgW, this.vh / imgH);
+      const dw = imgW * scale;
+      const dh = imgH * scale;
+      ctx.drawImage(bgTex, (this.vw - dw) / 2, (this.vh - dh) / 2, dw, dh);
+    } else {
+      ctx.fillStyle = '#f8f3e6';
+      ctx.fillRect(0, 0, this.vw, this.vh);
+    }
+    ctx.fillStyle = 'rgba(248, 243, 230, 0.16)';
+    ctx.fillRect(0, 0, this.vw, this.vh);
+    const feltTex = res.get('bg-pattern-cream');
+    if (feltTex) {
+      ctx.save();
+      ctx.globalAlpha = 0.08;
+      this.drawTiledPattern(ctx, feltTex, 256, 256);
+      ctx.restore();
+    }
+
+    // 2. Top bar: stitched back button + district progress header
+    const backW = 66;
+    this.fillRoundRect(ctx, 12, startY + 6, backW, 32, 10, 'rgba(255, 250, 236, 0.94)', '#b45309', 1.6);
     const backTex = res.get('icon-back');
-    ctx.fillStyle = '#92400e';
+    ctx.fillStyle = '#78350f';
     ctx.font = `800 12px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
     if (backTex) {
-      this.drawAspectImage(ctx, backTex, 26, startY + 22, 20, 20, 112, 112);
-      ctx.fillText('返回', 51, startY + 22.5);
+      this.drawAspectImage(ctx, backTex, 26, startY + 22, 18, 18, 112, 112);
+      ctx.fillText('返回', 52, startY + 22.5);
     } else {
       ctx.fillText('‹ 返回', 12 + backW / 2, startY + 22.5);
     }
     core.addRegion({ id: 'lvl-back', x: 10, y: startY + 4, w: backW + 4, h: 36, onTap: () => core.goBackFromLevels() });
 
+    const rangeStart = activeRegion * 20 + 1;
+    const rangeEnd = rangeStart + 19;
+    this.fillRoundRect(ctx, 86, startY + 6, this.vw - 98, 32, 10, 'rgba(255, 250, 236, 0.90)', '#d97706', 1.4);
     ctx.textAlign = 'left';
     ctx.fillStyle = '#78350f';
-    ctx.font = `900 17.5px ${FONT_FAMILY}`;
-    ctx.fillText(`${core.t('levels')} · ${LEVELS.length}`, 84, startY + 22.5, Math.max(92, this.vw - 110));
+    ctx.font = `900 14px ${FONT_FAMILY}`;
+    ctx.fillText(`${core.regionName(activeRegion)} · ${rangeStart}-${rangeEnd}关`, 96, startY + 22.5, Math.max(120, this.vw - 120));
 
-    const clipY = startY + 44;
-    const clipH = this.vh - clipY;
+    // 3. Compact double-stitched wool-felt district sign / rule banner
+    const signY = startY + 44;
+    const signH = 42;
+    const signW = this.vw - 24;
+    this.fillRoundRect(ctx, 12, signY + 3, signW, signH, 12, 'rgba(92, 58, 25, 0.20)');
+    this.fillRoundRect(ctx, 12, signY, signW, signH, 12, 'rgba(253, 248, 235, 0.94)', '#b45309', 1.6);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(180, 83, 9, 0.42)';
+    ctx.lineWidth = 1.0;
+    ctx.setLineDash([4, 3]);
+    this.roundRectPath(ctx, 16, signY + 3.5, signW - 8, signH - 7, 9);
+    ctx.stroke();
+    ctx.restore();
+
+    const thumb = res.get(`thumbnail-${regKey}`);
+    if (thumb) ctx.drawImage(thumb, 20, signY + 4, 34, 34);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#92400e';
+    ctx.font = `900 12.5px ${FONT_FAMILY}`;
+    ctx.fillText(`${core.regionName(activeRegion)}巡检路线`, thumb ? 62 : 22, signY + 14);
+    ctx.fillStyle = '#78350f';
+    ctx.font = `700 10px ${FONT_FAMILY}`;
+    ctx.fillText(core.t(ruleKeys[activeRegion]), thumb ? 62 : 22, signY + 29, Math.max(180, signW - (thumb ? 66 : 26)));
+
+    // 4. Winding S-curve wool-felt patrol route inside central cream clearing
+    const footerH = 54;
+    const clipY = signY + signH + 6;
+    const clipH = Math.max(140, this.vh - footerH - clipY);
 
     ctx.save();
     ctx.beginPath();
@@ -5998,76 +6174,212 @@ export class CanvasRenderer {
 
     const starTex = res.get('star-earned');
     const emptyStarTex = res.get('star-empty');
-    let curY = clipY + 10 - core.levelScrollY;
+    const regionLevels = LEVELS.filter((l) => l.region === activeRegion);
+    const routeWaypoints: [number, number][] = [
+      [0.14, 0.88], [0.32, 0.88], [0.49, 0.84], [0.54, 0.70], [0.37, 0.67],
+      [0.19, 0.65], [0.13, 0.51], [0.29, 0.46], [0.43, 0.36], [0.25, 0.28],
+      [0.36, 0.16], [0.55, 0.14], [0.74, 0.17], [0.86, 0.28], [0.85, 0.42],
+      [0.68, 0.44], [0.69, 0.58], [0.85, 0.63], [0.86, 0.77], [0.73, 0.88],
+    ];
+    const mapPadX = 24;
+    const mapW = Math.max(240, this.vw - mapPadX * 2);
+    const mapTop = clipY + 6;
+    const mapH = Math.max(260, clipH - 14);
 
-    meta.regions.forEach((reg, regionIdx) => {
-      const ruleKeys = ['ruleStreet', 'ruleCampus', 'ruleStation', 'ruleSquare'] as const;
-      const thumb = res.get(`thumbnail-${reg.key}`);
-      const isCurrentRegion = regionIdx === core.session.level.region;
-
-      // Warm district header badge card
-      this.fillRoundRect(ctx, 12, curY, this.vw - 24, 48, 12, isCurrentRegion ? '#fffbeb' : '#ffffff', isCurrentRegion ? '#f59e0b' : '#d9d0bc', isCurrentRegion ? 1.6 : 1.1);
-      if (thumb) ctx.drawImage(thumb, 20, curY + 4, 40, 40);
-      ctx.textAlign = 'left';
-      ctx.fillStyle = isCurrentRegion ? '#b45309' : '#451a03';
-      ctx.font = `900 15px ${FONT_FAMILY}`;
-      ctx.fillText(core.regionName(regionIdx), 68, curY + 17);
-      ctx.fillStyle = '#78350f';
-      ctx.font = `700 10.5px ${FONT_FAMILY}`;
-      ctx.fillText(core.t(ruleKeys[regionIdx]), 68, curY + 34, Math.max(220, this.vw - 90));
-      curY += 60;
-
-      const cols = 5;
-      const cellW = Math.min(68, Math.floor((Math.min(this.vw - 24, 420) - 24) / cols));
-      const cellH = 52;
-      const gap = 6;
-      const leftX = (this.vw - (cols * cellW + (cols - 1) * gap)) / 2;
-      const regionLevels = LEVELS.filter((l) => l.region === regionIdx);
-      const rows = Math.max(1, Math.ceil(regionLevels.length / cols));
-
-      regionLevels.forEach((lvl, slotIdx) => {
-        const col = slotIdx % cols;
-        const row = Math.floor(slotIdx / cols);
-        const cx = leftX + col * (cellW + gap);
-        const cy = curY + row * (cellH + gap) + 6;
-        const locked = lvl.id > core.session.progress.unlocked;
-        const count = core.session.progress.stars[lvl.id - 1];
-        const isCurrent = lvl.id === core.session.level.id;
-
-        if (cy + cellH >= clipY && cy <= this.vh) {
-          this.fillRoundRect(
-            ctx, cx, cy, cellW, cellH, 10,
-            locked ? '#f5f0e6' : isCurrent ? '#fef3c7' : '#ffffff',
-            isCurrent ? '#f59e0b' : locked ? '#e2d9cc' : '#fde68a',
-            isCurrent ? 2.2 : 1.3,
-          );
-          ctx.fillStyle = locked ? '#a89f91' : '#78350f';
-          ctx.font = `900 14px ${FONT_FAMILY}`;
-          ctx.textAlign = 'center';
-          ctx.fillText(String(lvl.id).padStart(2, '0'), cx + cellW / 2, cy + 18);
-          if (!locked) {
-            for (let s = 0; s < 3; s++) {
-              const t = s < count ? starTex : emptyStarTex;
-              if (t) ctx.drawImage(t, cx + (cellW - 38) / 2 + s * 13, cy + 30, 12, 12);
-            }
-            core.addRegion({
-              id: `lvl-${lvl.id}`, x: cx, y: cy, w: cellW, h: cellH, clipY, clipH,
-              onTap: () => core.loadLevel(lvl.id - 1),
-            });
-          } else {
-            ctx.fillStyle = '#b4a898';
-            ctx.font = `700 10px ${FONT_FAMILY}`;
-            this.drawLockBadgeIcon(ctx, cx + cellW / 2, cy + 36, 16);
-          }
-        }
-      });
-
-      curY += rows * (cellH + gap) + 24;
+    const nodes = regionLevels.map((lvl, i) => {
+      const [fx, fy] = routeWaypoints[i] ?? [0.5, 0.5];
+      const nx = mapPadX + fx * mapW;
+      const ny = mapTop + fy * mapH;
+      return { lvl, nx, ny };
     });
 
-    const totalContentH = curY + core.levelScrollY - clipY;
-    core.levelMaxScrollY = Math.max(0, totalContentH - clipH + 20);
+    // Draw hand-stitched yarn dashed S-curve connecting nodes sequentially
+    for (let i = 0; i < nodes.length - 1; i++) {
+      const a = nodes[i];
+      const b = nodes[i + 1];
+      const segUnlocked = b.lvl.id <= core.session.progress.unlocked;
+      const midX = (a.nx + b.nx) / 2;
+      const midY = (a.ny + b.ny) / 2;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.setLineDash([6, 5]);
+      ctx.strokeStyle = 'rgba(255, 250, 236, 0.82)';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(a.nx, a.ny);
+      ctx.quadraticCurveTo(midX, midY - 6, b.nx, b.ny);
+      ctx.stroke();
+
+      ctx.strokeStyle = segUnlocked ? '#b45309' : '#a89f91';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(a.nx, a.ny);
+      ctx.quadraticCurveTo(midX, midY - 6, b.nx, b.ny);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw circular wool-felt level nodes (all 20 fit in a single screen)
+    const nodeR = 17.5;
+    const focusLevelId = Math.min(core.session.progress.unlocked, LEVELS.length);
+    for (const { lvl, nx, ny } of nodes) {
+      const locked = lvl.id > core.session.progress.unlocked;
+      const count = core.session.progress.stars[lvl.id - 1];
+      const isFocus = !locked && (lvl.id === focusLevelId || lvl.id === core.session.level.id);
+      const cleared = !locked && count > 0;
+
+      ctx.save();
+      // Breathing outer halo for current playable level
+      if (isFocus) {
+        const pulse = reduced ? 1 : 1 + 0.08 * Math.sin(timeMs / 280);
+        ctx.fillStyle = 'rgba(253, 224, 71, 0.48)';
+        ctx.beginPath();
+        ctx.arc(nx, ny, (nodeR + 7) * pulse, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Soft drop shadow
+      ctx.fillStyle = 'rgba(74, 44, 17, 0.24)';
+      ctx.beginPath();
+      ctx.arc(nx, ny + 2.5, nodeR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Circular wool-felt badge fill
+      if (locked) {
+        ctx.fillStyle = '#e7dfd0';
+      } else if (isFocus) {
+        const g = ctx.createRadialGradient(nx - 5, ny - 5, 2, nx, ny, nodeR);
+        g.addColorStop(0, '#fef9c3');
+        g.addColorStop(1, '#f59e0b');
+        ctx.fillStyle = g;
+      } else if (cleared) {
+        const g = ctx.createRadialGradient(nx - 5, ny - 5, 2, nx, ny, nodeR);
+        g.addColorStop(0, '#fef3c7');
+        g.addColorStop(1, '#fbbf24');
+        ctx.fillStyle = g;
+      } else {
+        ctx.fillStyle = '#fffbeb';
+      }
+      ctx.strokeStyle = locked ? '#b5aa99' : isFocus ? '#b45309' : '#d97706';
+      ctx.lineWidth = isFocus ? 2.2 : 1.6;
+      ctx.beginPath();
+      ctx.arc(nx, ny, nodeR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner felt stitch ring
+      ctx.save();
+      ctx.strokeStyle = locked ? 'rgba(120, 113, 108, 0.35)' : 'rgba(146, 64, 14, 0.42)';
+      ctx.lineWidth = 1.0;
+      ctx.setLineDash([3, 2.5]);
+      ctx.beginPath();
+      ctx.arc(nx, ny, nodeR - 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Level number
+      ctx.textAlign = 'center';
+      ctx.fillStyle = locked ? '#8c8273' : '#451a03';
+      ctx.font = `900 12.5px ${FONT_FAMILY}`;
+      ctx.fillText(String(lvl.id).padStart(2, '0'), nx, ny + (locked ? -2.5 : 0.5));
+
+      // Cat-ear + lightning pointer above current playable node
+      if (isFocus) {
+        const bob = reduced ? 0 : Math.sin(timeMs / 260) * 1.8;
+        const py = ny - nodeR - 8 + bob;
+        ctx.fillStyle = '#f59e0b';
+        ctx.strokeStyle = '#78350f';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.arc(nx, py, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(nx - 6, py - 4);
+        ctx.lineTo(nx - 7.5, py - 10);
+        ctx.lineTo(nx - 1.5, py - 6.5);
+        ctx.moveTo(nx + 6, py - 4);
+        ctx.lineTo(nx + 7.5, py - 10);
+        ctx.lineTo(nx + 1.5, py - 6.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fffbeb';
+        ctx.font = `900 8px ${FONT_FAMILY}`;
+        ctx.fillText('⚡', nx, py + 0.5);
+      }
+
+      if (!locked) {
+        // 3 stitched gold stars below circle
+        const starSize = 9.5;
+        for (let s = 0; s < 3; s++) {
+          const t = s < count ? starTex : emptyStarTex;
+          const sx = nx - 14.5 + s * 9.8;
+          const sy = ny + nodeR - 1;
+          if (t) {
+            ctx.drawImage(t, sx, sy, starSize, starSize);
+          } else {
+            ctx.fillStyle = s < count ? '#f59e0b' : '#d6cbb8';
+            ctx.font = `900 9px ${FONT_FAMILY}`;
+            ctx.fillText('★', sx + starSize / 2, sy + starSize / 2);
+          }
+        }
+        core.addRegion({
+          id: `lvl-${lvl.id}`,
+          x: nx - nodeR - 3,
+          y: ny - nodeR - 3,
+          w: (nodeR + 3) * 2,
+          h: nodeR * 2 + 12,
+          clipY,
+          clipH,
+          onTap: () => core.loadLevel(lvl.id - 1),
+        });
+      } else {
+        this.drawLockBadgeIcon(ctx, nx + nodeR * 0.68, ny + nodeR * 0.68, 11);
+      }
+      ctx.restore();
+    }
+
+    core.levelMaxScrollY = 0;
     ctx.restore();
+
+    // 5. Bottom stitched wool-felt district jump bar
+    const footY = this.vh - footerH + 6;
+    const nextReg = (activeRegion + 1) % 4;
+    const nextStart = nextReg * 20 + 1;
+    const nextEnd = nextStart + 19;
+    const jumpLabel = activeRegion < 3
+      ? `下一街区：${core.regionName(nextReg)} (第${nextStart}-${nextEnd}关) →`
+      : `回到街角：${core.regionName(0)} (第1-20关) ↺`;
+
+    const hasPrev = activeRegion > 0;
+    const prevW = hasPrev ? 76 : 0;
+    const gapW = hasPrev ? 8 : 0;
+    const nextX = 12 + prevW + gapW;
+    const nextW = this.vw - 24 - prevW - gapW;
+
+    if (hasPrev) {
+      this.fillRoundRect(ctx, 12, footY, prevW, 38, 12, 'rgba(255, 250, 236, 0.94)', '#b45309', 1.6);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#78350f';
+      ctx.font = `800 12px ${FONT_FAMILY}`;
+      ctx.fillText('‹ 上一街区', 12 + prevW / 2, footY + 19.5);
+      core.addRegion({ id: 'lvl-prev-region', x: 12, y: footY, w: prevW, h: 38, onTap: () => core.selectLevelRegion(activeRegion - 1) });
+    }
+
+    this.fillRoundRect(ctx, nextX, footY + 3, nextW, 38, 12, 'rgba(92, 58, 25, 0.24)');
+    this.fillRoundRect(ctx, nextX, footY, nextW, 38, 12, '#fef3c7', '#b45309', 1.8);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(180, 83, 9, 0.45)';
+    ctx.lineWidth = 1.1;
+    ctx.setLineDash([4, 3]);
+    this.roundRectPath(ctx, nextX + 4, footY + 4, nextW - 8, 30, 8);
+    ctx.stroke();
+    ctx.restore();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#78350f';
+    ctx.font = `900 13px ${FONT_FAMILY}`;
+    ctx.fillText(jumpLabel, nextX + nextW / 2, footY + 19.5, nextW - 18);
+    core.addRegion({ id: 'lvl-next-region', x: nextX, y: footY, w: nextW, h: 38, onTap: () => core.selectLevelRegion(nextReg) });
   }
 
   private drawOverlay(ctx: CanvasRenderingContext2D, core: GameCore, res: ResourceManager, timeMs: number): void {
@@ -6807,14 +7119,54 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
+  private drawNineSliceModalPanel(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radius: number,
+    fallbackFill: string,
+    fallbackStroke: string,
+    lineWidth = 2.2,
+  ): void {
+    const panelTex = this.activeRes?.get('panel-modal');
+    if (!panelTex) {
+      this.fillRoundRect(ctx, x, y, w, h, radius, fallbackFill, fallbackStroke, lineWidth);
+      return;
+    }
+    const sized = panelTex as { width?: number; height?: number };
+    const sw = sized.width || 180;
+    const sh = sized.height || 171;
+    const srcC = 38;
+    const dstC = Math.min(34, Math.floor(Math.min(w, h) * 0.25));
+    const sMidW = Math.max(1, sw - srcC * 2);
+    const sMidH = Math.max(1, sh - srcC * 2);
+    const dMidW = Math.max(1, w - dstC * 2);
+    const dMidH = Math.max(1, h - dstC * 2);
+
+    // 9-slice draw preserving stitched wool-felt corners
+    ctx.drawImage(panelTex, 0, 0, srcC, srcC, x, y, dstC, dstC);
+    ctx.drawImage(panelTex, srcC, 0, sMidW, srcC, x + dstC, y, dMidW, dstC);
+    ctx.drawImage(panelTex, sw - srcC, 0, srcC, srcC, x + w - dstC, y, dstC, dstC);
+
+    ctx.drawImage(panelTex, 0, srcC, srcC, sMidH, x, y + dstC, dstC, dMidH);
+    ctx.drawImage(panelTex, srcC, srcC, sMidW, sMidH, x + dstC, y + dstC, dMidW, dMidH);
+    ctx.drawImage(panelTex, sw - srcC, srcC, srcC, sMidH, x + w - dstC, y + dstC, dstC, dMidH);
+
+    ctx.drawImage(panelTex, 0, sh - srcC, srcC, srcC, x, y + h - dstC, dstC, dstC);
+    ctx.drawImage(panelTex, srcC, sh - srcC, sMidW, srcC, x + dstC, y + h - dstC, dMidW, dstC);
+    ctx.drawImage(panelTex, sw - srcC, sh - srcC, srcC, srcC, x + w - dstC, y + h - dstC, dstC, dstC);
+  }
+
   private drawSettingsModal(ctx: CanvasRenderingContext2D, core: GameCore): void {
     const mx = Math.max(20, (this.vw - 380) / 2);
     const mw = this.vw - mx * 2;
     const mh = 354;
     const my = Math.max(this.vt + 20, Math.round((this.vh - mh) / 2));
 
-    this.fillRoundRect(ctx, mx, my + 6, mw, mh, 18, '#284a6b');
-    this.fillRoundRect(ctx, mx, my, mw, mh, 18, '#f4f9ff', '#93c5fd', 2.4);
+    this.fillRoundRect(ctx, mx, my + 6, mw, mh, 18, 'rgba(74, 44, 17, 0.25)');
+    this.drawNineSliceModalPanel(ctx, mx, my, mw, mh, 18, '#f4f9ff', '#93c5fd', 2.4);
 
     ctx.textAlign = 'center';
     ctx.font = `900 20px ${FONT_FAMILY}`;
@@ -6969,8 +7321,8 @@ export class CanvasRenderer {
     const canAd = core.canWatchRewarded();
     const canCoin = core.canBuyHintWithCoins();
     const mh = canAd && canCoin ? 344 : 304;
-    this.fillRoundRect(ctx, mx, my + 6, mw, mh, 16, '#284a6b');
-    this.fillRoundRect(ctx, mx, my, mw, mh, 16, '#f4f9ff', '#ffd564', 2.4);
+    this.fillRoundRect(ctx, mx, my + 6, mw, mh, 16, 'rgba(74, 44, 17, 0.25)');
+    this.drawNineSliceModalPanel(ctx, mx, my, mw, mh, 16, '#f4f9ff', '#ffd564', 2.4);
 
     ctx.textAlign = 'center';
     ctx.font = `900 21px ${FONT_FAMILY}`;
@@ -10878,30 +11230,52 @@ export class CanvasRenderer {
           ? { label: core.t('backLevels'), onTap: () => core.openLevels() }
           : { label: core.t('next'), onTap: () => core.loadLevel(core.session.levelIndex + 1) };
 
-    const hasLeftBlue = this.drawFeltPillBg(ctx, 'btn-secondary-blue', leftX, btnY, bw, bh);
-    if (!hasLeftBlue) {
-      this.fillRoundRect(ctx, leftX, btnY, bw, bh, 11, '#2d80c7', '#1a5284', 1.6);
-    }
+    this.drawStitchedButton(ctx, leftX, btnY, bw, bh, 12, 'secondary');
+    ctx.fillStyle = '#6f460d';
     ctx.font = `800 13.5px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
-    if (hasLeftBlue) {
-      this.drawOutlinedText(ctx, leftAction.label, leftX + bw / 2, btnY + bh / 2 + 0.5, '#133b5c', '#eef7fd', 2.2, bw - 12);
-    } else {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(leftAction.label, leftX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
-    }
+    ctx.fillText(leftAction.label, leftX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
     core.addRegion({ id: 'res-left', x: leftX, y: btnY, w: bw, h: bh, onTap: leftAction.onTap });
 
     const rightClaimed = isDoneDaily && !core.session.canOpenDailyBox;
-    this.fillRoundRect(
-      ctx, rightX, btnY, bw, bh, 11,
-      rightClaimed ? '#10b981' : '#ffd452',
-      rightClaimed ? '#047857' : '#bd8619',
-      1.8,
-    );
-    ctx.fillStyle = rightClaimed ? '#ffffff' : '#6f460d';
+    this.drawStitchedButton(ctx, rightX, btnY, bw, bh, 12, rightClaimed ? 'mint' : 'primary');
+    ctx.fillStyle = rightClaimed ? '#065f46' : '#5c3309';
+    ctx.font = `900 13.5px ${FONT_FAMILY}`;
     ctx.fillText(rightAction.label, rightX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
     core.addRegion({ id: 'res-right', x: rightX, y: btnY, w: bw, h: bh, onTap: rightAction.onTap });
+  }
+
+  private drawStitchedButton(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radius: number,
+    variant: 'primary' | 'secondary' | 'mint',
+  ): void {
+    this.fillRoundRect(ctx, x, y + 2.5, w, h, radius, 'rgba(92, 58, 25, 0.22)');
+    if (variant === 'primary') {
+      const grad = ctx.createLinearGradient(x, y, x, y + h);
+      grad.addColorStop(0, '#ffe27a');
+      grad.addColorStop(1, '#f59e0b');
+      this.fillRoundRect(ctx, x, y, w, h, radius, grad, '#b45309', 1.8);
+    } else if (variant === 'mint') {
+      this.fillRoundRect(ctx, x, y, w, h, radius, '#dcfce7', '#059669', 1.6);
+    } else {
+      this.fillRoundRect(ctx, x, y, w, h, radius, '#fbf5e6', '#c7b093', 1.5);
+    }
+    ctx.save();
+    ctx.strokeStyle = variant === 'primary'
+      ? 'rgba(255, 251, 235, 0.60)'
+      : variant === 'mint'
+        ? 'rgba(5, 150, 105, 0.32)'
+        : 'rgba(146, 64, 14, 0.28)';
+    ctx.lineWidth = 1.0;
+    ctx.setLineDash([4, 3]);
+    this.roundRectPath(ctx, x + 4, y + 4, w - 8, h - 8, Math.max(4, radius - 3));
+    ctx.stroke();
+    ctx.restore();
   }
 
   private drawMilestonePostcardModal(ctx: CanvasRenderingContext2D, core: GameCore, timeMs: number): void {
@@ -10998,15 +11372,16 @@ export class CanvasRenderer {
     const leftX = mx + 18;
     const rightX = mx + mw - 18 - bw;
 
-    this.fillRoundRect(ctx, leftX, btnY, bw, bh, 11, '#2d80c7', '#1a5284', 1.6);
-    ctx.fillStyle = '#ffffff';
+    this.drawStitchedButton(ctx, leftX, btnY, bw, bh, 12, 'secondary');
+    ctx.fillStyle = '#6f460d';
     ctx.font = `800 13px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
     ctx.fillText('去镇民图鉴', leftX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
     core.addRegion({ id: 'milestone-album', x: leftX, y: btnY, w: bw, h: bh, onTap: () => core.openAlbumFromMilestone() });
 
-    this.fillRoundRect(ctx, rightX, btnY, bw, bh, 11, '#ffd452', '#bd8619', 1.8);
-    ctx.fillStyle = '#6f460d';
+    this.drawStitchedButton(ctx, rightX, btnY, bw, bh, 12, 'primary');
+    ctx.fillStyle = '#5c3309';
+    ctx.font = `900 13px ${FONT_FAMILY}`;
     ctx.fillText('收下明信片', rightX + bw / 2, btnY + bh / 2 + 0.5, bw - 12);
     core.addRegion({ id: 'milestone-close', x: rightX, y: btnY, w: bw, h: bh, onTap: () => core.closeMilestoneModal() });
   }

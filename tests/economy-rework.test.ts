@@ -136,7 +136,7 @@ test('new saves omit deleted currencies and old saves migrate fragments/credits 
   assert.equal('hintCredits' in edge, false);
 });
 
-test('tools buy only with coins, gearShards stays active, and 4th hint uses ad-only modal', async () => {
+test('tools buy only with coins, gearShards stays active, and hint beyond daily quota uses ad-only modal', async () => {
   const session = new GameSession(defaultProgress(), () => {});
   session.addCoins(260);
   assert.equal(session.buyTool('drill'), true);
@@ -150,15 +150,13 @@ test('tools buy only with coins, gearShards stays active, and 4th hint uses ad-o
   assert(forged && forged.itemId === 'goggles');
   assert.equal(session.progress.gearShards, 0);
 
-  // 3 free hints work; 4th opens hintAsk
+  // 1 free daily hint works; 2nd opens hintAsk
   const { game } = makeTestCore({ rewarded: true });
   game.session.load(0);
-  for (let i = 0; i < 3; i++) {
-    game.requestHint();
-    assert.equal(game.session.overlay, null);
-    // Rotate any tile so hint resets and next hint has work/can apply cleanly
-    game.session.hint = null;
-  }
+  assert.equal(game.hintFreeLeft, 1);
+  game.requestHint();
+  assert.equal(game.session.overlay, null);
+  game.session.hint = null;
   assert.equal(game.hintFreeLeft, 0);
   game.requestHint();
   assert.equal(game.session.overlay, 'hintAsk');

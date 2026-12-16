@@ -1,4 +1,5 @@
 import { ART_FILES } from './art-files';
+import subpackages from './subpackages.json';
 
 const baseUrl = (() => {
   try {
@@ -19,8 +20,21 @@ function runtimeFile(key: string, file: string): string {
 }
 
 export type ArtKey = keyof typeof ART_FILES;
+export type SubpackageName = keyof typeof subpackages;
+export const SUBPACKAGE_KEYS = subpackages as Record<SubpackageName, ArtKey[]>;
+export const ART_SUBPACKAGE: Partial<Record<ArtKey, SubpackageName>> = {};
+for (const [pkg, list] of Object.entries(SUBPACKAGE_KEYS) as [SubpackageName, ArtKey[]][]) {
+  for (const key of list) {
+    ART_SUBPACKAGE[key] = pkg;
+  }
+}
+
 export const ART: Record<ArtKey, string> = Object.fromEntries(
-  Object.entries(ART_FILES).map(([key, file]) => [key, `${normalizedBase}art/circuit-craftsman/${runtimeFile(key, file)}`]),
+  Object.entries(ART_FILES).map(([key, file]) => {
+    const sub = wxRuntime ? ART_SUBPACKAGE[key as ArtKey] : undefined;
+    const prefix = sub ? `${normalizedBase}subpackages/${sub}/` : normalizedBase;
+    return [key, `${prefix}art/circuit-craftsman/${runtimeFile(key, file)}`];
+  }),
 ) as Record<ArtKey, string>;
 
 export const PRELOAD_ART: ArtKey[] = [
@@ -94,4 +108,27 @@ export const PRELOAD_ART: ArtKey[] = [
   'cat-acc-crown',
   'cat-acc-cape',
   'cat-acc-crown-only',
+  'cat-resident-orange',
+  'cat-resident-siamese',
+  'cat-resident-calico',
+  'cat-resident-grey',
+  'bulb-sunlight',
+  'bulb-mint',
+  'bulb-ocean',
+  'bulb-rose',
+  'tile-ice',
+  'cat-action-patch',
+  'cat-outfit-raincoat',
+  'cat-action-drill',
+  'cat-state-shock',
+  'cat-action-wrench',
+  'tile-dual-power',
+  'tile-oneway',
+  'tile-pit',
+  'tile-bridge',
+  'tile-switch',
+  'tile-rock',
+  'panel-modal',
 ];
+
+export const MAIN_PRELOAD_ART: ArtKey[] = PRELOAD_ART.filter((key) => !ART_SUBPACKAGE[key]);

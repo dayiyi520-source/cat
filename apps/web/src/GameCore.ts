@@ -492,9 +492,10 @@ export class GameCore {
   private lastRegionSeen = -1;
   private lastTickSecond = -1;
 
-  // Scroll state
+  // Scroll & district selection state
   levelScrollY = 0;
   levelMaxScrollY = 0;
+  levelRegionIndex = 0;
   workshopScrollY = 0;
   workshopMaxScrollY = 0;
   techScrollY = 0;
@@ -1082,7 +1083,7 @@ export class GameCore {
       this.lastTickSecond = -1;
       this.syncAnglesFromSession(true);
       this.selectedCell = Math.max(0, this.session.level.tiles.findIndex((t) => canRotateTile(t)));
-      if (this.session.screen === 'game') {
+      if (change.type === 'load' && this.session.screen === 'game') {
         const activeBuffs = this.getActiveLevelTechBuffLabels();
         const buffText = activeBuffs.length > 0
           ? this.t('stageBuffBubble', { buffs: activeBuffs.join(' · ') })
@@ -1370,7 +1371,7 @@ export class GameCore {
           if (added > 0) this.showToast(this.t('upgradeBulbStepToast', { count: added }));
         }
       }
-      if (this.session.screen === 'game') {
+      if (change.type === 'load' && this.session.screen === 'game') {
         const line = this.session.mode === 'daily'
           ? this.weatherSpeechText(this.getWeatherState())
           : this.pickSceneLine(this.session.level.region);
@@ -3881,8 +3882,15 @@ export class GameCore {
     this.armedTool = null;
     this.toolSequence = null;
     this.dailyStageWeather = null;
-    this.levelScrollY = Math.max(0, this.session.level.region * 195);
+    this.levelRegionIndex = Math.max(0, Math.min(3, this.session.level.region));
+    this.levelScrollY = 0;
     this.session.openLevels();
+  }
+
+  selectLevelRegion(regionIdx: number): void {
+    this.play('select');
+    this.levelRegionIndex = Math.max(0, Math.min(3, regionIdx));
+    this.levelScrollY = 0;
   }
 
   goBackFromLevels(): void {
@@ -6123,6 +6131,7 @@ export class GameCore {
     this.play('select');
     this.session.restart();
     this.levelStartedAt = this.adapter.now();
+    this.showToast(this.t('restartToast'));
   }
 
   tapTile(index: number): void {

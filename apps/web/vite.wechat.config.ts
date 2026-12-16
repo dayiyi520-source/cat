@@ -18,5 +18,11 @@ export default defineConfig({
       name: 'GameBundle',
       fileName: () => 'game.js',
     },
+    rollupOptions: {
+      output: {
+        // Define global/self before bundled deps (e.g. underscore) fall back to Function("return this")() which WeChat Mini Game blocks.
+        banner: 'var global=typeof GameGlobal!=="undefined"?GameGlobal:globalThis,self=global;if(!global.global)global.global=global;if(!global.self)global.self=global;',
+      },
+    },
   },
 });

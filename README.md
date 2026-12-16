@@ -49,4 +49,3 @@ npm run build:wechat # 微信小游戏产物 dist-wechat/
 
 - [微信构建](docs/wechat-canvas-build.md)
 - [埋点事件](docs/analytics-events.md)
-- [IAA 玩法与道具](docs/iaa-gameplay-and-items.md)

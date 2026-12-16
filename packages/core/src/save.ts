@@ -212,7 +212,7 @@ export interface Progress {
 export const DISCLOSURE_KEYS = ['daily', 'workshop', 'endless', 'editor', 'editorGuide'] as const;
 export type DisclosureKey = (typeof DISCLOSURE_KEYS)[number];
 
-export const DAILY_HINTS = 3;
+export const DAILY_HINTS = 1;
 
 /** Bitset of one-time tutorials the player has already seen. */
 export const TUTORIAL_FLAGS = {
@@ -318,7 +318,7 @@ export function defaultProgress(): Progress {
     lastLevel: 0, skin: 'sunlight', catAccessory: 'none', catOutfit: 'default', catVictoryPose: 'celebrate', catFailPose: 'idle', unlockedItems: [],
     tools: { drill: 3, patch: 3, wrench: 3 },
     muted: false, reducedMotion: false, resume: null,
-    coins: 0, dailyHints: 3, hintDay: '',
+    coins: 0, dailyHints: DAILY_HINTS, hintDay: '',
     dailyDay: '', dailyCleared: 0, dailyRewarded: false, bestEndless: 0,
     dailyBoxDay: '', dailyBoxOpened: 0,
     dailyStreak: 0, dailyLastCompletedDay: '', weeklyStreak: 0, weeklyMidClaimed: false, weeklyRewardClaimed: false,

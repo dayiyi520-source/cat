@@ -162,9 +162,9 @@ function smoothBell(x: number, start: number, end: number): number {
 }
 
 function computeNaturalBreath(t: number): number {
-  // Asymmetric cozy inhale-hold-exhale rhythm (~3.2s cycle)
-  const w = t * 1.96;
-  return (Math.sin(w) + 0.18 * Math.sin(w * 2 - 0.55)) / 1.12;
+  // Asymmetric cozy inhale-hold-exhale rhythm (~3.8s cycle)
+  const w = t * 1.65;
+  return (Math.sin(w) + 0.16 * Math.sin(w * 2 - 0.55)) / 1.12;
 }
 
 function computeKinematics(
@@ -210,8 +210,8 @@ function computeKinematics(
         : pose === 'salute'
           ? -1.0 + breath * 0.45
           : warmingByLamp
-            ? breath * 0.85 - doubleBounce * 1.1
-            : breath * 0.75 - doubleBounce * 1.25;
+            ? breath * 0.65
+            : breath * 0.55;
 
   const isChilly = (weather === 'snow' || weather === 'rain') && !warmingByLamp && !toolAction && !activeShock && pose === 'idle';
   const shiverX = activeShock
@@ -753,6 +753,14 @@ function drawLayeredAccessory(
   ctx.restore();
 }
 
+const STATE_SPRITE_ADJUST: Record<string, { scale: number; offsetX: number; offsetY: number }> = {
+  'cat-state-shock': { scale: 1.04, offsetX: 0, offsetY: 0 },
+  'cat-action-drill': { scale: 1.0, offsetX: 0, offsetY: 0 },
+  'cat-action-wrench': { scale: 1.0, offsetX: 0, offsetY: 0 },
+  'cat-action-patch': { scale: 1.0, offsetX: 0, offsetY: 0 },
+  'cat-outfit-raincoat': { scale: 1.0, offsetX: 0, offsetY: 0 },
+};
+
 function drawBaseAndBackCape(
   ctx: CanvasRenderingContext2D,
   opts: VectorCatOptions,
@@ -807,6 +815,16 @@ function drawBaseAndBackCape(
     const drawX = x + size * 0.5 - (meta.cx / meta.w) * drawW;
     const drawY = y + size * 0.916 - drawH;
     ctx.drawImage(baseTex, drawX, drawY, drawW, drawH);
+  } else if (STATE_SPRITE_ADJUST[baseKey]) {
+    const adj = STATE_SPRITE_ADJUST[baseKey];
+    const sized = baseTex as { width?: number; height?: number };
+    const imgW = sized.width || 220;
+    const imgH = sized.height || 260;
+    const drawH = size * 0.86 * adj.scale;
+    const drawW = drawH * (imgW / imgH);
+    const drawX = x + size * 0.5 - drawW / 2 + adj.offsetX * s;
+    const drawY = y + size * 0.916 - drawH + adj.offsetY * s;
+    ctx.drawImage(baseTex, drawX, drawY, drawW, drawH);
   } else {
     ctx.drawImage(baseTex, x, y, size, size);
   }
@@ -816,7 +834,7 @@ function drawBaseAndBackCape(
 
 function drawTextureCat(ctx: CanvasRenderingContext2D, opts: VectorCatOptions, k: CatKinematics): boolean {
   const { pose, accessory, outfit, x, y, size, timeMs, toolAction, weatherMood, shockKind, getTexture, preferPose, animId, reducedMotion } = opts;
-  if (!getTexture || toolAction || shockKind || weatherMood?.weather === 'rain') {
+  if (!getTexture) {
     return false;
   }
 
@@ -826,7 +844,18 @@ function drawTextureCat(ctx: CanvasRenderingContext2D, opts: VectorCatOptions, k
   let baseKey: string | undefined;
   // On interactive stage trackers ('home-cat', 'home-speech-cat'), preserve custom themed skins across poses
   const preserveThemedOutfit = isCustomThemedOutfit && Boolean(animId);
-  if (preferPose && !preserveThemedOutfit) {
+  const isSpecialState = Boolean(shockKind || toolAction || weatherMood?.weather === 'rain');
+  if (shockKind) {
+    baseKey = 'cat-state-shock';
+  } else if (toolAction) {
+    baseKey = toolAction.tool === 'drill'
+      ? 'cat-action-drill'
+      : toolAction.tool === 'wrench'
+        ? 'cat-action-wrench'
+        : 'cat-action-patch';
+  } else if (weatherMood?.weather === 'rain') {
+    baseKey = 'cat-outfit-raincoat';
+  } else if (preferPose && !preserveThemedOutfit) {
     baseKey = POSE_SPRITE_KEYS[pose] ?? 'cat-pose-idle';
   } else if (accessory === 'crown' && !crownOnlyTex && (normalizedOutfit === 'default' || normalizedOutfit === 'vest')) {
     baseKey = 'cat-acc-crown';
@@ -839,7 +868,7 @@ function drawTextureCat(ctx: CanvasRenderingContext2D, opts: VectorCatOptions, k
   }
 
   let baseTex = baseKey ? getTexture(baseKey) : undefined;
-  if (!baseTex) {
+  if (!baseTex && !isSpecialState) {
     const fallbackKey = normalizedOutfit === 'default' ? 'cat-pose-idle' : OUTFIT_SPRITE_KEYS[normalizedOutfit];
     if (fallbackKey && fallbackKey !== baseKey) {
       baseTex = getTexture(fallbackKey);
@@ -852,19 +881,21 @@ function drawTextureCat(ctx: CanvasRenderingContext2D, opts: VectorCatOptions, k
 
   const s = size / 200;
   const breath = reducedMotion ? 0 : computeNaturalBreath(k.t);
-  const cycle = k.t % 10.8;
-  const idleBounce = !reducedMotion && pose === 'idle'
-    ? smoothBell(cycle, 4.9, 6.5) * (0.5 - 0.5 * Math.cos(((cycle - 4.9) / 1.6) * Math.PI * 4))
-    : 0;
 
   const targetScaleY = reducedMotion
     ? 1
     : pose === 'celebrate'
-      ? 1 + Math.sin(k.t * 6.5) * 0.030
+      ? 1 + Math.sin(k.t * 6.5) * 0.028
       : pose === 'wave'
-        ? 1 + breath * 0.018 + Math.sin(k.t * 4.0) * 0.009
-        : 1 + breath * 0.019 + idleBounce * 0.014;
-  const targetRot = reducedMotion ? 0 : k.headTilt * 0.42;
+        ? 1 + breath * 0.012 + Math.sin(k.t * 3.6) * 0.007
+        : pose === 'salute'
+          ? 1 + breath * 0.010
+          : 1 + breath * 0.011;
+  const targetRot = reducedMotion
+    ? 0
+    : pose === 'idle'
+      ? Math.sin(k.t * 0.95) * 0.008
+      : k.headTilt * 0.42;
   const targetBobY = reducedMotion
     ? 0
     : pose === 'celebrate'
@@ -873,7 +904,7 @@ function drawTextureCat(ctx: CanvasRenderingContext2D, opts: VectorCatOptions, k
         ? k.bodyBob * 0.28 * s
         : pose === 'salute'
           ? -0.6 * s
-          : -idleBounce * 0.9 * s;
+          : 0;
 
   let activeScaleY = targetScaleY;
   let activeRot = targetRot;
@@ -968,13 +999,16 @@ function drawTextureCat(ctx: CanvasRenderingContext2D, opts: VectorCatOptions, k
     drawBaseAndBackCape(ctx, opts, k, baseKey, baseTex, accessory, breath, activeRot, 1);
   }
 
+  const hideAccOverlay = baseKey === 'cat-state-shock' || baseKey === 'cat-outfit-raincoat';
   // Smooth accessory equip/unequip transition with independent secondary motion
-  if (prevAccessory && prevAccessory !== accessory && accBlend < 1) {
-    drawLayeredAccessory(ctx, opts, k, baseKey, prevAccessory, breath, activeRot, 1 - accBlend, 1);
-    const popScale = 0.92 + 0.08 * easeOutBack(accBlend);
-    drawLayeredAccessory(ctx, opts, k, baseKey, accessory, breath, activeRot, accBlend, popScale);
-  } else {
-    drawLayeredAccessory(ctx, opts, k, baseKey, accessory, breath, activeRot, 1, 1);
+  if (!hideAccOverlay) {
+    if (prevAccessory && prevAccessory !== accessory && accBlend < 1) {
+      drawLayeredAccessory(ctx, opts, k, baseKey, prevAccessory, breath, activeRot, 1 - accBlend, 1);
+      const popScale = 0.92 + 0.08 * easeOutBack(accBlend);
+      drawLayeredAccessory(ctx, opts, k, baseKey, accessory, breath, activeRot, accBlend, popScale);
+    } else {
+      drawLayeredAccessory(ctx, opts, k, baseKey, accessory, breath, activeRot, 1, 1);
+    }
   }
 
   ctx.restore();

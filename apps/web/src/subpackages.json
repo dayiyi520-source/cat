@@ -1,0 +1,36 @@
+{
+  "sub_scenes": [
+    "background-campus",
+    "background-station",
+    "background-square",
+    "thumbnail-campus",
+    "thumbnail-station",
+    "thumbnail-square"
+  ],
+  "sub_cosmetics": [
+    "cat-outfit-engineer",
+    "cat-outfit-astronaut",
+    "cat-outfit-hoodie",
+    "cat-outfit-overalls",
+    "cat-outfit-tuxedo",
+    "cat-acc-goggles",
+    "cat-acc-scarf",
+    "cat-acc-crown",
+    "cat-acc-cape",
+    "cat-acc-crown-only",
+    "prop-cushion",
+    "prop-lamp",
+    "prop-feeder",
+    "prop-pinwheel",
+    "prop-post",
+    "prop-shelf",
+    "cat-resident-orange",
+    "cat-resident-siamese",
+    "cat-resident-calico",
+    "cat-resident-grey",
+    "bulb-mint",
+    "bulb-ocean",
+    "bulb-rose",
+    "icon-dock-editor"
+  ]
+}
